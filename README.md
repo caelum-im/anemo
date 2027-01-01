@@ -9,7 +9,7 @@ Android and the web, written in Rust with [GPUI](https://www.gpui.rs/),
 
 > **Status: in development, not released yet.** Text chat, media, and voice and
 > video calls work, with end-to-end encryption. Try the latest build
-> [in the browser](https://canary.anemo.caelum.im), or
+> [in the browser](https://canary.app.anemo.im), or
 > [build it yourself](#building).
 > Expect rough edges: see the [known limitations](#known-limitations).
 
@@ -614,7 +614,7 @@ Anemo pushes through the gateway that `index.html` names in
 #### Canary builds
 
 The latest commit on `main` that passed CI is at
-[canary.anemo.caelum.im](https://canary.anemo.caelum.im), as a release build.
+[canary.app.anemo.im](https://canary.app.anemo.im), as a release build.
 The workflow `canary.yml` puts it there after each run of `ci.yml`, or when
 started by hand. It is a Cloudflare Worker with static files, set up in
 `deploy/canary`. Cloudflare takes no file over 25 MiB, so `prepare.js`

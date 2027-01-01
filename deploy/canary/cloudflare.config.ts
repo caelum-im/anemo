@@ -16,6 +16,6 @@ export default defineConfig({
     env: { ASSETS: bindings.assets() },
     // As a custom domain, it gets a certificate of its own: the zone's covers
     // only one level of subdomains.
-    domains: ["canary.anemo.caelum.im"],
+    domains: ["canary.app.anemo.im"],
   },
 });

@@ -1,6 +1,6 @@
 name: Canary
 
-# Puts the web build at canary.anemo.caelum.im, from the latest commit on main
+# Puts the web build at canary.app.anemo.im, from the latest commit on main
 # that passed CI. deploy/canary has the Worker that serves it.
 on:
   workflow_run:
@@ -82,7 +82,7 @@ jobs:
     timeout-minutes: 15
     environment:
       name: canary
-      url: https://canary.anemo.caelum.im
+      url: https://canary.app.anemo.im
     env:
       CF_SEND_TELEMETRY: "false"
     defaults:
