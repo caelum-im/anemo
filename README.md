@@ -356,7 +356,7 @@ behaviour updates it in the same commit.
   (MSC4175): your direct chats show what time it is for the other person.
   While you are in a call, your profile says so, unless you turn that off.
 - Your pronouns and a few words about yourself, if you like, for others to see
-  in their chat with you (MSC4247, MSC4440). Not every app shows them.
+  in their chat with you (MSC4592, MSC4440). Not every app shows them.
 - **Settings** for the account: your name, picture, availability and status,
   private read receipts, your sessions (rename them, sign one out, or
   all at once), the people you ignore, the email addresses and phone numbers

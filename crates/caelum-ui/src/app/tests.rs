@@ -3614,7 +3614,7 @@ fn rules_of_a_list_are_written_in_its_settings(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_profile_says_something_about_the_user(cx: &mut TestAppContext) {
-    use caelum_core::{About, AccountCommand, AccountEvent, Pronouns};
+    use caelum_core::{About, AccountCommand, AccountEvent};
     let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
     cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(2000.)));
     let settings = app.read_with(&cx, |app, _| app.settings.clone());
@@ -3625,12 +3625,8 @@ fn a_profile_says_something_about_the_user(cx: &mut TestAppContext) {
         cx.debug_bounds("settings-about-save").is_none(),
         "no place for it"
     );
-    let they = |language: &str, text: &str| Pronouns {
-        language: language.into(),
-        text: text.into(),
-    };
     let about = |biography: &str| About {
-        pronouns: vec![they("de", "dey/denen"), they("en", "they/them")],
+        pronouns: Some("they/them".into()),
         biography: Some(biography.into()),
     };
     let says = |cx: &mut VisualTestContext, about: About| {
@@ -3660,13 +3656,7 @@ fn a_profile_says_something_about_the_user(cx: &mut TestAppContext) {
     let Ok(BackendCommand::Account(AccountCommand::SetAbout(sent))) = rx.try_recv() else {
         panic!("nothing was saved");
     };
-    // Those in another language stay.
-    let pronouns = [
-        they("en", "she/her"),
-        they("en", "it/its"),
-        they("de", "dey/denen"),
-    ];
-    assert_eq!(sent.pronouns, pronouns);
+    assert_eq!(sent.pronouns.as_deref(), Some("she/her, it/its"));
     assert_eq!(sent.biography.as_deref(), Some("Hello world"));
 }
 

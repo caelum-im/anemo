@@ -2408,18 +2408,10 @@ pub struct OwnPresence {
 /// What someone writes about themselves in their profile (Matrix).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct About {
-    /// How to speak of them, those they like most first.
-    pub pronouns: Vec<Pronouns>,
+    /// How to speak of them, such as "they/them".
+    pub pronouns: Option<String>,
     /// A text of several lines.
     pub biography: Option<String>,
-}
-
-/// Pronouns, such as "they/them".
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Pronouns {
-    /// The tag of the language they are in, such as `en`.
-    pub language: String,
-    pub text: String,
 }
 
 /// One emoji of a short authentication string.

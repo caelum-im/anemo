@@ -8,14 +8,14 @@
 
 use std::rc::Rc;
 
-use crate::i18n::{Language, language, t};
+use crate::i18n::t;
 use crate::layout::{Edge as _, header, word_chip_row};
 use crate::theme::space;
 use crate::zoom::px;
 use caelum_core::markup::Rich;
 use caelum_core::{
     AccountCommand, Conversation, ConversationCommand, ConversationDetails, ConversationKind,
-    IdentityTrust, NotifyLevel, PresenceAudience, Pronouns, Protocol, ReportTarget, RoomSettings,
+    IdentityTrust, NotifyLevel, PresenceAudience, Protocol, ReportTarget, RoomSettings,
     ShowPictures,
 };
 use gpui::{
@@ -36,25 +36,6 @@ use crate::widgets::{
 };
 
 pub(super) mod people;
-
-/// Someone's pronouns in the user's language, or else in English, or else in
-/// the first they have.
-pub(super) fn pronouns(all: &[Pronouns], language: Language) -> Option<String> {
-    let is = |one: &Pronouns, code: &str| {
-        let tag = one.language.split(['-', '_']).next();
-        tag.is_some_and(|tag| tag.eq_ignore_ascii_case(code))
-    };
-    let first = all.first()?.language.as_str();
-    let code = [language.base_code(), "en"]
-        .into_iter()
-        .find(|code| all.iter().any(|one| is(one, code)));
-    let shown = all.iter().filter(|one| match code {
-        Some(code) => is(one, code),
-        None => one.language == first,
-    });
-    let shown: Vec<&str> = shown.map(|one| one.text.as_str()).collect();
-    Some(shown.join(", "))
-}
 
 /// What a room or a space is about, with links that open.
 pub(super) fn render_topic(
@@ -590,14 +571,14 @@ impl CaelumApp {
                         .text_color(palette.foreground),
                 )
             })
-            .children(
-                pronouns(&conversation.about.pronouns, language()).map(|pronouns| {
+            .when_some(conversation.about.pronouns.clone(), |d, pronouns| {
+                d.child(
                     selectable("info-pronouns", pronouns)
                         .t_meta()
                         .text_center()
-                        .text_color(muted)
-                }),
-            )
+                        .text_color(muted),
+                )
+            })
             .children(
                 super::clock::time_in(conversation.time_zone.as_deref())
                     .map(|time| div().t_meta().text_center().text_color(muted).child(time)),
@@ -980,25 +961,6 @@ fn quick_action(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn pronouns_show_in_the_language_of_the_user() {
-        let they = |language: &str, text: &str| Pronouns {
-            language: language.into(),
-            text: text.into(),
-        };
-        let all = [
-            they("de-DE", "dey/denen"),
-            they("en", "they/them"),
-            they("en", "it/its"),
-            they("fr", "iel"),
-        ];
-        assert_eq!(pronouns(&all, Language::De).unwrap(), "dey/denen");
-        assert_eq!(pronouns(&all, Language::En).unwrap(), "they/them, it/its");
-        assert_eq!(pronouns(&all, Language::Nl).unwrap(), "they/them, it/its");
-        assert_eq!(pronouns(&all[3..], Language::Nl).unwrap(), "iel");
-        assert_eq!(pronouns(&[], Language::En), None);
-    }
 
     #[test]
     fn protection_follows_identity_then_the_room() {

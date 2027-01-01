@@ -2,14 +2,14 @@
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
 //! What people write about themselves in their profile: their pronouns
-//! (MSC4247) and a biography (MSC4440).
+//! (MSC4592) and a biography (MSC4440).
 //!
 //! Neither proposal is accepted, so both are written under the names these
 //! have until then. They are read under the others too, and changed there for
 //! those who have them.
 
 use anyhow::{Context as _, Result, bail};
-use caelum_core::{About, AccountEvent, Pronouns};
+use caelum_core::{About, AccountEvent};
 use matrix_sdk::ruma::profile::{ProfileFieldName, ProfileFieldValue, UserProfile};
 use serde_json::{Value, json};
 
@@ -17,38 +17,38 @@ use crate::error::SdkResult as _;
 use crate::server::Server;
 
 /// What each is called once accepted, and until then.
-const PRONOUNS: [&str; 2] = ["m.pronouns", "io.fsky.nyx.pronouns"];
+const PRONOUNS: [&str; 2] = ["m.pronouns", "com.girlkisserwx.pronouns"];
 const BIOGRAPHY: [&str; 2] = ["m.biography", "gay.fomx.biography"];
 
-/// How many pronouns someone can have, and how long each can be, in
-/// characters. The proposals set no limits.
-const MOST_PRONOUNS: usize = 10;
-const PRONOUNS_LIMIT: usize = 64;
-/// How long a biography can be, in characters.
+/// How long pronouns can be, in characters, as MSC4592 says.
+const PRONOUNS_LIMIT: usize = 40;
+/// How long a biography can be, in characters. Its proposal sets no limit.
 const BIOGRAPHY_LIMIT: usize = 2000;
 
 /// What a profile says about its owner.
 pub(crate) fn read(profile: &UserProfile) -> About {
-    let find = |names: [&str; 2]| names.into_iter().find_map(|name| profile.get(name));
+    let find = |names: [&str; 2], read: fn(&Value) -> Option<String>| {
+        let mut fields = names.into_iter().filter_map(|name| profile.get(name));
+        fields.find_map(read)
+    };
     About {
-        pronouns: find(PRONOUNS).map(read_pronouns).unwrap_or_default(),
-        biography: find(BIOGRAPHY).and_then(read_biography),
+        pronouns: find(PRONOUNS, read_pronouns),
+        biography: find(BIOGRAPHY, read_biography),
     }
 }
 
-fn read_pronouns(field: &Value) -> Vec<Pronouns> {
-    let all = field.as_array().into_iter().flatten();
-    let all = all.filter_map(|one| {
-        let text = one["summary"].as_str()?;
-        let words = text.split(|c: char| c.is_whitespace() || c.is_control());
-        let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
-        let text: String = words.join(" ").chars().take(PRONOUNS_LIMIT).collect();
-        (!text.is_empty()).then(|| Pronouns {
-            language: one["language"].as_str().unwrap_or_default().to_owned(),
-            text,
-        })
-    });
-    all.take(MOST_PRONOUNS).collect()
+fn read_pronouns(field: &Value) -> Option<String> {
+    let text = one_line(field["summary"].as_str()?);
+    let text: String = text.chars().take(PRONOUNS_LIMIT).collect();
+    let text = text.trim_end();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// The words of a text, without line breaks and control characters.
+fn one_line(text: &str) -> String {
+    let words = text.split(|c: char| c.is_whitespace() || c.is_control());
+    let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
+    words.join(" ")
 }
 
 /// The text of a biography: the plain one, or what a formatted one says.
@@ -76,18 +76,15 @@ fn read_biography(field: &Value) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
-fn write_pronouns(pronouns: &[Pronouns]) -> Result<Option<Value>> {
-    if pronouns.len() > MOST_PRONOUNS {
-        bail!("that is too many pronouns");
+fn write_pronouns(text: Option<&str>) -> Result<Option<Value>> {
+    let Some(text) = text.map(one_line).filter(|text| !text.is_empty()) else {
+        return Ok(None);
+    };
+    let length = text.chars().count();
+    if length > PRONOUNS_LIMIT {
+        bail!("your pronouns are too long: {length} characters, and {PRONOUNS_LIMIT} fit");
     }
-    let written = pronouns.iter().map(|one| {
-        if one.text.chars().count() > PRONOUNS_LIMIT {
-            bail!("your pronouns are too long: “{}”", one.text);
-        }
-        Ok(json!({ "language": one.language, "summary": one.text }))
-    });
-    let written = written.collect::<Result<Vec<_>>>()?;
-    Ok((!written.is_empty()).then_some(Value::Array(written)))
+    Ok(Some(json!({ "summary": text })))
 }
 
 fn write_biography(text: Option<&str>) -> Result<Option<Value>> {
@@ -124,7 +121,7 @@ impl Server {
 
     /// Changes what is not as `about` says in the user's profile.
     pub(crate) async fn set_about(&self, about: About) -> Result<()> {
-        let pronouns = write_pronouns(&about.pronouns)?;
+        let pronouns = write_pronouns(about.pronouns.as_deref())?;
         let biography = write_biography(about.biography.as_deref())?;
         let account = self.client.account();
         let profile = account.fetch_user_profile().await.into_anyhow();
@@ -164,81 +161,75 @@ mod tests {
         serde_json::from_value(json).unwrap()
     }
 
-    fn they(language: &str, text: &str) -> Pronouns {
-        Pronouns {
-            language: language.into(),
-            text: text.into(),
-        }
-    }
-
     #[test]
     fn a_profile_says_something_about_its_owner() {
         let about = read(&profile(json!({
             "displayname": "Ana",
-            "io.fsky.nyx.pronouns": [
-                { "language": "en", "summary": " they/\nthem " },
-                { "language": "de", "summary": "dey/denen" },
-                { "language": "en", "summary": " " },
-                "she",
-                { "summary": "she/her" },
-            ],
+            "com.girlkisserwx.pronouns": { "summary": " it/she/\n\u{7}they " },
             "gay.fomx.biography": { "m.text": [
                 { "body": "<b>Hello</b>", "mimetype": "text/html" },
                 { "body": "Hello\r\n\u{7}world\n" },
             ] },
         })));
-        assert_eq!(
-            about.pronouns,
-            [
-                they("en", "they/ them"),
-                they("de", "dey/denen"),
-                they("", "she/her")
-            ]
-        );
+        assert_eq!(about.pronouns.as_deref(), Some("it/she/ they"));
         assert_eq!(about.biography.as_deref(), Some("Hello\nworld"));
 
         // The accepted name comes first, and a formatted text will do.
         let about = read(&profile(json!({
+            "m.pronouns": { "summary": "she/her" },
+            "com.girlkisserwx.pronouns": { "summary": "they/them" },
             "m.biography": { "m.text": [
                 { "body": "<p>One <b>two</b></p><p>three</p>", "mimetype": "text/html" },
             ] },
             "gay.fomx.biography": { "m.text": [{ "body": "Old" }] },
         })));
         assert_eq!(about.biography.as_deref(), Some("One two\n\nthree"));
+        assert_eq!(about.pronouns.as_deref(), Some("she/her"));
 
         // Anyone writes anything there.
         for odd in [
             json!(null),
             json!("text"),
             json!([1]),
-            json!({ "m.text": "x" }),
+            json!({ "m.text": "x", "summary": 1 }),
+            json!({ "summary": " \n" }),
+            json!([{ "language": "en", "summary": "she/her" }]),
         ] {
             let odd = json!({ "m.pronouns": odd, "m.biography": odd });
             assert_eq!(read(&profile(odd)), About::default());
         }
         let long = "ä".repeat(5000);
-        let long = json!({ "m.biography": { "m.text": [{ "body": long }] } });
-        let read = read(&profile(long)).biography.unwrap();
-        assert_eq!(read.chars().count(), BIOGRAPHY_LIMIT);
+        let about = read(&profile(json!({
+            "m.pronouns": { "summary": long },
+            "m.biography": { "m.text": [{ "body": long }] },
+        })));
+        assert_eq!(about.pronouns.unwrap().chars().count(), PRONOUNS_LIMIT);
+        assert_eq!(about.biography.unwrap().chars().count(), BIOGRAPHY_LIMIT);
     }
 
     #[test]
     fn what_is_written_reads_the_same() {
         let about = About {
-            pronouns: vec![they("en", "they/them"), they("de", "dey/denen")],
+            pronouns: Some("they/them".into()),
             biography: Some("Hello\n\nworld".into()),
         };
         let written = profile(json!({
-            PRONOUNS[1]: write_pronouns(&about.pronouns).unwrap(),
+            PRONOUNS[1]: write_pronouns(about.pronouns.as_deref()).unwrap(),
             BIOGRAPHY[1]: write_biography(about.biography.as_deref()).unwrap(),
         }));
         assert_eq!(read(&written), about);
-        assert_eq!(write_pronouns(&[]).unwrap(), None);
+        assert_eq!(
+            written.get(PRONOUNS[1]),
+            Some(&json!({ "summary": "they/them" }))
+        );
+        assert_eq!(write_pronouns(None).unwrap(), None);
+        assert_eq!(write_pronouns(Some(" ")).unwrap(), None);
         assert_eq!(write_biography(Some(" \n")).unwrap(), None);
         assert!(write_biography(Some(&"x".repeat(BIOGRAPHY_LIMIT + 1))).is_err());
-        assert!(write_pronouns(&[they("en", &"x".repeat(100))]).is_err());
-        assert_eq!(places(&written, PRONOUNS), ["io.fsky.nyx.pronouns"]);
-        let both = profile(json!({ PRONOUNS[0]: [], PRONOUNS[1]: [] }));
+        assert!(write_pronouns(Some(&"ä".repeat(PRONOUNS_LIMIT))).is_ok());
+        assert!(write_pronouns(Some(&"x".repeat(PRONOUNS_LIMIT + 1))).is_err());
+        assert_eq!(places(&written, PRONOUNS), ["com.girlkisserwx.pronouns"]);
+        let both = profile(json!({ PRONOUNS[0]: {}, PRONOUNS[1]: {} }));
         assert_eq!(places(&both, PRONOUNS), PRONOUNS);
         assert_eq!(
             places(&profile(json!({})), BIOGRAPHY),

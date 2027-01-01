@@ -255,8 +255,7 @@ impl CaelumApp {
         let status = super::info::people::presence_line(status.0, status.1);
         let status = (!status.is_empty()).then_some(status);
         let time = chat_with.and_then(|chat| chat.time_zone.as_deref());
-        let pronouns = chat_with
-            .and_then(|chat| super::info::pronouns(&chat.about.pronouns, crate::i18n::language()));
+        let pronouns = chat_with.and_then(|chat| chat.about.pronouns.clone());
         let about = pronouns
             .into_iter()
             .chain(status)

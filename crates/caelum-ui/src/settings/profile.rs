@@ -3,12 +3,12 @@
 
 //! How others see the user: their name, picture, availability and status.
 
-use caelum_core::{About, AccountCommand, BackendCommand, OwnPresence, Presence, Pronouns};
+use caelum_core::{About, AccountCommand, BackendCommand, OwnPresence, Presence};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{Context, FontWeight, ParentElement as _, Styled as _, Window, div};
 
 use super::{SettingsPanel, field_with_button};
-use crate::i18n::{Language, language, t};
+use crate::i18n::t;
 use crate::layout::chip_row;
 use crate::motion::HoverFadeExt as _;
 use crate::state::Account;
@@ -65,28 +65,6 @@ pub fn presence_chip(
     .child(label)
 }
 
-/// The user's own pronouns in a language, as the field shows them.
-fn pronouns_in(about: &About, language: Language) -> String {
-    let own = about.pronouns.iter();
-    let own = own.filter(|one| one.language == language.base_code());
-    own.map(|one| one.text.as_str())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-/// Has the pronouns in a language be those typed, and leaves the others.
-fn set_pronouns(about: &mut About, language: Language, typed: &str) {
-    about
-        .pronouns
-        .retain(|one| one.language != language.base_code());
-    let typed = typed.split(',').map(str::trim).filter(|t| !t.is_empty());
-    let typed = typed.map(|text| Pronouns {
-        language: language.base_code().to_owned(),
-        text: text.to_owned(),
-    });
-    about.pronouns.splice(0..0, typed);
-}
-
 impl SettingsPanel {
     pub(super) fn save_name(&mut self, cx: &mut Context<Self>) {
         let name = self.name.read(cx).value().trim().to_owned();
@@ -126,8 +104,9 @@ impl SettingsPanel {
             return;
         }
         let texts = |about: &About| {
-            let pronouns = pronouns_in(about, language());
-            (pronouns, about.biography.clone().unwrap_or_default())
+            let [pronouns, biography] = [&about.pronouns, &about.biography];
+            let text = |text: &Option<String>| text.clone().unwrap_or_default();
+            (text(pronouns), text(biography))
         };
         let (pronouns, biography) = texts(&now);
         let was = self.about.replace(now).as_ref().map(texts);
@@ -148,10 +127,8 @@ impl SettingsPanel {
         let Some(mut about) = self.about.clone() else {
             return;
         };
-        let typed = self.pronouns.read(cx).value().trim().to_owned();
-        if typed != pronouns_in(&about, language()) {
-            set_pronouns(&mut about, language(), &typed);
-        }
+        let pronouns = self.pronouns.read(cx).value().trim().to_owned();
+        about.pronouns = (!pronouns.is_empty()).then_some(pronouns);
         let biography = self.biography.read(cx).value().trim().to_owned();
         about.biography = (!biography.is_empty()).then_some(biography);
         self.send(AccountCommand::SetAbout(about), cx);

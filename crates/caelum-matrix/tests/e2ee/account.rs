@@ -1737,7 +1737,7 @@ async fn steps_that_only_the_server_can_take_are_done_on_its_page() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs CAELUM_TEST_HOMESERVER"]
 async fn pronouns_and_biography_stay_in_the_profile() {
-    use caelum_core::{About, Pronouns};
+    use caelum_core::About;
     let hs = homeserver();
     let (alice, bob) = (unique("alice"), unique("bob"));
     for user in [&alice, &bob] {
@@ -1758,10 +1758,7 @@ async fn pronouns_and_biography_stay_in_the_profile() {
     };
     says("nothing yet", &About::default()).await;
     let about = About {
-        pronouns: vec![Pronouns {
-            language: "en".into(),
-            text: "they/them".into(),
-        }],
+        pronouns: Some("they/them".into()),
         biography: Some("Paints *boats*.\nLives by the sea.".into()),
     };
     let set = |about: &About| {
@@ -1782,7 +1779,7 @@ async fn pronouns_and_biography_stay_in_the_profile() {
     let profile = other.account().fetch_user_profile().await.unwrap().data;
     let field = |name: &str| profile.get(name).cloned();
     assert_eq!(
-        field("io.fsky.nyx.pronouns").unwrap()[0]["summary"],
+        field("com.girlkisserwx.pronouns").unwrap()["summary"],
         "they/them"
     );
     assert!(field("gay.fomx.biography").is_some());
@@ -1791,7 +1788,7 @@ async fn pronouns_and_biography_stay_in_the_profile() {
     set(&About::default());
     says("nothing again", &About::default()).await;
     let profile = other.account().fetch_user_profile().await.unwrap().data;
-    for name in ["io.fsky.nyx.pronouns", "gay.fomx.biography"] {
+    for name in ["com.girlkisserwx.pronouns", "gay.fomx.biography"] {
         assert!(profile.get(name).is_none(), "{name}");
     }
     anemo.stop().await;

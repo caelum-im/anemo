@@ -766,10 +766,7 @@ pub fn ana() -> Conversation {
     ana.status = Some("🌱 In the greenhouse".into());
     ana.time_zone = Some("Asia/Kolkata".into());
     *ana.about = caelum_core::About {
-        pronouns: vec![caelum_core::Pronouns {
-            language: "en".into(),
-            text: "she/her".into(),
-        }],
+        pronouns: Some("she/her".into()),
         biography: Some("Botanist. I grow too many tomatoes: ask me for seeds.".into()),
     };
     ana.encrypted = true;
