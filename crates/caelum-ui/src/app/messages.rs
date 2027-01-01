@@ -267,6 +267,32 @@ impl MessageList {
         });
     }
 
+    /// Scrolls so that this row is in sight, if it is not already.
+    pub fn reveal(&mut self, row: usize) {
+        let at_end = self.list.logical_scroll_top().item_ix >= self.shown.len();
+        if !at_end && !self.list.is_following_tail() {
+            self.list.scroll_to_reveal_item(row);
+            return;
+        }
+        // `scroll_to_reveal_item` does not stop a list from following its
+        // end, which takes it back there as it is drawn. Nor does a list at
+        // its end know which rows are in sight, until it scrolls up by what
+        // shows.
+        let view = self.list.viewport_bounds();
+        self.list.scroll_to_end();
+        self.list.scroll_by(-view.size.height);
+        let bounds = self.list.bounds_for_item(row);
+        if bounds.is_some_and(|b| b.top() >= view.top()) {
+            // Follows the end again as it is drawn.
+            self.list.scroll_to_end();
+        } else {
+            self.list.scroll_to(ListOffset {
+                item_ix: row,
+                offset_in_item: px(0.),
+            });
+        }
+    }
+
     /// Whether the newest message is out of sight, below. Scrolling tells as
     /// much, but only where the user scrolls.
     pub fn ends_below(&self) -> bool {

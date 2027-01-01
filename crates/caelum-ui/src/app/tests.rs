@@ -7533,6 +7533,47 @@ fn the_first_unread_message_is_a_press_away(cx: &mut TestAppContext) {
     assert!(app.read_with(&cx, |app, _| app.messages.list.is_following_tail()));
 }
 
+/// A list at its end follows it, and must let go to show another message.
+#[gpui::test]
+fn a_message_is_gone_to_from_the_end(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
+    unread_room(&app, &chat, &id, (70, 0), &mut cx);
+    let go = |row: usize, cx: &mut VisualTestContext| {
+        app.update(cx, |app, cx| {
+            let message = app.messages.shown[row].clone();
+            app.go_to(&message, cx);
+        });
+        // What the first frame changes shows in the next.
+        draw(cx);
+        draw(cx);
+    };
+    let follows =
+        |cx: &VisualTestContext| app.read_with(cx, |app, _| app.messages.list.is_following_tail());
+    let last = |cx: &mut VisualTestContext| shown(cx, "msg-content-m69").map(|b| b.top());
+    assert!(follows(&cx));
+    let end = last(&mut cx).expect("the newest shows");
+
+    // One in sight already stays where it is, and so does the list.
+    go(68, &mut cx);
+    assert!(follows(&cx));
+    assert_eq!(last(&mut cx), Some(end));
+
+    go(10, &mut cx);
+    app.read_with(&cx, |app, _| {
+        assert_eq!(app.messages.list.logical_scroll_top().item_ix, 10);
+        assert_eq!(app.open.jumped.as_deref(), Some("m10"));
+    });
+    assert!(!follows(&cx));
+
+    // Again, once the user is back at the end.
+    press(&mut cx, "jump-to-latest");
+    assert!(follows(&cx));
+    go(20, &mut cx);
+    app.read_with(&cx, |app, _| {
+        assert_eq!(app.messages.list.logical_scroll_top().item_ix, 20);
+    });
+}
+
 #[gpui::test]
 fn no_button_leads_to_unread_messages_that_show(cx: &mut TestAppContext) {
     let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);

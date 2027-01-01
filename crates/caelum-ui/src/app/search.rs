@@ -252,7 +252,7 @@ impl CaelumApp {
 
     fn reveal_row(&mut self, ix: usize) {
         self.open.jumped = Some(self.messages.shown[ix].id.clone());
-        self.messages.list.scroll_to_reveal_item(ix);
+        self.messages.reveal(ix);
     }
 
     /// Goes on towards the message sought, if any: to it once it has
