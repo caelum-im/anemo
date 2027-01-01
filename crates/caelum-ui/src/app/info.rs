@@ -45,7 +45,7 @@ pub(super) fn pronouns(all: &[Pronouns], language: Language) -> Option<String> {
         tag.is_some_and(|tag| tag.eq_ignore_ascii_case(code))
     };
     let first = all.first()?.language.as_str();
-    let code = [language.code(), "en"]
+    let code = [language.base_code(), "en"]
         .into_iter()
         .find(|code| all.iter().any(|one| is(one, code)));
     let shown = all.iter().filter(|one| match code {

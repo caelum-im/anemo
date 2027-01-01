@@ -50,7 +50,7 @@ date-short-year = %b %Y
 
 list-not-joined = Not joined
 list-requests = Requests
-list-favourites = Favourites
+list-favourites = Favorites
 list-direct = Direct messages
 list-rooms = Rooms
 list-low-priority = Low priority
@@ -85,8 +85,8 @@ list-unread = { $name }, unread
 
 row-move-up = Move up
 row-move-down = Move down
-row-add-favourite = Add to favourites
-row-remove-favourite = Remove from favourites
+row-add-favourite = Add to favorites
+row-remove-favourite = Remove from favorites
 row-low-priority = Low priority
 row-normal-priority = Back to normal priority
 row-mark-read = Mark as read

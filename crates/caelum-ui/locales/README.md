@@ -23,7 +23,8 @@ replies = { $count ->
 ```
 
 To add a language, copy `en.ftl` to `<tag>.ftl`, translate it, and add a line
-for it to `src/i18n.rs`. `cargo test -p caelum-ui i18n` finds texts that cannot
+for it to `src/i18n.rs`, with its flag. The language of a country, such as
+`es-419.ftl` or `en-GB.ftl`, needs only the texts that differ there. `cargo test -p caelum-ui i18n` finds texts that cannot
 be read, that English does not have, or whose variables are others.
 
 In the code, `t("key")` gives a text, and `tr!("key", name = value)` one with

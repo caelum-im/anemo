@@ -494,9 +494,9 @@ impl CaelumApp {
                 "menu-favourite",
                 if favourite { Icon::StarOff } else { Icon::Star },
                 if favourite {
-                    "Remove from favourites"
+                    t("row-remove-favourite")
                 } else {
-                    "Add to favourites"
+                    t("row-add-favourite")
                 },
                 self.menu_action(cx, move |this, _, cx| {
                     this.chat.update(cx, |chat, _| {

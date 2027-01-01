@@ -167,6 +167,7 @@ impl CaelumApp {
                 label: Some(conversation.name.clone().into()),
                 entries: self.room_pages(cx),
             }],
+            inner: Vec::new(),
             chosen: self.open.settings_page,
             narrow: crate::zoom::viewport_width(window) < WIDE_LAYOUT,
             pick: Rc::new(move |page, _, cx| {

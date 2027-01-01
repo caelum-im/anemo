@@ -14,6 +14,7 @@ use gpui::{
 };
 
 use crate::PlatformHooks;
+use crate::i18n::t;
 use crate::icons::{Icon, icon};
 use crate::layout::{Edge as _, button_inset, header, target_size};
 use crate::motion::HoverFadeExt as _;
@@ -44,6 +45,14 @@ pub struct Group<P> {
     pub entries: Vec<Entry<P>>,
 }
 
+/// A page that is not in the list, but that one of those there leads to.
+pub struct Inner<P> {
+    pub page: P,
+    pub label: &'static str,
+    /// The page it is one step back to.
+    pub of: P,
+}
+
 type Pick<P> = Rc<dyn Fn(Option<P>, &mut Window, &mut App)>;
 type Close = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -52,6 +61,7 @@ pub struct Pages<P> {
     pub id: &'static str,
     pub title: SharedString,
     pub groups: Vec<Group<P>>,
+    pub inner: Vec<Inner<P>>,
     /// The page the user went to.
     pub chosen: Option<P>,
     pub narrow: bool,
@@ -70,10 +80,17 @@ impl<P: Copy + PartialEq + 'static> Pages<P> {
         self.entries().count() == 1
     }
 
+    /// The page that shows, if it is one that another leads to.
+    fn inside(&self) -> Option<&Inner<P>> {
+        let inner = self.inner.iter().find(|i| self.chosen == Some(i.page))?;
+        self.entries().any(|e| e.page == inner.of).then_some(inner)
+    }
+
     /// The page that shows: the chosen one or, where the list does not
     /// take its place, the first.
     pub fn shown(&self) -> Option<P> {
-        let chosen = self.chosen.filter(|p| self.entries().any(|e| e.page == *p));
+        let listed = |p: &P| self.entries().any(|e| e.page == *p);
+        let chosen = self.chosen.filter(|p| listed(p) || self.inside().is_some());
         let first = || self.entries().next().map(|e| e.page);
         match self.narrow && !self.alone() {
             true => chosen,
@@ -115,7 +132,8 @@ impl<P: Copy + PartialEq + 'static> Pages<P> {
     }
 
     fn list(&self, palette: &Palette) -> gpui::Stateful<gpui::Div> {
-        let shown = self.shown();
+        // The page that leads to the one that shows stays marked.
+        let shown = self.inside().map(|i| i.of).or_else(|| self.shown());
         let groups = self.groups.iter().filter(|g| !g.entries.is_empty());
         div()
             .id(gpui::ElementId::Name(format!("{}-pages", self.id).into()))
@@ -162,11 +180,15 @@ impl<P: Copy + PartialEq + 'static> Pages<P> {
         let shown = self.shown();
         let narrow = self.narrow;
         let alone = self.alone();
-        // On a phone, the list is one step back from each page.
+        let inside = self.inside().map(|i| (i.label, i.of));
+        // On a phone, the list is one step back from each page that is in it.
         let to_list = narrow && !alone && shown.is_some();
         let title = match self.entries().find(|e| shown == Some(e.page)) {
             Some(entry) if to_list => entry.label.into(),
-            _ => self.title.clone(),
+            _ => match inside {
+                Some((label, _)) if narrow => label.into(),
+                _ => self.title.clone(),
+            },
         };
         let name = title.clone();
         let (pick, close) = (self.pick.clone(), self.close.clone());
@@ -183,7 +205,7 @@ impl<P: Copy + PartialEq + 'static> Pages<P> {
                     "Back",
                     palette,
                     move |_, window, cx| match to_list {
-                        true => pick(None, window, cx),
+                        true => pick(inside.map(|(_, of)| of), window, cx),
                         false => close(window, cx),
                     },
                 ))
@@ -210,9 +232,34 @@ impl<P: Copy + PartialEq + 'static> Pages<P> {
                     .icon_at_end(),
                 )
             });
+        // Beside the list, the header is that of all pages: the way back is
+        // above the page itself.
+        let bar = inside.filter(|_| !narrow).map(|(label, of)| {
+            let pick = self.pick.clone();
+            header()
+                .border_color(palette.border)
+                .px(button_inset())
+                .gap_2()
+                .child(icon_button(
+                    format!("{}-back", self.id),
+                    Icon::ArrowLeft,
+                    t("back"),
+                    palette,
+                    move |_, window, cx| pick(Some(of), window, cx),
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .t_name()
+                        .text_color(palette.foreground)
+                        .child(label),
+                )
+        });
         let page = shown.map(|page| {
             // Each page scrolls from its own top.
-            div()
+            let scroll = div()
                 .id(gpui::ElementId::Name(format!("{}-scroll", self.id).into()))
                 .flex_1()
                 .min_w_0()
@@ -228,7 +275,15 @@ impl<P: Copy + PartialEq + 'static> Pages<P> {
                         .map(|(ix, section)| section.when(ix == 0, |d| d.border_t_0())),
                 )
                 .child(div().h(px(24.)))
-                .child(keep.apply(hooks.keyboard_height()))
+                .child(keep.apply(hooks.keyboard_height()));
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .children(bar)
+                .child(scroll)
         });
         let list = (!alone && !(narrow && shown.is_some())).then(|| {
             self.list(palette).map(|d| match narrow {
@@ -303,7 +358,9 @@ impl<P: Copy + PartialEq + 'static> Pages<P> {
 }
 
 /// A titled part of a page, which a line sets apart from the one before.
+/// Without a title, it is all there is on a page whose header says enough.
 pub fn section(title: impl Into<SharedString>, palette: &Palette) -> gpui::Div {
+    let title = title.into();
     div()
         .flex()
         .flex_col()
@@ -312,13 +369,15 @@ pub fn section(title: impl Into<SharedString>, palette: &Palette) -> gpui::Div {
         .py_4()
         .border_t_1()
         .border_color(palette.border)
-        .child(
-            div()
-                .t_small()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.foreground)
-                .child(title.into()),
-        )
+        .when(!title.is_empty(), |d| {
+            d.child(
+                div()
+                    .t_small()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(palette.foreground)
+                    .child(title),
+            )
+        })
 }
 
 #[cfg(test)]
@@ -338,6 +397,11 @@ mod tests {
                 label: None,
                 entries: (0..count).map(entry).collect(),
             }],
+            inner: vec![Inner {
+                page: 9,
+                label: "Inner",
+                of: 1,
+            }],
             chosen,
             narrow,
             pick: Rc::new(|_, _, _| {}),
@@ -356,5 +420,13 @@ mod tests {
         // A page that is not offered any more.
         assert_eq!(pages(false, 2, Some(5)).shown(), Some(0));
         assert_eq!(pages(true, 2, Some(5)).shown(), None);
+    }
+
+    #[test]
+    fn a_page_inside_another_shows_while_that_is_offered() {
+        for narrow in [false, true] {
+            assert_eq!(pages(narrow, 3, Some(9)).shown(), Some(9));
+        }
+        assert_eq!(pages(false, 1, Some(9)).shown(), Some(0));
     }
 }

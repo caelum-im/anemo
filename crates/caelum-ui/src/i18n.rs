@@ -12,7 +12,7 @@ use chrono::Locale as Calendar;
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
 
 macro_rules! languages {
-    ($($variant:ident $code:literal $name:literal $native:literal $calendar:ident;)*) => {
+    ($($variant:ident $code:literal $name:literal $native:literal $calendar:ident $flag:literal;)*) => {
         /// A language the interface can be shown in.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub enum Language {
@@ -20,7 +20,8 @@ macro_rules! languages {
         }
 
         impl Language {
-            /// All of them, in the order the settings list them.
+            /// All of them, in the order the settings list them: that of their
+            /// own names, those in the Latin alphabet first.
             pub const ALL: &[Language] = &[$(Language::$variant,)*];
 
             /// Its tag, as `display.json` keeps it.
@@ -38,6 +39,11 @@ macro_rules! languages {
                 match self { $(Language::$variant => $native,)* }
             }
 
+            /// The flag that stands for it, as an emoji.
+            pub fn flag(self) -> &'static str {
+                match self { $(Language::$variant => $flag,)* }
+            }
+
             /// The names of its days and months.
             pub fn calendar(self) -> Calendar {
                 match self { $(Language::$variant => Calendar::$calendar,)* }
@@ -53,25 +59,42 @@ macro_rules! languages {
 }
 
 languages! {
-    En "en" "English" "English" en_US;
-    Bg "bg" "Bulgarian" "Български" bg_BG;
-    Bs "bs" "Bosnian" "Bosanski" bs_BA;
-    Da "da" "Danish" "Dansk" da_DK;
-    De "de" "German" "Deutsch" de_DE;
-    Es "es" "Spanish" "Español" es_ES;
-    Et "et" "Estonian" "Eesti" et_EE;
-    Fi "fi" "Finnish" "Suomi" fi_FI;
-    Fr "fr" "French" "Français" fr_FR;
-    Hi "hi" "Hindi" "हिन्दी" hi_IN;
-    Hr "hr" "Croatian" "Hrvatski" hr_HR;
-    Ja "ja" "Japanese" "日本語" ja_JP;
-    Ko "ko" "Korean" "한국어" ko_KR;
-    Mk "mk" "Macedonian" "Македонски" mk_MK;
-    Nl "nl" "Dutch" "Nederlands" nl_NL;
-    Ru "ru" "Russian" "Русский" ru_RU;
-    Sk "sk" "Slovak" "Slovenčina" sk_SK;
-    Sr "sr" "Serbian" "Српски" sr_RS;
-    Zh "zh" "Chinese" "中文" zh_CN;
+    Bs "bs" "Bosnian" "Bosanski" bs_BA "🇧🇦";
+    Cs "cs" "Czech" "Čeština" cs_CZ "🇨🇿";
+    Da "da" "Danish" "Dansk" da_DK "🇩🇰";
+    De "de" "German" "Deutsch" de_DE "🇩🇪";
+    Et "et" "Estonian" "Eesti" et_EE "🇪🇪";
+    EnGb "en-GB" "English, UK" "English, UK" en_GB "🇬🇧";
+    En "en" "English, US" "English, US" en_US "🇺🇸";
+    Es "es" "Spanish" "Español" es_ES "🇪🇸";
+    Es419 "es-419" "Spanish, Latin America" "Español, Latinoamérica" es_MX "🇲🇽";
+    Fr "fr" "French" "Français" fr_FR "🇫🇷";
+    Hr "hr" "Croatian" "Hrvatski" hr_HR "🇭🇷";
+    It "it" "Italian" "Italiano" it_IT "🇮🇹";
+    Lt "lt" "Lithuanian" "Lietuvių" lt_LT "🇱🇹";
+    Hu "hu" "Hungarian" "Magyar" hu_HU "🇭🇺";
+    Nl "nl" "Dutch" "Nederlands" nl_NL "🇳🇱";
+    Nb "nb" "Norwegian" "Norsk" nb_NO "🇳🇴";
+    Pl "pl" "Polish" "Polski" pl_PL "🇵🇱";
+    PtBr "pt-BR" "Portuguese, Brazil" "Português, Brasil" pt_BR "🇧🇷";
+    Ro "ro" "Romanian" "Română" ro_RO "🇷🇴";
+    Sk "sk" "Slovak" "Slovenčina" sk_SK "🇸🇰";
+    Fi "fi" "Finnish" "Suomi" fi_FI "🇫🇮";
+    Sv "sv" "Swedish" "Svenska" sv_SE "🇸🇪";
+    Vi "vi" "Vietnamese" "Tiếng Việt" vi_VN "🇻🇳";
+    Tr "tr" "Turkish" "Türkçe" tr_TR "🇹🇷";
+    El "el" "Greek" "Ελληνικά" el_GR "🇬🇷";
+    Bg "bg" "Bulgarian" "Български" bg_BG "🇧🇬";
+    Mk "mk" "Macedonian" "Македонски" mk_MK "🇲🇰";
+    Ru "ru" "Russian" "Русский" ru_RU "🇷🇺";
+    Sr "sr" "Serbian" "Српски" sr_RS "🇷🇸";
+    Uk "uk" "Ukrainian" "Українська" uk_UA "🇺🇦";
+    Hi "hi" "Hindi" "हिन्दी" hi_IN "🇮🇳";
+    Th "th" "Thai" "ไทย" th_TH "🇹🇭";
+    Zh "zh" "Chinese, Simplified" "简体中文" zh_CN "🇨🇳";
+    ZhTw "zh-TW" "Chinese, Traditional" "繁體中文" zh_TW "🇹🇼";
+    Ja "ja" "Japanese" "日本語" ja_JP "🇯🇵";
+    Ko "ko" "Korean" "한국어" ko_KR "🇰🇷";
 }
 
 impl Language {
@@ -79,6 +102,25 @@ impl Language {
     pub fn from_code(code: &str) -> Language {
         let known = Self::ALL.iter().find(|language| language.code() == code);
         known.copied().unwrap_or(Language::En)
+    }
+
+    /// The tag without the country: what models that translate know it by,
+    /// and what others say they speak.
+    pub fn base_code(self) -> &'static str {
+        let code = self.code();
+        code.split_once('-').map_or(code, |(base, _)| base)
+    }
+
+    /// The one that has the texts this one leaves out, if that is not English.
+    fn falls_back_to(self) -> Option<Language> {
+        (self == Language::Es419).then_some(Language::Es)
+    }
+
+    /// Where to look for a text, in turn.
+    fn sources(self) -> impl Iterator<Item = Language> {
+        [Some(self), self.falls_back_to(), Some(Language::En)]
+            .into_iter()
+            .flatten()
     }
 }
 
@@ -147,17 +189,17 @@ impl Texts {
 
 /// The text `key` in the user's language.
 pub(crate) fn t(key: &'static str) -> &'static str {
-    Texts::of(language())
-        .plain(key)
-        .or_else(|| Texts::of(Language::En).plain(key))
+    language()
+        .sources()
+        .find_map(|language| Texts::of(language).plain(key))
         .unwrap_or(key)
 }
 
 /// The same for one with variables; use [`tr!`](crate::i18n::tr).
 pub(crate) fn fill(key: &'static str, args: &FluentArgs) -> String {
-    Texts::of(language())
-        .format(key, Some(args))
-        .or_else(|| Texts::of(Language::En).format(key, Some(args)))
+    language()
+        .sources()
+        .find_map(|language| Texts::of(language).format(key, Some(args)))
         .unwrap_or_else(|| key.to_owned())
 }
 
@@ -320,5 +362,26 @@ mod tests {
             assert_eq!(Language::from_code(language.code()), language);
         }
         assert_eq!(Language::from_code("tlh"), Language::En);
+        assert_eq!(Language::PtBr.base_code(), "pt");
+        assert_eq!(Language::De.base_code(), "de");
+    }
+
+    /// A country's own file has only what is otherwise there.
+    #[test]
+    fn a_countrys_language_takes_the_rest_from_the_language() {
+        set_language(Language::Es419);
+        assert_eq!(t("row-add-favourite"), "Agregar a favoritos");
+        assert_eq!(t("cancel"), "Cancelar");
+        set_language(Language::EnGb);
+        assert_eq!(t("list-favourites"), "Favourites");
+        assert_eq!(t("cancel"), "Cancel");
+    }
+
+    #[test]
+    fn each_language_has_a_flag() {
+        for &language in Language::ALL {
+            let flag = emojis::get(language.flag()).expect("an emoji");
+            assert_eq!(flag.group(), emojis::Group::Flags, "{language:?}");
+        }
     }
 }

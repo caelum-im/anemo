@@ -4345,17 +4345,43 @@ fn the_app_speaks_another_language(cx: &mut TestAppContext) {
     assert_eq!(app.read_with(&cx, |app, cx| kind(app, cx)), "Leave A…");
     press(&mut cx, "open-settings");
     press(&mut cx, "settings-page-This app");
-    app.update(&mut cx, |app, cx| {
-        app.chat
-            .update(cx, |chat, cx| chat.set_language(Language::De, cx))
-    });
-    draw(&mut cx);
+    press(&mut cx, "settings-language");
+    press(&mut cx, "language-de");
     assert_eq!(app.read_with(&cx, |app, cx| kind(app, cx)), "A verlassen …");
     assert!(shown(&mut cx, "settings-page-Diese App").is_some());
     set_language(Language::En);
     let storage = Storage::new(dir.path(), false).unwrap();
     let _again = cx.new(|cx| ChatState::new(storage, cx));
     assert_eq!(language(), Language::De);
+}
+
+/// The button in the settings leads to the languages, and Back to the button.
+#[gpui::test]
+fn the_languages_are_one_step_inside_the_settings(cx: &mut TestAppContext) {
+    let (mut cx, app, _chat, _rx, _dir, _id) = chat_fixture(cx);
+    for width in [1200., 390.] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.)));
+        if width < 1000. {
+            app.update_in(&mut cx, |app, window, cx| app.back(window, cx));
+        }
+        press(&mut cx, "open-settings");
+        press(&mut cx, "settings-page-This app");
+        assert!(shown(&mut cx, "language-en").is_none());
+        press(&mut cx, "settings-language");
+        assert!(shown(&mut cx, "language-en").is_some());
+        assert!(shown(&mut cx, "settings-language").is_none());
+        press(&mut cx, "settings-back");
+        assert!(shown(&mut cx, "settings-language").is_some());
+        // The system's Back does the same.
+        press(&mut cx, "settings-language");
+        app.update_in(&mut cx, |app, window, cx| app.system_back(window, cx));
+        draw(&mut cx);
+        assert!(shown(&mut cx, "settings-language").is_some());
+        app.update(&mut cx, |app, cx| {
+            app.settings.update(cx, |panel, cx| panel.close(cx))
+        });
+        draw(&mut cx);
+    }
 }
 
 /// The menu offers to translate a message. The translation is under it until

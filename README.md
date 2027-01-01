@@ -65,7 +65,7 @@ Android and the web, written in Rust with [GPUI](https://www.gpui.rs/),
   time, it downloads what a language needs, 15 to 40 MB: the models of
   [Firefox Translations](https://github.com/mozilla/translations).
 - The list of conversations, the conversations, the message menus and the
-  names in the settings come in 19 languages: **Settings → This app →
+  names in the settings come in 36 languages: **Settings → This app →
   Language**. The rest is in English for now. The texts are in
   [`crates/caelum-ui/locales`](crates/caelum-ui/locales/README.md), where
   corrections are welcome: a language model wrote the translations.

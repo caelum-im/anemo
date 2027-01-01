@@ -35,7 +35,7 @@ use gpui_base::input::{InputEvent, InputState, TextareaState};
 
 use crate::PlatformHooks;
 use crate::icons::{Icon, icon};
-use crate::pages::{Entry, Group, Pages, section};
+use crate::pages::{Entry, Group, Inner, Pages, section};
 use crate::state::{Account, ChatState};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{ButtonKind, KeepInView, button, text_field};
@@ -56,6 +56,8 @@ pub enum Page {
     Account,
     /// The app on this device, whichever the account.
     App,
+    /// Its language, which that page leads to.
+    Language,
     /// Locking it.
     Lock,
 }
@@ -598,13 +600,16 @@ impl SettingsPanel {
         let account = self.open.as_ref().and_then(|id| chat.account(id));
         let groups = account.map(|account| self.pages(account, chat));
         let mut entries = groups.into_iter().flatten().flat_map(|g| g.entries);
-        let page = entries.find(|entry| entry.label == label);
-        let page = page.unwrap_or_else(|| panic!("no page {label}")).page;
+        let page = match entries.find(|entry| entry.label == label) {
+            Some(entry) => entry.page,
+            None if label == t("part-language") => Page::Language,
+            None => panic!("no page {label}"),
+        };
         self.show(Some(page), cx);
     }
 
-    /// One step back: out of a rename, sign-out or closing the account, on a
-    /// phone from a page to the list of them, else closed.
+    /// One step back: out of a rename, sign-out or closing the account, from
+    /// the languages to the page that leads to them, on a phone from a page to the list of them, else closed.
     pub fn back(&mut self, narrow: bool, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.deleting)
             || std::mem::take(&mut self.ending_all)
@@ -619,6 +624,8 @@ impl SettingsPanel {
                 self.chat
                     .update(cx, |chat, cx| chat.cancel_sign_out(&id, cx));
             }
+        } else if self.page == Some(Page::Language) {
+            self.show(Some(Page::App), cx);
         } else if narrow && self.page.is_some() {
             self.show(None, cx);
         } else {
@@ -826,6 +833,8 @@ impl SettingsPanel {
                 ));
             }
             Page::App => {
+                // First, for those who cannot read the rest.
+                sections.push((t("part-language"), self.render_language(palette, cx)));
                 sections.push((t("part-theme"), self.render_theme(palette, cx)));
                 sections.push((t("part-size"), self.render_size(palette, cx)));
                 // Phones have no room for the roomy ones.
@@ -841,9 +850,11 @@ impl SettingsPanel {
                 if self.hooks.passphrase_changed.is_some() {
                     sections.push((t("part-passphrase"), self.render_lock(palette, window, cx)));
                 }
-                sections.push((t("part-language"), self.render_language(palette, cx)));
                 sections.push((t("part-backup"), self.render_backup(palette, window, cx)));
                 sections.push((t("part-about"), self.render_about(palette, cx)));
+            }
+            Page::Language => {
+                sections.push(("", self.render_languages(palette, cx)));
             }
             Page::Lock => {
                 let content = self.render_app_lock(palette, window, cx);
@@ -912,6 +923,11 @@ impl Render for SettingsPanel {
             id: "settings",
             title: t("settings").into(),
             groups: self.pages(account, chat),
+            inner: vec![Inner {
+                page: Page::Language,
+                label: t("part-language"),
+                of: Page::App,
+            }],
             chosen: self.page,
             narrow,
             pick: Rc::new(move |page, _, cx| {

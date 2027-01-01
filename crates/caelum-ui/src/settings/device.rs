@@ -7,15 +7,15 @@ use caelum_core::{AccountCommand, BackendCommand};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{Context, ParentElement as _, Styled as _, Window, div};
 
-use super::{SettingsEvent, SettingsPanel};
-use crate::app::choice_chip;
+use super::{Page, SettingsEvent, SettingsPanel};
 use crate::app_name;
-use crate::i18n::t;
+use crate::i18n::{Language, t};
 use crate::icons::{Icon, icon};
-use crate::layout::{Edge as _, chip_row};
+use crate::layout::{Edge as _, chip_row, target_size};
+use crate::motion::{HoverFade, HoverFadeExt as _};
 use crate::state::Account;
 use crate::theme::{Palette, ThemeChoice, Type as _, space};
-use crate::widgets::{ButtonKind, button, icon_button, text_field};
+use crate::widgets::{Button, ButtonKind, button, icon_button, text_field};
 use crate::zoom::px;
 
 /// The colors to tell accounts apart by, but for the first, which shows the
@@ -31,6 +31,74 @@ const ACCOUNT_COLORS: [(&str, Option<u32>); 6] = [
 
 /// How large one of those is to see.
 const SWATCH: f32 = 28.;
+
+/// The flag that stands for a language. In Twemoji whichever emojis the user
+/// prefers, as Windows has no flags.
+fn flag(language: Language, cx: &Context<SettingsPanel>) -> gpui::Div {
+    div()
+        .flex()
+        .flex_none()
+        .justify_center()
+        .w(px(28.))
+        .t_heading()
+        .font(gpui::Font {
+            fallbacks: Some(crate::emoji_fonts::twemoji()),
+            ..crate::theme::ui_font(cx)
+        })
+        .child(language.flag())
+}
+
+/// A language to choose: its flag, its name in itself and in English, and a
+/// dot, with a line above that starts where the names do.
+fn language_row(
+    id: String,
+    language: Language,
+    on: bool,
+    line: bool,
+    palette: &Palette,
+    cx: &Context<SettingsPanel>,
+) -> HoverFade<gpui_base::Button> {
+    let (native, english) = (language.native_name(), language.name());
+    Button::new(gpui::ElementId::Name(id.into()))
+        .accessibility_label(format!("{native}: {english}"))
+        .role(gpui::Role::RadioButton)
+        .selected(on)
+        .flex()
+        .items_center()
+        .justify_start()
+        .gap_3()
+        .w_full()
+        .px_2()
+        .rounded(px(8.))
+        .cursor_pointer()
+        .child(flag(language, cx))
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .gap_3()
+                .py_2()
+                .when(line, |d| d.border_t_1().border_color(palette.border))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().t_body().text_color(palette.foreground).child(native))
+                        .child(
+                            div()
+                                .t_meta()
+                                .text_color(palette.muted_foreground)
+                                .child(english),
+                        ),
+                )
+                .child(crate::widgets::radio_dot(on, palette)),
+        )
+        .hover_fade(gpui::transparent_black(), palette.accent)
+}
 
 impl SettingsPanel {
     /// Locks the accounts with the passphrase typed, or with `on` false
@@ -255,38 +323,65 @@ impl SettingsPanel {
         )
     }
 
-    /// The language the app speaks, and translations aim for.
+    /// The language the app speaks, which leads to the others.
     pub(super) fn render_language(&self, palette: &Palette, cx: &Context<Self>) -> gpui::Div {
         let chosen = self.chat.read(cx).language();
-        let mut row = div().flex().flex_wrap().gap_2();
-        for &language in crate::i18n::Language::ALL {
-            let label = match language {
-                crate::i18n::Language::En => language.name().to_owned(),
-                _ => format!("{} · {}", language.native_name(), language.name()),
-            };
-            let on = language == chosen;
-            let mark = on.then(|| icon(Icon::Check, 14., palette.primary_foreground));
-            row = row.child(
-                choice_chip(
-                    format!("language-{}", language.code()),
-                    label,
-                    mark,
-                    on,
-                    palette,
+        let name = chosen.native_name();
+        div().child(
+            Button::new("settings-language")
+                .accessibility_label(format!("{}: {name}", t("part-language")))
+                .flex()
+                .items_center()
+                .justify_start()
+                .gap_3()
+                .w_full()
+                .h(target_size(space::FIELD))
+                .px_3()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(palette.border_control)
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| this.show(Some(Page::Language), cx)))
+                .child(flag(chosen, cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .t_body()
+                        .text_color(palette.foreground)
+                        .child(name),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .child(icon(Icon::ChevronRight, 16., palette.faint))
+                .hover_fade(gpui::transparent_black(), palette.fill_hover),
+        )
+    }
+
+    /// The languages to choose from, for the app and for translations.
+    pub(super) fn render_languages(&self, palette: &Palette, cx: &Context<Self>) -> gpui::Div {
+        let chosen = self.chat.read(cx).language();
+        let rows = Language::ALL.iter().enumerate().map(|(ix, &language)| {
+            let on = language == chosen;
+            let id = format!("language-{}", language.code());
+            language_row(id, language, on, ix > 0, palette, cx).on_click(cx.listener(
+                move |this, _, _, cx| {
                     this.chat
                         .update(cx, |chat, cx| chat.set_language(language, cx));
                     cx.notify();
-                })),
-            );
-        }
-        div().flex().flex_col().gap_3().child(row).child(
-            div()
-                .t_small()
-                .text_color(palette.muted_foreground)
-                .child(t("language-about")),
-        )
+                },
+            ))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .t_small()
+                    .text_color(palette.muted_foreground)
+                    .child(t("language-about")),
+            )
+            .child(crate::widgets::radio_list().children(rows))
     }
 
     pub(super) fn render_clock(&self, palette: &Palette, cx: &Context<Self>) -> gpui::Div {

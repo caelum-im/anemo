@@ -921,16 +921,9 @@ pub fn radio_list() -> gpui::Div {
         .my(px(-RADIO_PADDING))
 }
 
-/// One choice of a list to pick one from: a dot, its name and, unless
-/// empty, what it means.
-pub fn radio_row(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    meaning: impl Into<SharedString>,
-    on: bool,
-    palette: &Palette,
-) -> HoverFade<gpui_base::Button> {
-    let dot = div()
+/// Shows whether one of several choices is the one picked.
+pub fn radio_dot(on: bool, palette: &Palette) -> gpui::Div {
+    div()
         .flex()
         .flex_none()
         .items_center()
@@ -945,11 +938,22 @@ pub fn radio_row(
         })
         .when(on, |d| {
             d.child(div().size(px(8.)).rounded_full().bg(palette.brand))
-        });
+        })
+}
+
+/// One choice of a list to pick one from: a dot, its name and, unless
+/// empty, what it means.
+pub fn radio_row(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    meaning: impl Into<SharedString>,
+    on: bool,
+    palette: &Palette,
+) -> HoverFade<gpui_base::Button> {
     marked_row(
         id,
         gpui::Role::RadioButton,
-        dot,
+        radio_dot(on, palette),
         label,
         meaning,
         on,

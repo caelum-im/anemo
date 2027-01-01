@@ -68,7 +68,7 @@ pub fn presence_chip(
 /// The user's own pronouns in a language, as the field shows them.
 fn pronouns_in(about: &About, language: Language) -> String {
     let own = about.pronouns.iter();
-    let own = own.filter(|one| one.language == language.code());
+    let own = own.filter(|one| one.language == language.base_code());
     own.map(|one| one.text.as_str())
         .collect::<Vec<_>>()
         .join(", ")
@@ -76,10 +76,12 @@ fn pronouns_in(about: &About, language: Language) -> String {
 
 /// Has the pronouns in a language be those typed, and leaves the others.
 fn set_pronouns(about: &mut About, language: Language, typed: &str) {
-    about.pronouns.retain(|one| one.language != language.code());
+    about
+        .pronouns
+        .retain(|one| one.language != language.base_code());
     let typed = typed.split(',').map(str::trim).filter(|t| !t.is_empty());
     let typed = typed.map(|text| Pronouns {
-        language: language.code().to_owned(),
+        language: language.base_code().to_owned(),
         text: text.to_owned(),
     });
     about.pronouns.splice(0..0, typed);

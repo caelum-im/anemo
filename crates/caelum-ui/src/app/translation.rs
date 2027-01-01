@@ -59,7 +59,7 @@ impl CaelumApp {
         cx.notify();
 
         let chat = self.chat.read(cx);
-        let target = chat.language().code();
+        let target = chat.language().base_code();
         let folder = chat.storage().root().join("translation");
         let (tx, rx) = async_channel::unbounded();
         chat.runtime().spawn(async move {
@@ -190,7 +190,7 @@ fn why_not(problem: &caelum_translate::Problem) -> String {
 #[cfg(not(target_family = "wasm"))]
 fn language_name(tag: &str) -> String {
     match caelum_translate::language_name(tag) {
-        Some((english, _)) if language() == Language::En => english.to_owned(),
+        Some((english, _)) if language().base_code() == Language::En.code() => english.to_owned(),
         Some((_, native)) => native.to_owned(),
         None => tag.to_owned(),
     }

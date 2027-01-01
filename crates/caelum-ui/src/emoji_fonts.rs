@@ -49,8 +49,13 @@ pub(crate) fn choose(system: bool, cx: &mut App) {
 pub(crate) fn fallbacks(cx: &App) -> FontFallbacks {
     match cx.try_global::<Chosen>() {
         Some(chosen) => chosen.0.clone(),
-        None => FontFallbacks::from_fonts(FAMILIES.map(String::from).to_vec()),
+        None => twemoji(),
     }
+}
+
+/// Twemoji before any other, whichever the user prefers.
+pub(crate) fn twemoji() -> FontFallbacks {
+    FontFallbacks::from_fonts(FAMILIES.map(String::from).to_vec())
 }
 
 /// The system's emoji fonts. Without Twemoji: these systems leave no emoji

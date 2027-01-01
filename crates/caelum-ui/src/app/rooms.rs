@@ -601,7 +601,7 @@ impl CaelumApp {
         let low = conversation.low_priority;
         let marked = conversation.marked_unread;
         let chips = div().flex().flex_wrap().gap_2().child(
-            toggle("info-favourite", Icon::Star, "Favourite", favourite).on_click(cx.listener(
+            toggle("info-favourite", Icon::Star, "Favorite", favourite).on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.command(cx, |conversation| {
                         caelum_core::ConversationCommand::SetTag {
