@@ -141,7 +141,7 @@ jobs:
       - name: The version of wasm-bindgen in Cargo.lock
         id: wasm-bindgen
         run: sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/version=\1/p;}' Cargo.lock >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+      - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
         with:
           tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
       # build-web.sh downloads them only when they are missing, and checks their
