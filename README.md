@@ -621,7 +621,9 @@ started by hand. It is a Cloudflare Worker with static files, set up in
 compresses the modules before they go there, and `worker.js` serves those.
 
 The workflow's token (`CLOUDFLARE_API_TOKEN` in the environment `canary`) may
-change the account's Workers, but not their domains. To change the domain, deploy once from a computer signed in with `cf auth login`:
+change all of the account's Workers, and their domains too: each deployment
+sets the domain that `cloudflare.config.ts` names at its commit, and detaches
+any other. To deploy by hand, from a computer signed in with `cf auth login`:
 
 ```sh
 scripts/build-web.sh --release
