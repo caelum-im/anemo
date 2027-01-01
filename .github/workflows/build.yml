@@ -1,0 +1,172 @@
+name: Build
+
+# Builds Anemo for one platform, started by hand from the Actions tab, and
+# keeps the result as an artifact of the run.
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform
+        type: choice
+        required: true
+        options: [linux, linux-arm64, macos, windows, windows-arm64, android, web]
+      profile:
+        description: Profile
+        type: choice
+        required: true
+        default: release
+        options: [release, debug]
+
+run-name: Build for ${{ inputs.platform }} (${{ inputs.profile }})
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  APP: anemo
+  PROFILE: ${{ inputs.profile }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: ${{ inputs.platform }} (${{ inputs.profile }})
+    runs-on: >-
+      ${{ inputs.platform == 'macos' && 'macos-latest'
+      || inputs.platform == 'windows' && 'windows-latest'
+      || inputs.platform == 'windows-arm64' && 'windows-11-arm'
+      || inputs.platform == 'linux-arm64' && 'ubuntu-24.04-arm'
+      || 'ubuntu-24.04' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust, at the version rust-toolchain.toml names
+        run: rustup toolchain install
+      # No cache: these builds are rare and would push out CI's, and what is
+      # released should not come from one.
+      - run: mkdir dist
+
+      # Archives for Linux and macOS: artifacts do not keep the permission to
+      # execute.
+      - name: Build for Linux
+        if: inputs.platform == 'linux' || inputs.platform == 'linux-arm64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake pkg-config libdbus-1-dev libxkbcommon-x11-dev libfontconfig-dev libasound2-dev
+          flags=()
+          if [[ $PROFILE == release ]]; then flags=(--release); fi
+          cargo build -p "$APP-desktop" --locked "${flags[@]}"
+          # Laid out to unpack into ~/.local, desktop entry and icons included.
+          stage="$RUNNER_TEMP/stage"
+          install -Dm755 "target/$PROFILE/$APP" "$stage/bin/$APP"
+          XDG_DATA_HOME="$stage/share" scripts/install-linux.sh
+          rm -f "$stage/share/icons/hicolor/icon-theme.cache" "$stage/share/applications/mimeinfo.cache"
+          tar -czf "dist/$APP-linux-$(uname -m).tar.gz" -C "$stage" bin share
+
+      - name: Build for macOS
+        if: inputs.platform == 'macos'
+        run: |
+          if [[ $PROFILE == release ]]; then
+            scripts/build-macos.sh
+          else
+            scripts/build-macos.sh --debug
+          fi
+          tar -czf "dist/$APP-macos-$(uname -m).tar.gz" -C "target/$PROFILE" "${APP^}.app"
+
+      - name: Build for Windows
+        if: inputs.platform == 'windows' || inputs.platform == 'windows-arm64'
+        run: |
+          flags=()
+          if [[ $PROFILE == release ]]; then flags=(--release); fi
+          cargo build -p "$APP-desktop" --locked "${flags[@]}"
+          cp "target/$PROFILE/$APP.exe" dist/
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: inputs.platform == 'android'
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Build for Android (arm64)
+        if: inputs.platform == 'android'
+        env:
+          ANDROID_TARGETS: arm64-v8a
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          rustup target add aarch64-linux-android
+          cargo install cargo-ndk --version 4.1.2 --locked
+          if [[ $PROFILE == release ]]; then
+            scripts/build-android.sh --release
+            cp "target/apk/$APP-release.apk" "dist/$APP-arm64-unsigned.apk"
+          else
+            scripts/build-android.sh
+            cp "target/apk/$APP-debug.apk" "dist/$APP-arm64.apk"
+          fi
+
+      - name: The version of wasm-bindgen in Cargo.lock
+        id: wasm-bindgen
+        if: inputs.platform == 'web'
+        run: sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/version=\1/p;}' Cargo.lock >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+        if: inputs.platform == 'web'
+        with:
+          tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
+      - name: Build for the web
+        if: inputs.platform == 'web'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          if [[ $PROFILE == release ]]; then
+            scripts/build-web.sh --release
+          else
+            scripts/build-web.sh
+          fi
+          cp -r "target/web/$APP/." dist/
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: anemo-${{ inputs.platform }}-${{ inputs.profile }}${{ inputs.platform == 'android' && inputs.profile == 'release' && '-unsigned' || '' }}
+          path: dist/
+          if-no-files-found: error
+
+  # With the release key, so the APK can update other release builds. A job of
+  # its own keeps the key away from the build scripts of dependencies, and the
+  # environment gives it only to runs on main.
+  sign:
+    name: Sign the Android release
+    if: inputs.platform == 'android' && inputs.profile == 'release'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: android-release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: anemo-android-release-unsigned
+          path: unsigned
+      - name: Sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir dist
+          keystore="$RUNNER_TEMP/release.jks"
+          trap 'rm -f "$keystore"' EXIT
+          (umask 077; base64 -d <<< "$KEYSTORE_BASE64" > "$keystore")
+          apksigner="$(printf '%s\n' "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+          "$apksigner" sign --ks "$keystore" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
+            --v4-signing-enabled false --out "dist/$APP-arm64.apk" \
+            "unsigned/$APP-arm64-unsigned.apk"
+          "$apksigner" verify --print-certs "dist/$APP-arm64.apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: anemo-android-release
+          path: dist/
+          if-no-files-found: error

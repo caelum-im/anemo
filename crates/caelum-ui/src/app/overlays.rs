@@ -1,0 +1,1169 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
+
+//! What floats over the panes: the menus, and the quick switcher that
+//! finds a conversation by name.
+
+use crate::dialog::dialog;
+use crate::i18n::t;
+use crate::widgets::Button;
+use crate::zoom::px;
+use caelum_core::{
+    AccountCommand, AccountId, CallKind, Conversation, ConversationId, ConversationKind,
+    OwnPresence, Protocol,
+};
+use gpui::{
+    AnyElement, Context, Entity, Focusable as _, FontWeight, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Window, div, prelude::FluentBuilder as _,
+};
+use gpui_base::input::{Input, InputEvent, InputState};
+
+use super::navigation::BackTarget;
+use super::setup::new_field;
+use super::{AddBox, CaelumApp, MenuKind, Panel, SideTab};
+use crate::PlatformHooks;
+use crate::icons::{Icon, icon};
+use crate::ime::Field;
+use crate::motion::HoverFadeExt as _;
+use crate::settings::{presence_chip, presence_choices};
+use crate::state::{Account, Listing};
+use crate::theme::{Palette, Type as _};
+use crate::widgets::{Face, MenuItem, avatar_or_image, menu};
+
+/// The most matches the quick switcher lists.
+const SWITCHER_MATCHES: usize = 8;
+
+/// A message the switcher picks a conversation to forward to: another
+/// one of the same account, as only it can send there.
+#[derive(Clone)]
+pub(super) struct Forwarding {
+    account: AccountId,
+    conversation: ConversationId,
+    message_id: String,
+}
+
+/// What the quick switcher picks a conversation for.
+#[derive(Clone, Default)]
+pub(super) enum Purpose {
+    /// To open it.
+    #[default]
+    Open,
+    /// To send this message there.
+    Forward(Forwarding),
+    /// To put what another app shared into its composer.
+    Share(crate::Shared),
+}
+
+impl Purpose {
+    /// Over the field; opening one needs no word.
+    fn title(&self) -> Option<&'static str> {
+        match self {
+            Self::Open => None,
+            Self::Forward(_) => Some("Forward to"),
+            Self::Share(_) => Some("Share with"),
+        }
+    }
+
+    /// What the dialog and its field are called.
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Open => "Go to a conversation",
+            Self::Forward(_) => "Forward to a conversation",
+            Self::Share(_) => "Share with a conversation",
+        }
+    }
+
+    /// What Enter does.
+    fn enter(&self) -> &'static str {
+        match self {
+            Self::Open => "Enter to open",
+            Self::Forward(_) => "Enter to forward there",
+            Self::Share(_) => "Enter to share there",
+        }
+    }
+
+    /// Whether `conversation` of `account` can be picked.
+    fn suits(&self, account: &AccountId, conversation: &Conversation) -> bool {
+        match self {
+            Self::Open => true,
+            // A message goes to a conversation the user is in, other than its
+            // own.
+            Self::Forward(from) => {
+                from.account == *account
+                    && from.conversation != conversation.id
+                    && conversation.joined()
+            }
+            Self::Share(_) => conversation.joined(),
+        }
+    }
+}
+
+/// A conversation the quick switcher offers.
+#[derive(Clone)]
+struct Match {
+    account: AccountId,
+    conversation: ConversationId,
+    name: String,
+    detail: String,
+    avatar: Option<crate::images::Picture>,
+    /// Whom it is with, if it is with one person.
+    person: Option<String>,
+    unread: u64,
+}
+
+impl Match {
+    fn face(&self) -> Face<'_> {
+        match &self.person {
+            Some(person) => Face::Person(person),
+            None => Face::Room(&self.conversation.0),
+        }
+    }
+}
+
+/// The quick switcher.
+pub(super) struct Switcher {
+    pub shown: bool,
+    pub input: Entity<InputState>,
+    /// Which of its matches is chosen.
+    pub chosen: usize,
+    pub purpose: Purpose,
+}
+
+impl Switcher {
+    pub fn new(hooks: &PlatformHooks, window: &mut Window, cx: &mut Context<CaelumApp>) -> Self {
+        Self {
+            shown: false,
+            input: new_field("Go to a conversation", Field::Prose, hooks, window, cx),
+            chosen: 0,
+            purpose: Purpose::Open,
+        }
+    }
+
+    pub fn subscription(&self, window: &mut Window, cx: &mut Context<CaelumApp>) -> Subscription {
+        cx.subscribe_in(
+            &self.input,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.switcher_open_chosen(window, cx),
+                InputEvent::Change => {
+                    this.switcher.chosen = 0;
+                    cx.notify();
+                }
+                _ => {}
+            },
+        )
+    }
+}
+
+impl CaelumApp {
+    /// Closes the menu, for a choice made in it.
+    pub(super) fn menu_action(
+        &self,
+        cx: &Context<Self>,
+        act: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> impl Fn(&mut Window, &mut gpui::App) + 'static {
+        let entity = cx.entity();
+        move |window, cx| {
+            entity.update(cx, |this, cx| {
+                this.open.menu = None;
+                act(this, window, cx);
+                cx.notify();
+            })
+        }
+    }
+
+    pub(super) fn account_menu(&self, cx: &Context<Self>) -> Vec<MenuItem> {
+        let chat = self.chat.read(cx);
+        let palette = Palette::get(cx);
+        let mut items = Vec::new();
+        let Some(account) = chat.active() else {
+            return items;
+        };
+        // The accounts to switch to, here on every screen size: the
+        // account panel at the sidebar's foot opens this menu.
+        {
+            let hover = palette.fill_hover;
+            for other in chat.signed_in() {
+                let id = other.id.clone();
+                let active = other.id == account.id;
+                let entity = cx.entity();
+                items.push(MenuItem::Element(
+                    Button::new(gpui::ElementId::Name(
+                        format!("menu-acct-{}", other.id).into(),
+                    ))
+                    .accessibility_label(other.user_id.clone())
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    // The same inset as the menu's actions, so the avatars
+                    // line up with their icons.
+                    .px_2()
+                    .py_2()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover_fade(gpui::transparent_black(), hover)
+                    .on_click(move |_, _, cx| {
+                        let id = id.clone();
+                        entity.update(cx, |this, cx| {
+                            this.open.menu = None;
+                            if this.chat.read(cx).active_account.as_ref() == Some(&id) {
+                                cx.notify();
+                                return;
+                            }
+                            this.open = Default::default();
+                            this.chat.update(cx, |chat, cx| chat.select_account(id, cx));
+                            this.messages.clear();
+                            cx.notify();
+                        });
+                    })
+                    .child(super::account_avatar(chat, other, 32., &palette))
+                    .child(
+                        div().flex().flex_col().flex_1().min_w_0().child(
+                            div()
+                                .truncate()
+                                .t_small()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(palette.foreground)
+                                .child(other.user_id.clone()),
+                        ),
+                    )
+                    .when(active, |d| d.child(icon(Icon::Check, 16., palette.brand)))
+                    .into_any_element(),
+                ));
+            }
+            items.push(MenuItem::action(
+                "menu-add-account",
+                Icon::Plus,
+                "Add an account",
+                self.menu_action(cx, |this, window, cx| this.start_adding_account(window, cx)),
+            ));
+            items.push(MenuItem::Separator);
+        }
+        items.push(MenuItem::Element(
+            self.render_presence_choices(account, &palette, cx),
+        ));
+        items.push(MenuItem::Separator);
+        items.push(MenuItem::action(
+            "menu-settings",
+            Icon::Settings,
+            t("settings"),
+            self.menu_action(cx, |this, window, cx| this.open_settings(window, cx)),
+        ));
+        if !crate::layout::touch_screen() {
+            items.push(MenuItem::action(
+                "menu-shortcuts",
+                Icon::Keyboard,
+                "Keyboard shortcuts",
+                self.menu_action(cx, |this, _, cx| this.show_shortcuts(true, cx)),
+            ));
+        }
+        items.push(MenuItem::danger(
+            "menu-sign-out",
+            Icon::LogOut,
+            "Sign out…",
+            self.menu_action(cx, |this, _, _| this.confirm_sign_out = true),
+        ));
+        // Closing the window does not quit then.
+        if self.hooks.runs_on() {
+            items.push(MenuItem::action(
+                "menu-quit",
+                Icon::X,
+                format!("Quit {}", crate::app_name()),
+                self.menu_action(cx, |_, _, cx| cx.quit()),
+            ));
+        }
+        items
+    }
+
+    /// Opens the settings, on those of the account in use.
+    pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(account) = self.chat.read(cx).active().map(|a| a.id.clone()) else {
+            return;
+        };
+        self.settings
+            .update(cx, |panel, cx| panel.open(&account, window, cx));
+    }
+
+    /// Whether the user shows as there, to pick in the account menu. Their
+    /// status message stays as it is.
+    fn render_presence_choices(
+        &self,
+        account: &Account,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let now = account.profile.presence.as_ref();
+        let chips = presence_choices().map(|(presence, label)| {
+            let command = AccountCommand::SetPresence(OwnPresence {
+                presence,
+                status: now.and_then(|p| p.status.clone()),
+            });
+            let pick = self.menu_action(cx, move |this, _, cx| {
+                this.chat.read(cx).send_active(command.clone())
+            });
+            let on = now.is_some_and(|p| p.presence == presence);
+            presence_chip("menu", presence, label, on, palette)
+                .on_click(move |_, window, cx| pick(window, cx))
+        });
+        // The dots under the menu's icons.
+        crate::layout::chip_row()
+            .px_2()
+            .py_2()
+            .children(chips)
+            .into_any_element()
+    }
+
+    /// Closes the menu and opens the dialog that adds a `kind`.
+    fn add_item(
+        &self,
+        id: &'static str,
+        glyph: Icon,
+        kind: AddBox,
+        cx: &Context<Self>,
+    ) -> MenuItem {
+        let open = self.menu_action(cx, move |this, window, cx| {
+            this.open_add_box(kind, window, cx)
+        });
+        MenuItem::action(id, glyph, kind.title(), open)
+    }
+
+    /// Every way to start a conversation, from the pencil over the list.
+    fn new_chat_menu(&self, protocol: Protocol, cx: &Context<Self>) -> Vec<MenuItem> {
+        let mut items = vec![self.add_item("menu-contact", Icon::UserPlus, AddBox::Contact, cx)];
+        items.extend(self.new_room_menu(cx));
+        if protocol.capabilities().spaces {
+            items.push(self.add_item("menu-create-space", Icon::Layers, AddBox::Space, cx));
+        }
+        items.push(self.add_item("menu-create-folder", Icon::FolderPlus, AddBox::Folder, cx));
+        items.push(MenuItem::Separator);
+        items.push(MenuItem::action(
+            "menu-directory",
+            Icon::Globe,
+            "Browse public rooms",
+            self.menu_action(cx, |this, window, cx| this.open_directory(window, cx)),
+        ));
+        items
+    }
+
+    /// The ways into a group chat, from the list's section with them.
+    fn new_room_menu(&self, cx: &Context<Self>) -> Vec<MenuItem> {
+        vec![
+            self.add_item("menu-join", Icon::Hash, AddBox::Room, cx),
+            self.add_item("menu-create", Icon::Users, AddBox::Create, cx),
+        ]
+    }
+
+    pub(super) fn call_menu(&self, cx: &Context<Self>) -> Vec<MenuItem> {
+        let item = |id: &'static str, shows, label: &'static str, video, kind| {
+            let call = self.menu_action(cx, move |this, _, cx| this.call(video, kind, cx));
+            MenuItem::action(id, shows, label, call)
+        };
+        let mut items = vec![
+            item(
+                "call-voice",
+                Icon::Phone,
+                "Voice call",
+                false,
+                CallKind::Usual,
+            ),
+            item(
+                "call-video",
+                Icon::Video,
+                "Video call",
+                true,
+                CallKind::Usual,
+            ),
+        ];
+        let chat = self.chat.read(cx);
+        if chat.can_ring_all() {
+            items.extend([
+                MenuItem::Separator,
+                item(
+                    "call-all-voice",
+                    Icon::Phone,
+                    "Voice call, ring everyone",
+                    false,
+                    CallKind::RingAll,
+                ),
+                item(
+                    "call-all-video",
+                    Icon::Video,
+                    "Video call, ring everyone",
+                    true,
+                    CallKind::RingAll,
+                ),
+            ]);
+        }
+        if chat.offers_legacy_calls() {
+            items.extend([
+                MenuItem::Separator,
+                item(
+                    "call-legacy-voice",
+                    Icon::Phone,
+                    "Legacy voice call",
+                    false,
+                    CallKind::Legacy,
+                ),
+                item(
+                    "call-legacy-video",
+                    Icon::Video,
+                    "Legacy video call",
+                    true,
+                    CallKind::Legacy,
+                ),
+            ]);
+        }
+        items
+    }
+
+    pub(super) fn room_menu(&self, narrow: bool, cx: &Context<Self>) -> Vec<MenuItem> {
+        let chat = self.chat.read(cx);
+        let mut items = Vec::new();
+        let Some(account) = chat.active() else {
+            return items;
+        };
+        let Some(conversation) = chat
+            .active_conversation
+            .as_ref()
+            .and_then(|id| account.conversations.get(id))
+        else {
+            return items;
+        };
+        let group = conversation.kind == ConversationKind::Group;
+        items.push(MenuItem::action(
+            "menu-details",
+            Icon::Info,
+            match group {
+                true => "Room info",
+                false => "Contact info",
+            },
+            self.menu_action(cx, |this, window, cx| {
+                this.open_side(SideTab::Info, window, cx)
+            }),
+        ));
+        if let Some(label) = self.room_settings_label(cx) {
+            items.push(MenuItem::action(
+                "menu-room-settings",
+                Icon::Settings,
+                label,
+                self.menu_action(cx, |this, window, cx| this.open_room_settings(window, cx)),
+            ));
+        }
+        if let Some(link) = chat.link_to_open() {
+            items.push(MenuItem::action(
+                "menu-link",
+                Icon::Link,
+                "Copy link",
+                self.menu_action(cx, move |this, _, cx| this.copy_link(&link, cx)),
+            ));
+        }
+        if narrow && account.protocol.features().threads && chat.thread.is_none() {
+            items.push(MenuItem::action(
+                "menu-threads",
+                Icon::MessagesSquare,
+                "Threads",
+                self.menu_action(cx, |this, window, cx| {
+                    this.leave_timeline(window, cx);
+                    this.open = Default::default();
+                    this.chat
+                        .update(cx, |chat, cx| chat.list_threads(false, cx));
+                }),
+            ));
+        }
+        if self.finds_days(cx) {
+            items.push(MenuItem::action(
+                "menu-days",
+                Icon::CalendarDays,
+                "Go to a day",
+                self.menu_action(cx, |this, window, cx| this.pick_day(window, cx)),
+            ));
+        }
+        items.push(MenuItem::action(
+            "menu-notify",
+            Icon::Bell,
+            "Notifications",
+            self.menu_action(cx, |this, _, _| {
+                this.open.panel = Some(Panel::Notify);
+            }),
+        ));
+        let can = account.protocol.capabilities();
+        if can.favourites && conversation.invite.is_none() {
+            let favourite = conversation.favourite;
+            items.push(MenuItem::action(
+                "menu-favourite",
+                if favourite { Icon::StarOff } else { Icon::Star },
+                if favourite {
+                    "Remove from favourites"
+                } else {
+                    "Add to favourites"
+                },
+                self.menu_action(cx, move |this, _, cx| {
+                    this.chat.update(cx, |chat, _| {
+                        chat.send_open(|conversation| caelum_core::ConversationCommand::SetTag {
+                            conversation,
+                            tag: caelum_core::ConversationTag::Favourite,
+                            on: !favourite,
+                        })
+                    })
+                }),
+            ));
+        }
+        if can.organize && conversation.invite.is_none() {
+            // Marking it unread is for later: the conversation closes, so
+            // reading it does not clear the mark at once.
+            items.push(MenuItem::action(
+                "menu-unread",
+                Icon::CircleDot,
+                "Mark as unread",
+                self.menu_action(cx, |this, window, cx| {
+                    this.chat.update(cx, |chat, _| {
+                        chat.send_open(|conversation| {
+                            caelum_core::ConversationCommand::SetMarkedUnread {
+                                conversation,
+                                unread: true,
+                            }
+                        })
+                    });
+                    this.close_open(window, cx);
+                }),
+            ));
+        }
+        if conversation.peer.is_some() {
+            items.push(MenuItem::action(
+                "menu-security",
+                Icon::ShieldCheck,
+                "Verification",
+                self.menu_action(cx, |this, _, _| {
+                    this.open.panel = Some(Panel::Security);
+                }),
+            ));
+        }
+        if self.can_leave(conversation, cx) {
+            items.push(MenuItem::Separator);
+            items.push(MenuItem::danger(
+                "menu-leave",
+                Icon::DoorOpen,
+                super::row_menu::leave_label(conversation),
+                self.menu_action(cx, |this, _, _| this.ask_to_leave()),
+            ));
+        }
+        items
+    }
+
+    /// The open menu, over everything, with a layer under it that closes it
+    /// on a click elsewhere.
+    ///
+    /// `shown` runs from 0 to 1 as it opens; closing, it runs back with the
+    /// last menu shown and lets clicks through.
+    pub(super) fn render_menu(
+        &self,
+        palette: &Palette,
+        narrow: bool,
+        shown: f32,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let closing = self.open.menu.is_none();
+        let (kind, mut at) = self.open.menu.or(self.menus.last)?;
+        let items = match kind {
+            MenuKind::Account => self.account_menu(cx),
+            MenuKind::NewChat | MenuKind::NewRoom => {
+                let protocol = self.chat.read(cx).active()?.protocol;
+                match kind {
+                    MenuKind::NewChat => self.new_chat_menu(protocol, cx),
+                    _ => self.new_room_menu(cx),
+                }
+            }
+            MenuKind::Row => self.row_menu(cx),
+            MenuKind::RowNotify => self.row_notify_menu(cx),
+            MenuKind::RowMove => self.row_move_menu(cx),
+            MenuKind::RowLeave => self.row_leave_menu(cx),
+            MenuKind::Folder => self.folder_menu(cx),
+            MenuKind::FolderNotify => self.folder_notify_menu(cx),
+            MenuKind::FolderDelete => self.folder_delete_menu(cx),
+            MenuKind::Space => self.space_menu(cx),
+            MenuKind::Call => self.call_menu(cx),
+            MenuKind::Room => self.room_menu(narrow, cx),
+            MenuKind::Message => self.message_menu(cx),
+            MenuKind::Attach => {
+                let mut items = vec![
+                    MenuItem::action(
+                        "menu-file",
+                        Icon::Paperclip,
+                        "Attach a file",
+                        self.menu_action(cx, |this, _, cx| this.attach(cx)),
+                    ),
+                    MenuItem::action(
+                        "menu-location",
+                        Icon::MapPin,
+                        "Share a location",
+                        self.menu_action(cx, |this, window, cx| this.start_location(window, cx)),
+                    ),
+                ];
+                if self.chat.read(cx).capabilities().polls {
+                    items.push(MenuItem::action(
+                        "menu-poll",
+                        Icon::ChartBar,
+                        "Create a poll",
+                        self.menu_action(cx, |this, window, cx| this.start_poll(window, cx)),
+                    ));
+                }
+                if self.chat.read(cx).can_schedule() {
+                    items.push(MenuItem::action(
+                        "menu-schedule",
+                        Icon::Clock,
+                        "Send later",
+                        self.menu_action(cx, |this, window, cx| this.start_schedule(window, cx)),
+                    ));
+                }
+                items
+            }
+        };
+        if items.is_empty() {
+            return None;
+        }
+        let viewport = window.viewport_size();
+        let max_width = (viewport.width - px(16.)).min(px(320.));
+        // It keeps clear of the system's bars and of the on-screen keyboard,
+        // which is above the lower one.
+        let bars = self.hooks.safe_area();
+        let keyboard = px(self.hooks.keyboard_height());
+        if kind == MenuKind::Attach {
+            at.origin.y -= keyboard;
+        }
+        let top = px(bars.top);
+        let bottom = viewport.height - px(bars.bottom) - keyboard;
+        // The menu of a message, row, folder or space opens at the pointer, as context
+        // menus do; the others under the button that opened them.
+        let context = matches!(
+            kind,
+            MenuKind::Message
+                | MenuKind::Row
+                | MenuKind::RowNotify
+                | MenuKind::RowMove
+                | MenuKind::RowLeave
+                | MenuKind::Folder
+                | MenuKind::FolderNotify
+                | MenuKind::FolderDelete
+                | MenuKind::Space
+        );
+        let gap = px(4.);
+        // Rightward from the pointer or the button's left edge, else
+        // leftward from the pointer or its right edge, as the widest menu
+        // fits; on a phone, where neither may, from the edge nearer to the
+        // window's, and moved in by as much as this menu needs.
+        let edge = px(8.);
+        let aside = if context { px(2.) } else { px(0.) };
+        let rightward = at.left() + aside + max_width <= viewport.width - edge
+            || at.right() - aside - max_width < edge && at.center().x < viewport.width / 2.;
+        // Near the bottom, as from the account panel, it opens upward. The
+        // keyboard leaves little room: then it opens to where there is more.
+        let upward = at.center().y > bottom * if keyboard > px(0.) { 0.5 } else { 0.6 };
+        // It grows out of where it was opened from.
+        let drift = px(6. * (1. - shown)) * if upward { 1. } else { -1. };
+        let corner = gpui::point(
+            match rightward {
+                true => at.left() + aside,
+                false => at.right() - aside,
+            },
+            match upward {
+                true => at.top() - gap,
+                false => at.bottom() + gap,
+            },
+        );
+        let placed = gpui::anchored()
+            .position(corner)
+            .anchor(match (rightward, upward) {
+                (true, true) => gpui::Anchor::BottomLeft,
+                (true, false) => gpui::Anchor::TopLeft,
+                (false, true) => gpui::Anchor::BottomRight,
+                (false, false) => gpui::Anchor::TopRight,
+            })
+            .snap_to_window_with_margin(edge)
+            .child(
+                div()
+                    .relative()
+                    .top(drift)
+                    .opacity(shown)
+                    .debug_selector(|| "open-menu".into())
+                    .child(
+                        menu(items, palette)
+                            .max_w(max_width)
+                            .max_h(if upward {
+                                at.top() - gap - edge - top
+                            } else {
+                                bottom - at.bottom() - gap - edge
+                            })
+                            .overflow_y_scroll(),
+                    )
+                    .children(crate::motion::inert(closing)),
+            );
+        Some(
+            div()
+                .id("menu-layer")
+                .absolute()
+                .inset_0()
+                .when(!closing, |d| {
+                    d.occlude().on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.open.menu = None;
+                            this.open.menu_page = super::open::MenuPage::Choices;
+                            cx.notify();
+                        }),
+                    )
+                })
+                .child(placed)
+                .into_any_element(),
+        )
+    }
+
+    // ── quick switcher ────────────────────────────────────────────────────
+
+    pub(super) fn open_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open.menu = None;
+        self.open.emoji = None;
+        self.switcher.purpose = Purpose::Open;
+        self.switcher.shown = true;
+        self.switcher.chosen = 0;
+        self.switcher.input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+            input.set_placeholder("Go to a conversation", window, cx);
+            input.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Opens the switcher to choose where to forward a message of the open
+    /// conversation.
+    pub(super) fn start_forward(
+        &mut self,
+        message_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let chat = self.chat.read(cx);
+        let (Some(account), Some(conversation)) = (
+            chat.active_account.clone(),
+            chat.active_conversation.clone(),
+        ) else {
+            return;
+        };
+        let forwarding = Forwarding {
+            account,
+            conversation,
+            message_id,
+        };
+        self.pick_conversation(Purpose::Forward(forwarding), window, cx);
+    }
+
+    /// Opens the switcher to pick a conversation for something other than to
+    /// open it.
+    pub(super) fn pick_conversation(
+        &mut self,
+        purpose: Purpose,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_switcher(window, cx);
+        self.switcher.input.update(cx, |input, cx| {
+            input.set_placeholder("Choose a conversation", window, cx);
+        });
+        self.switcher.purpose = purpose;
+    }
+
+    pub(super) fn close_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.switcher.shown = false;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// Conversations of every account whose name or address contains what
+    /// was typed; with nothing typed, the most recent ones, unread first.
+    fn switcher_matches(&self, cx: &gpui::App) -> Vec<Match> {
+        let query = self.switcher.input.read(cx).value().trim().to_lowercase();
+        let chat = self.chat.read(cx);
+        let mut found: Vec<(u8, i64, Match)> = Vec::new();
+        for account in chat.signed_in() {
+            for c in account.conversations.items() {
+                if !self.switcher.purpose.suits(&account.id, c) {
+                    continue;
+                }
+                let name = c.name.to_lowercase();
+                let rank = if query.is_empty() {
+                    u8::from(c.unread == 0)
+                } else if name.starts_with(&query) {
+                    0
+                } else if name.split_whitespace().any(|w| w.starts_with(&query)) {
+                    1
+                } else if name.contains(&query) || c.id.0.to_lowercase().contains(&query) {
+                    2
+                } else {
+                    continue;
+                };
+                found.push((
+                    rank,
+                    -c.last_activity_ms.unwrap_or(0),
+                    Match {
+                        account: account.id.clone(),
+                        conversation: c.id.clone(),
+                        name: c.name.clone(),
+                        detail: account.user_id.clone(),
+                        avatar: account.avatar_image(c.avatar.as_deref()),
+                        person: match Face::of(c) {
+                            Face::Person(address) => Some(address.to_owned()),
+                            Face::Room(_) => None,
+                        },
+                        unread: c.unread,
+                    },
+                ));
+            }
+        }
+        found.sort_by_key(|(rank, recent, _)| (*rank, *recent));
+        found
+            .into_iter()
+            .take(SWITCHER_MATCHES)
+            .map(|(_, _, m)| m)
+            .collect()
+    }
+
+    fn switcher_open(&mut self, m: &Match, window: &mut Window, cx: &mut Context<Self>) {
+        // It fades away with the words it had.
+        let purpose = self.switcher.purpose.clone();
+        self.switcher.shown = false;
+        if let Purpose::Forward(forwarding) = &purpose
+            && let Some(account) = self.chat.read(cx).account(&forwarding.account)
+        {
+            account.send(caelum_core::MessageCommand::Forward {
+                conversation: forwarding.conversation.clone(),
+                message_id: forwarding.message_id.clone(),
+                to: m.conversation.clone(),
+            });
+        }
+        if self.chat.read(cx).active_account.as_ref() != Some(&m.account) {
+            self.open = Default::default();
+            let account = m.account.clone();
+            self.chat
+                .update(cx, |chat, cx| chat.select_account(account, cx));
+        }
+        self.open_conversation(m.conversation.clone(), cx);
+        if let Purpose::Share(shared) = purpose {
+            self.take_shared(shared, window, cx);
+        }
+        self.composer
+            .update(cx, |composer, cx| composer.focus(window, cx));
+        cx.notify();
+    }
+
+    pub(super) fn switcher_open_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let matches = self.switcher_matches(cx);
+        if let Some(m) = matches.get(self.switcher.chosen.min(matches.len().saturating_sub(1))) {
+            self.switcher_open(m, window, cx);
+        }
+    }
+
+    fn switcher_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.switcher_matches(cx).len();
+        match event.keystroke.key.as_str() {
+            "down" if count > 0 => self.switcher.chosen = (self.switcher.chosen + 1) % count,
+            "up" if count > 0 => self.switcher.chosen = (self.switcher.chosen + count - 1) % count,
+            "escape" => self.close_switcher(window, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// `shown` runs from 0 to 1 as it opens, and back as it closes.
+    pub(super) fn render_switcher(
+        &self,
+        palette: &Palette,
+        shown: f32,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let closing = !self.switcher.shown;
+        let purpose = &self.switcher.purpose;
+        let matches = self.switcher_matches(cx);
+        let chosen = self.switcher.chosen.min(matches.len().saturating_sub(1));
+        let several_accounts = !matches!(purpose, Purpose::Forward(_))
+            && self.chat.read(cx).signed_in().nth(1).is_some();
+        let focused = self
+            .switcher
+            .input
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window);
+        let rows = matches.into_iter().enumerate().map(|(ix, m)| {
+            let on = ix == chosen;
+            let hover = palette.accent;
+            let open = m.clone();
+            Button::new(("switch", ix))
+                .accessibility_label(m.name.clone())
+                .flex()
+                .items_center()
+                .gap_3()
+                .px_3()
+                .py_2()
+                .rounded(px(8.))
+                .cursor_pointer()
+                .hover_fade(
+                    if on {
+                        palette.accent
+                    } else {
+                        gpui::transparent_black()
+                    },
+                    hover,
+                )
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.switcher_open(&open, window, cx)),
+                )
+                .child(avatar_or_image(
+                    m.avatar.clone(),
+                    m.face(),
+                    &m.name,
+                    28.,
+                    palette,
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .t_small()
+                                .font_weight(if m.unread > 0 {
+                                    FontWeight::MEDIUM
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .text_color(palette.foreground)
+                                .child(m.name.clone()),
+                        )
+                        .when(several_accounts, |d| {
+                            d.child(
+                                div()
+                                    .truncate()
+                                    .t_meta()
+                                    .text_color(palette.muted_foreground)
+                                    .child(m.detail.clone()),
+                            )
+                        }),
+                )
+                .when(on, |d| {
+                    d.child(icon(Icon::CornerDownLeft, 14., palette.muted_foreground))
+                })
+        });
+        let ring = palette.ring;
+        let card = div()
+            .id("switcher")
+            .flex()
+            .flex_col()
+            .gap_2()
+            .w_full()
+            .max_w(px(520.))
+            .p_2()
+            .rounded(px(14.))
+            .border_1()
+            .border_color(palette.border)
+            .bg(palette.elevated)
+            .shadow_lg()
+            .occlude()
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.switcher_key(event, window, cx)
+            }))
+            .children(purpose.title().map(|title| {
+                div()
+                    .px_3()
+                    .pt_1()
+                    .t_small()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(palette.foreground)
+                    .child(title)
+            }))
+            .child(
+                gpui_base::InputBase::new("switcher-field")
+                    .accessibility_label(purpose.name())
+                    .focused(focused)
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .h(px(44.))
+                    .px_3()
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(palette.input)
+                    .bg(palette.background)
+                    .t_body()
+                    .text_color(palette.foreground)
+                    .styles(move |s| s.focused(move |f| f.border_color(ring)))
+                    .child(icon(
+                        match purpose {
+                            Purpose::Open => Icon::Search,
+                            Purpose::Forward(_) | Purpose::Share(_) => Icon::Forward,
+                        },
+                        16.,
+                        palette.muted_foreground,
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.switcher.input))
+                            .child(crate::widgets::touch_handles(&self.switcher.input, palette)),
+                    ),
+            )
+            .child(div().flex().flex_col().children(rows))
+            .when(self.switcher_matches(cx).is_empty(), |d| {
+                // What another app shares can start this one.
+                let waits = self.chat.read(cx).active().is_some_and(|account| {
+                    account.conversations.items().is_empty()
+                        && account.listing() == Listing::Loading
+                });
+                d.child(
+                    div()
+                        .px_3()
+                        .py_4()
+                        .t_small()
+                        .text_color(palette.muted_foreground)
+                        .child(if waits {
+                            "Loading conversations…"
+                        } else {
+                            "No conversation has that name."
+                        }),
+                )
+            })
+            .when(!crate::layout::touch_screen(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .gap_3()
+                        .px_3()
+                        // As far from the rule as from the card's edge.
+                        .pt_2()
+                        .border_t_1()
+                        .border_color(palette.border)
+                        .t_meta()
+                        .text_color(palette.muted_foreground)
+                        .child("↑↓ to choose")
+                        .child(purpose.enter())
+                        .child("Esc to close"),
+                )
+            });
+        let layer = div()
+            .id("switcher-layer")
+            .absolute()
+            .inset_0()
+            .flex()
+            .justify_center()
+            .items_start()
+            .pt(px(96.))
+            .px_4()
+            .bg(gpui::black().opacity(0.35 * shown))
+            .when(!closing, |d| {
+                d.occlude().on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, window, cx| this.close_switcher(window, cx)),
+                )
+            })
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .relative()
+                    .top(px(-8. * (1. - shown)))
+                    .opacity(shown)
+                    .child(card)
+                    .children(crate::motion::inert(closing)),
+            );
+        Some(
+            dialog("switcher-layer", purpose.name(), layer)
+                .closing(closing)
+                .into_any_element(),
+        )
+    }
+
+    /// The conversation `step` rows away from the open one in the list.
+    pub(super) fn step_conversation(&mut self, step: isize, cx: &mut Context<Self>) {
+        let shown = self.shown_conversations(cx);
+        if shown.is_empty() {
+            return;
+        }
+        let current = self
+            .chat
+            .read(cx)
+            .active_conversation
+            .as_ref()
+            .and_then(|id| shown.iter().position(|c| c == id));
+        let next = match current {
+            Some(ix) => (ix as isize + step).rem_euclid(shown.len() as isize) as usize,
+            None if step > 0 => 0,
+            None => shown.len() - 1,
+        };
+        self.open_conversation(shown[next].clone(), cx);
+    }
+
+    /// Escape: closes what is on top, but on wide windows leaves the
+    /// conversation itself open.
+    pub(super) fn dismiss(&mut self, narrow: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.camera.is_some() {
+            self.close_camera();
+            return;
+        }
+        if self.shortcuts {
+            self.show_shortcuts(false, cx);
+            return;
+        }
+        if self.switcher.shown {
+            self.close_switcher(window, cx);
+            return;
+        }
+        if self.open.menu.take().is_some() {
+            cx.notify();
+            return;
+        }
+        if self.viewing() {
+            self.close_viewer(cx);
+            return;
+        }
+        if self.call_fills(cx) {
+            self.call.update(cx, |call, cx| call.set_full(false, cx));
+            return;
+        }
+        let bare_chat = {
+            let chat = self.chat.read(cx);
+            chat.active_conversation.is_some()
+                && chat.thread.is_none()
+                && chat.past.is_none()
+                && chat.thread_list.is_none()
+                && chat.search.is_none()
+                && self.open.emoji.is_none()
+                && self.open.jumped.is_none()
+                && !self.open.confirm_leave
+                && !self.open.refusing
+                && self.open.panel.is_none()
+                && !self.open.show_details
+                && !self.media.recording()
+                && self.open.editing.is_none()
+                && self.writing.along.replying_to.is_none()
+                && self.open.poll.is_none()
+                && self.open.location.is_none()
+                && self.open.schedule.is_none()
+                && self.writing.along.attached.is_empty()
+        };
+        // A dialog over it goes first.
+        let bare_chat = bare_chat && matches!(self.back_target(cx), Some(BackTarget::Chat));
+        if narrow || !bare_chat {
+            self.system_back(window, cx);
+        } else {
+            // Nothing left to close: back to writing.
+            self.composer.update(cx, |s, cx| s.focus(window, cx));
+        }
+    }
+}

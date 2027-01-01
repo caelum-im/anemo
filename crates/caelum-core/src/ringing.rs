@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
+
+//! The calls that ring now, kept with the account: when another run of Caelum
+//! takes the account over, such as the app after a push woke it, they ring
+//! on there.
+
+use std::path::PathBuf;
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+use crate::{AccountId, Storage, fs, saved};
+
+pub struct RingingCalls {
+    path: Option<PathBuf>,
+    /// The file there is.
+    kept: Option<Vec<u8>>,
+}
+
+impl RingingCalls {
+    /// What an earlier run left, each in the form the backend gave it.
+    pub fn load<T: DeserializeOwned>(storage: &Storage, account: &AccountId) -> (Self, Vec<T>) {
+        let dir = storage.account_dir(account);
+        let path = dir.ok().map(|dir| dir.join("ringing.json"));
+        let calls = path.as_deref().and_then(saved::load).unwrap_or_default();
+        let kept = path.as_ref().and_then(|path| fs::read(path).ok());
+        (Self { path, kept }, calls)
+    }
+
+    /// Whether any still rang when the account last ran, as far as that run
+    /// found out.
+    pub fn are_any(storage: &Storage, account: &AccountId) -> bool {
+        let (_, calls) = Self::load::<serde_json::Value>(storage, account);
+        !calls.is_empty()
+    }
+
+    /// These ring now, and no others.
+    pub fn set<T: Serialize>(&mut self, calls: &[T]) {
+        let Some(path) = &self.path else {
+            return;
+        };
+        let new = (!calls.is_empty())
+            .then(|| serde_json::to_vec(calls).ok())
+            .flatten();
+        if new == self.kept {
+            return;
+        }
+        let done = match &new {
+            Some(new) => fs::write_atomic(path, new),
+            None => fs::remove_file(path),
+        };
+        if let Err(e) = done {
+            log::warn!("keeping the calls that ring: {e}");
+        }
+        self.kept = new;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn calls_ring_on_in_another_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::new(dir.path(), false).unwrap();
+        let account = AccountId("mx-1".into());
+        let (mut ringing, before) = RingingCalls::load::<String>(&storage, &account);
+        assert!(before.is_empty());
+        ringing.set(&["a", "b"]);
+        ringing.set(&["b"]);
+        assert!(RingingCalls::are_any(&storage, &account));
+        let (mut later, before) = RingingCalls::load::<String>(&storage, &account);
+        assert_eq!(before, ["b"]);
+        later.set::<String>(&[]);
+        assert!(!RingingCalls::are_any(&storage, &account));
+        let (_, before) = RingingCalls::load::<String>(&storage, &account);
+        assert!(before.is_empty());
+    }
+}

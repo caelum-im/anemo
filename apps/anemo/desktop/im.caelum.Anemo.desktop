@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Anemo
+GenericName=Chat
+Comment=Chat over Matrix
+Exec=anemo %u
+Icon=im.caelum.Anemo
+Terminal=false
+MimeType=x-scheme-handler/matrix;
+Categories=Network;InstantMessaging;Chat;
+Keywords=Matrix;Messenger;
+StartupNotify=true
+StartupWMClass=im.caelum.Anemo

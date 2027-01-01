@@ -1,0 +1,49 @@
+name: macOS
+
+# Apart from ci.yml, because GitHub at times has no macOS runner to give and
+# then cancels the job, which would fail the whole of CI.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A new push to a pull request ends the runs of the one before it. Each push
+# to main keeps its own.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  macos:
+    name: macOS (clippy, app bundle, tests)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: macos
+      # The crates with code of their own for macOS, and what uses them.
+      - run: >
+          cargo clippy --locked
+          -p anemo-desktop -p caelum-desktop
+          -p caelum-camera -p caelum-video -p caelum-ui
+          -- -D warnings
+      - run: scripts/build-macos.sh --debug
+      # As in ci.yml's job for Windows: the app is named so that most
+      # dependencies built above are used again.
+      - run: >
+          cargo test --locked
+          -p anemo-desktop -p caelum-desktop
+          -p caelum-core -p caelum-image
+          -p caelum-audio -p caelum-camera -p caelum-video

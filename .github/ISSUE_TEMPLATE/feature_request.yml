@@ -1,0 +1,22 @@
+name: Feature request
+description: Something Anemo should do, or do better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is missing
+      description: What you want to do, and what stops you today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work
+      description: If you have an idea of it. If other apps do it well, name them. If it needs a Matrix MSC, link it.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Working on it
+      options:
+        - label: I would like to work on this myself

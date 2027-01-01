@@ -1,0 +1,1298 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
+
+//! The conversation being shown: its header, banners, messages and composer,
+//! laid out in a column, with its details or members beside it.
+
+use std::time::Duration;
+
+use super::info::Info;
+use super::open::{Panel, SideTab};
+use caelum_core::{
+    AccountId, Conversation, ConversationDetails, ConversationKind, DeviceTrust, IdentityTrust,
+    JoinRule, Visit,
+};
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, list,
+};
+
+use super::{
+    CaelumApp, MEMBERS_LAYOUT, MenuKind,
+    header::{beside_title, title_lines},
+    rooms::{Why, typed_reason},
+};
+use crate::i18n::{t, tr};
+use crate::icons::{Icon, icon};
+use crate::layout::Edge as _;
+use crate::motion::HoverFadeExt as _;
+use crate::theme::space;
+use crate::theme::{Palette, Type as _};
+use crate::widgets::{
+    Button, ButtonKind, Tone, badge, button, button_inset, empty_state, icon_button_in, notice,
+    target_size, text_field,
+};
+use crate::zoom;
+use crate::zoom::px;
+
+/// Brings a screen in over the one before it, on a phone.
+fn slide_in(id: String, screen: AnyElement) -> AnyElement {
+    use gpui::AnimationExt as _;
+    div()
+        .relative()
+        .size_full()
+        .child(screen)
+        .with_animation(
+            gpui::ElementId::Name(id.into()),
+            gpui::Animation::new(Duration::from_millis(220)).with_easing(crate::motion::ease_out),
+            |d, t| d.opacity(0.4 + 0.6 * t).left(px(48. * (1. - t))),
+        )
+        .into_any_element()
+}
+
+impl CaelumApp {
+    /// Under a conversation's header: an invitation to answer, the user's
+    /// own request to join, or that the other person's identity changed.
+    /// `own_verified` says whether this device may verify other people.
+    pub(super) fn render_contact_banner(
+        &self,
+        conversation: &Conversation,
+        own_verified: bool,
+        palette: &Palette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        // The details, where they are open, ask themselves.
+        let asked_in_details =
+            self.open.show_details && self.open.tab == SideTab::Info && conversation.joined();
+        let leaving = self.open.confirm_leave && !asked_in_details;
+        let (tone, mark, text, actions) = if leaving {
+            (
+                Tone::Warning,
+                Icon::DoorOpen,
+                self.leave_question(conversation, cx),
+                vec![
+                    button(
+                        "leave-cancel",
+                        t("cancel"),
+                        ButtonKind::Outline,
+                        palette,
+                        cx.listener(|this, _, _, cx| {
+                            this.open.confirm_leave = false;
+                            cx.notify();
+                        }),
+                    ),
+                    button(
+                        "leave-confirm",
+                        t("leave"),
+                        ButtonKind::Danger,
+                        palette,
+                        cx.listener(|this, _, _, cx| {
+                            this.open.confirm_leave = false;
+                            let reason = typed_reason(&this.rooms.leave_reason, cx);
+                            this.chat
+                                .update(cx, |chat, _| chat.leave_conversation(reason));
+                        }),
+                    ),
+                ],
+            )
+        } else if let Some((inviter, server)) = self
+            .refusable(conversation, cx)
+            .filter(|_| self.open.refusing)
+        {
+            let refuse = |from: String| {
+                cx.listener(move |this: &mut Self, _, _, cx| {
+                    this.open.refusing = false;
+                    let from = from.clone();
+                    this.chat.update(cx, |chat, _| chat.refuse_invites(from));
+                })
+            };
+            let (whose, everyone) = match &server {
+                Some(server) => (
+                    format!("{inviter}, or from everyone on {server}"),
+                    Some(button(
+                        "invite-refuse-server",
+                        "The whole server",
+                        ButtonKind::Danger,
+                        palette,
+                        refuse(server.clone()),
+                    )),
+                ),
+                None => (inviter.clone(), None),
+            };
+            let mut actions = vec![
+                button(
+                    "invite-refuse-cancel",
+                    t("cancel"),
+                    ButtonKind::Outline,
+                    palette,
+                    cx.listener(|this, _, _, cx| {
+                        this.open.refusing = false;
+                        cx.notify();
+                    }),
+                ),
+                button(
+                    "invite-refuse-person",
+                    if server.is_some() {
+                        "Only this person"
+                    } else {
+                        "Block invitations"
+                    },
+                    ButtonKind::Danger,
+                    palette,
+                    refuse(inviter),
+                ),
+            ];
+            actions.extend(everyone);
+            (
+                Tone::Warning,
+                Icon::Ban,
+                format!(
+                    "Decline, and see no more invitations from {whose}? You can take them again \
+                     in the settings, under Privacy."
+                ),
+                actions,
+            )
+        } else if let Some(invite) = &conversation.invite {
+            let answer = |accept: bool| {
+                cx.listener(move |this: &mut Self, _, _, cx| {
+                    this.chat.update(cx, |chat, _| chat.answer_invite(accept))
+                })
+            };
+            let direct = conversation.kind == ConversationKind::Direct;
+            let text = match (&invite.inviter, direct) {
+                (Some(inviter), true) => tr!("invite-chat", name = inviter.as_str()),
+                (None, true) => tr!("invite-chat", name = conversation.name.as_str()),
+                (Some(inviter), false) => {
+                    tr!(
+                        "invite-room-by",
+                        name = inviter.as_str(),
+                        room = conversation.name.as_str()
+                    )
+                }
+                (None, false) => tr!("invite-room", room = conversation.name.as_str()),
+            };
+            // Strangers can write anything there, so the user asks for it.
+            let shown = self.open.shows_reason;
+            let text = match &invite.reason {
+                Some(reason) if shown => format!("{text} Their reason: {reason}"),
+                _ => text,
+            };
+            let reason = invite.reason.as_ref().filter(|_| !shown).map(|_| {
+                button(
+                    "invite-show-reason",
+                    "Show reason",
+                    ButtonKind::Outline,
+                    palette,
+                    cx.listener(|this, _, _, cx| {
+                        this.open.shows_reason = true;
+                        cx.notify();
+                    }),
+                )
+            });
+            let block = self.refusable(conversation, cx).map(|_| {
+                button(
+                    "invite-refuse",
+                    t("invite-block"),
+                    ButtonKind::Outline,
+                    palette,
+                    cx.listener(|this, _, _, cx| {
+                        this.open.refusing = true;
+                        cx.notify();
+                    }),
+                )
+            });
+            let mut actions: Vec<_> = reason.into_iter().chain(block).collect();
+            actions.extend([
+                button(
+                    "invite-decline",
+                    t("decline"),
+                    ButtonKind::Outline,
+                    palette,
+                    answer(false),
+                ),
+                button(
+                    "invite-accept",
+                    if direct { t("accept") } else { t("join") },
+                    ButtonKind::Primary,
+                    palette,
+                    answer(true),
+                ),
+            ]);
+            (Tone::Action, Icon::Inbox, text, actions)
+        } else if conversation.knocked {
+            (
+                Tone::Info,
+                Icon::DoorOpen,
+                tr!("knock-waiting", room = conversation.name.as_str()),
+                vec![button(
+                    "knock-cancel",
+                    t("knock-cancel"),
+                    ButtonKind::Outline,
+                    palette,
+                    cx.listener(|this, _, _, cx| {
+                        this.chat
+                            .update(cx, |chat, _| chat.leave_conversation(None));
+                    }),
+                )],
+            )
+        } else {
+            let peer = conversation
+                .peer
+                .as_ref()
+                .filter(|p| p.trust == IdentityTrust::Changed)?;
+            (
+                Tone::Warning,
+                Icon::ShieldAlert,
+                format!(
+                    "{}'s identity changed since you verified them. Verify them again, or \
+                     withdraw the verification to keep chatting unverified.",
+                    conversation.name
+                ),
+                self.identity_actions(peer, &conversation.name, own_verified, palette, cx),
+            )
+        };
+        let mut actions: Vec<_> = actions.into_iter().map(|b| b.into_any_element()).collect();
+        if leaving {
+            // The buttons stay side by side, under the field where it is
+            // narrow.
+            let field = self.render_leave_reason(palette, window, cx);
+            let field = div().flex_1().min_w(px(240.)).child(field);
+            let buttons = div().flex().items_end().gap_2().ml_auto().children(actions);
+            actions = vec![field.into_any_element(), buttons.into_any_element()];
+        }
+        Some(notice(tone, mark, text, actions, palette).into_any_element())
+    }
+
+    /// The field for why the user leaves.
+    pub(super) fn render_leave_reason(
+        &self,
+        palette: &Palette,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let input = &self.rooms.leave_reason;
+        text_field("leave-reason", "Reason", input, palette, window, cx).into_any_element()
+    }
+
+    /// Who sent the conversation's invitation, and their server if it is not
+    /// the user's own, where the user can take no more invitations from them.
+    fn refusable(
+        &self,
+        conversation: &Conversation,
+        cx: &gpui::App,
+    ) -> Option<(String, Option<String>)> {
+        let account = self.chat.read(cx).active()?;
+        account.privacy.invite_rules.as_ref()?;
+        let inviter = conversation.invite.as_ref()?.inviter_address.clone()?;
+        let server = |address: &str| Some(address.split_once(':')?.1.to_owned());
+        let theirs = server(&inviter).filter(|theirs| {
+            let own = server(&account.user_id);
+            own.as_ref() != Some(theirs)
+        });
+        Some((inviter, theirs))
+    }
+
+    /// The open conversation's notification level, to choose from, in a
+    /// strip under its header.
+    pub(super) fn render_notify(
+        &self,
+        conversation: &Conversation,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .id("notify-panel")
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap_1()
+            .px_4()
+            .py_2()
+            .border_b_1()
+            .border_color(palette.border)
+            .bg(palette.surface)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    // The close button under the header's last one.
+                    .icon_at_end()
+                    .child(
+                        div()
+                            .flex_1()
+                            .t_small()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(palette.foreground)
+                            .child(t("notifications")),
+                    )
+                    .child(icon_button_in(
+                        "notify-close",
+                        Icon::X,
+                        16.,
+                        palette.muted_foreground,
+                        t("close"),
+                        palette,
+                        cx.listener(|this, _, _, cx| {
+                            this.open.panel = None;
+                            cx.notify();
+                        }),
+                    )),
+            )
+            .child(self.notify_choices(conversation, palette, cx))
+    }
+
+    pub(super) fn render_chat(
+        &self,
+        palette: &Palette,
+        narrow: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let chat = self.chat.read(cx);
+        let Some(account) = chat.active() else {
+            return self
+                .render_placeholder(palette, false, cx)
+                .into_any_element();
+        };
+        let Some(conversation) = chat
+            .active_conversation
+            .as_ref()
+            .and_then(|id| account.conversations.get(id))
+            .cloned()
+        else {
+            let Some(page) = self.render_page(palette, narrow, window, cx) else {
+                return self
+                    .render_placeholder(palette, true, cx)
+                    .into_any_element();
+            };
+            return match narrow {
+                true => slide_in("page-open".into(), page),
+                false => page,
+            };
+        };
+        let details = account.rooms.details.get(&conversation.id).cloned();
+        let protocol = account.protocol;
+        let width = zoom::viewport_width(window);
+        let side = self.side_shown(width, cx).map(|tab| match tab {
+            SideTab::Info => self.render_info(
+                &Info {
+                    conversation: &conversation,
+                    details: details.as_ref(),
+                    protocol,
+                    palette,
+                },
+                narrow,
+                window,
+                cx,
+            ),
+            SideTab::Members => self.panes.members(narrow, window),
+        });
+        if narrow {
+            // On phones the conversation slides in over the list, and what is
+            // about it over the conversation.
+            if let Some(side) = side {
+                return slide_in(format!("info-open-{}", conversation.id), side);
+            }
+            let pane = self.render_chat_column(
+                &conversation,
+                details.as_ref(),
+                palette,
+                narrow,
+                window,
+                cx,
+            );
+            return slide_in(format!("chat-open-{}", conversation.id), pane);
+        }
+        // Where the member list has its place, the panel is there already;
+        // elsewhere it eases in from the right edge.
+        let there = width >= MEMBERS_LAYOUT && self.show_members;
+        let side = side.map(|side| {
+            if there {
+                return side;
+            }
+            use gpui::AnimationExt as _;
+            div()
+                .relative()
+                .flex_none()
+                .h_full()
+                .child(side)
+                .with_animation(
+                    gpui::ElementId::Name(format!("info-open-{}", conversation.id).into()),
+                    gpui::Animation::new(Duration::from_millis(200))
+                        .with_easing(crate::motion::ease_out),
+                    |d, t| d.opacity(t).left(px(24. * (1. - t))),
+                )
+                .into_any_element()
+        });
+        let pane =
+            self.render_chat_column(&conversation, details.as_ref(), palette, narrow, window, cx);
+        switch_fade(
+            &conversation.id,
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(pane)
+                .children(side),
+        )
+    }
+
+    /// The conversation: header, banners, messages and composer; or the list
+    /// of its threads, or a search of it, in their place.
+    pub(super) fn render_chat_column(
+        &self,
+        conversation: &Conversation,
+        details: Option<&ConversationDetails>,
+        palette: &Palette,
+        narrow: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let chat = self.chat.read(cx);
+        let Some(account) = chat.active() else {
+            return div().into_any_element();
+        };
+        if let Some(list) = &chat.thread_list {
+            return self.render_threads(conversation, list, narrow, palette, cx);
+        }
+        if let Some(search) = &chat.search {
+            return self.render_search(conversation, search, palette, window, cx);
+        }
+        // Until the user answers an invitation, or is let in, there is
+        // nothing to show or send.
+        let pending = conversation.pending();
+        let in_thread = chat.thread.is_some();
+        let own_verified = account
+            .crypto
+            .status
+            .is_some_and(|e| e.device == DeviceTrust::Verified);
+        let typing = chat.active_timeline().and_then(|t| typing_line(&t.typing));
+        let ended = account.ended.map(|_| account.id.clone());
+        let offline = render_offline(account, palette);
+        let past = chat.shown_past().map(|past| past.from_ms);
+        let room = details
+            .and_then(|d| d.room.as_ref())
+            .filter(|_| !in_thread && !pending);
+        let visit = conversation.visit;
+        let drop_wash = palette.brand_wash;
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .bg(palette.background)
+            // Files dragged here from the desktop are attached when dropped.
+            .when(
+                conversation.joined() && ended.is_none() && past.is_none(),
+                |d| {
+                    d.drag_over::<gpui::ExternalPaths>(move |style, _, _, _| style.bg(drop_wash))
+                        .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
+                            this.attach_paths(paths.paths(), cx)
+                        }))
+                },
+            )
+            .child(self.render_header(conversation, details, palette, narrow, window, cx))
+            .children(offline)
+            .children(self.render_call_stage(cx))
+            .children(self.render_ongoing_call(palette, cx))
+            .children(self.render_contact_banner(conversation, own_verified, palette, window, cx))
+            .children(self.render_identity_changes(conversation, own_verified, palette, cx))
+            .children(self.render_live_share(palette, cx))
+            .children(self.render_scheduled(palette, cx))
+            .children(self.render_room_banners(room, palette, cx))
+            .children(self.render_panels(conversation, own_verified, palette, cx))
+            .child(self.panes.timeline(window))
+            .children(typing.map(|typing| self.render_typing(typing, palette, cx)))
+            .when(!pending, |d| {
+                d.child(if let Some(account) = ended {
+                    self.render_signed_out(account, palette, cx)
+                } else if let Some(from_ms) = past {
+                    self.render_past_bar(from_ms, palette, cx)
+                } else if let Some(visit) = visit {
+                    self.render_visit_bar(visit, palette, cx)
+                } else {
+                    self.render_composer(palette, window, cx).into_any_element()
+                })
+            })
+            .into_any_element()
+    }
+
+    /// In place of the composer once the server ended the session.
+    fn render_signed_out(
+        &self,
+        account: AccountId,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let action = self.sign_in_again_button("write-sign-in", account, palette, cx);
+        notice(
+            Tone::Action,
+            Icon::UserRound,
+            "Your server signed this device out.",
+            vec![action.into_any_element()],
+            palette,
+        )
+        // At the pane's foot, its line is on the messages' side.
+        .border_b_0()
+        .border_t_1()
+        .into_any_element()
+    }
+
+    /// In place of the composer in a room the user reads without being in it.
+    fn render_visit_bar(
+        &self,
+        visit: Visit,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let join = match visit.join_rule {
+            Some(JoinRule::Invite) => None,
+            Some(JoinRule::Knock) => Some(t("visit-ask")),
+            _ => Some(t("join")),
+        };
+        let text = match join {
+            Some(_) => t("visit-reading"),
+            None => "You are reading this room without being in it. Only people invited can join.",
+        };
+        let asks = visit.join_rule == Some(JoinRule::Knock);
+        let join = join.map(|label| {
+            button(
+                "visit-join",
+                label,
+                ButtonKind::Primary,
+                palette,
+                cx.listener(move |this, _, window, cx| {
+                    let chat = this.chat.read(cx);
+                    let name = chat.open_name().filter(|_| asks);
+                    match name {
+                        Some(name) => this.ask_why(Why::Join(name), window, cx),
+                        None => this.chat.update(cx, |chat, _| chat.join_visited(None)),
+                    }
+                }),
+            )
+            .into_any_element()
+        });
+        notice(
+            Tone::Info,
+            Icon::Eye,
+            text,
+            join.into_iter().collect(),
+            palette,
+        )
+        // At the pane's foot, its line is on the messages' side.
+        .border_b_0()
+        .border_t_1()
+        .into_any_element()
+    }
+
+    /// The panel between the header and the messages, if one is open.
+    fn render_panels(
+        &self,
+        conversation: &Conversation,
+        own_verified: bool,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let chat = self.chat.read(cx);
+        let Some(panel) = self.open.panel.filter(|_| chat.active().is_some()) else {
+            return Vec::new();
+        };
+        match panel {
+            Panel::Days => self.render_days(palette, cx).into_iter().collect(),
+            Panel::Notify if !conversation.joined() => Vec::new(),
+            Panel::Notify => vec![
+                self.render_notify(conversation, palette, cx)
+                    .into_any_element(),
+            ],
+            Panel::Security => conversation
+                .peer
+                .as_ref()
+                .map(|peer| {
+                    self.render_identity(peer, &conversation.name, own_verified, palette, cx)
+                        .into_any_element()
+                })
+                .into_iter()
+                .collect(),
+        }
+    }
+
+    /// The open conversation's messages, for their pane.
+    pub(super) fn render_open_timeline(
+        &self,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let chat = self.chat.read(cx);
+        let open = chat.active_conversation.as_ref()?;
+        let conversation = chat.active()?.conversations.get(open)?.clone();
+        Some(
+            self.render_timeline(&conversation, palette, window, cx)
+                .into_any_element(),
+        )
+    }
+
+    /// The messages, and what floats over them.
+    fn render_timeline(
+        &self,
+        conversation: &Conversation,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let emoji_shown = crate::motion::presence(
+            "emoji-picker",
+            self.open.emoji.is_some(),
+            Duration::from_millis(200),
+            window,
+            cx,
+        );
+        let pending = conversation.pending();
+        let timeline = self.chat.read(cx).active_timeline();
+        let loading = timeline.is_some_and(|t| t.loading_older);
+        let at_start = timeline.is_some_and(|t| t.at_start);
+        let empty = timeline.is_none_or(|t| t.is_empty());
+        // Its own bar goes back to the newest.
+        let past = self.messages.past;
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(
+                div()
+                    .id("messages")
+                    .role(gpui::Role::List)
+                    .aria_label("Messages")
+                    .size_full()
+                    .child(
+                        list(
+                            self.messages.list.clone(),
+                            cx.processor(|this, ix: usize, _window, cx| {
+                                this.render_message(ix, cx)
+                            }),
+                        )
+                        .size_full()
+                        // Space between the newest message and the composer.
+                        .pb_4(),
+                    ),
+            )
+            .child(self.look_around(cx))
+            .when(loading && !pending, |d| d.child(loading_history(palette)))
+            .when_some(
+                self.messages.unread_above().filter(|_| !loading),
+                |d, count| d.child(self.render_jump_to_unread(count, palette, cx)),
+            )
+            .when(empty && !loading && !pending, |d| {
+                d.child(self.render_nothing_yet(conversation, at_start, palette))
+            })
+            .when(self.messages.away_from_end && !empty && !past, |d| {
+                d.child(self.render_jump_to_end(palette, cx))
+            })
+            .when_some(emoji_shown, |d, shown| {
+                let closing = self.open.emoji.is_none();
+                let scrim = palette.scrim;
+                d.child(
+                    div()
+                        .id("emoji-scrim")
+                        .absolute()
+                        .inset_0()
+                        .bg(scrim.opacity(scrim.a * shown * 0.5))
+                        .when(!closing, |d| {
+                            d.occlude().on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.open.emoji = None;
+                                    cx.notify();
+                                }),
+                            )
+                        }),
+                )
+                .child(self.render_emoji_picker(palette, shown, window, cx))
+            })
+    }
+
+    /// What stands in for messages when there are none to show.
+    fn render_nothing_yet(
+        &self,
+        conversation: &Conversation,
+        at_start: bool,
+        palette: &Palette,
+    ) -> gpui::Div {
+        let (glyph, title, text) = nothing_yet(conversation, at_start);
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(empty_state(glyph, title, text, Vec::new(), palette))
+    }
+
+    /// Whether older messages are to load for the list to fill. Without
+    /// enough of them it does not scroll, and scrolling is what loads more.
+    fn wants_older(&self, cx: &gpui::App) -> bool {
+        let chat = self.chat.read(cx);
+        !self.messages.past
+            && self.messages.leaves_room()
+            && chat.error.is_none()
+            && chat
+                .place()
+                .is_some_and(|place| self.messages.is_of(&place))
+            && chat.active().is_some_and(|account| {
+                let open = chat.active_conversation.as_ref();
+                let open = open.and_then(|id| account.conversations.get(id));
+                open.is_some_and(|conversation| !conversation.pending())
+            })
+            && chat
+                .active_timeline()
+                .is_some_and(|t| !t.at_start && !t.loading_older)
+    }
+
+    fn load_to_fill(&mut self, cx: &mut Context<Self>) {
+        let loaded = self.chat.read(cx).active_timeline().map_or(0, |t| t.len());
+        if self.wants_older(cx) && self.messages.tries_to_fill(loaded) {
+            self.chat.update(cx, |chat, cx| chat.load_older(cx));
+        }
+    }
+
+    /// Notes, once the list is drawn, whether the first unread message is
+    /// out of sight above, or the newest below. Both have a button that goes
+    /// there. Loads older messages if there is room for them.
+    fn look_around(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let app = cx.entity().downgrade();
+        let sight = self.messages.unread_sight.clone();
+        let looks = self.messages.looks_for_unread();
+        gpui::canvas(
+            move |_, window, cx| {
+                let first = looks && !sight.looked.replace(true);
+                let Some(app) = app.upgrade() else {
+                    return;
+                };
+                if app.read(cx).wants_older(cx) {
+                    let app = app.clone();
+                    window.defer(cx, move |_, cx| {
+                        app.update(cx, |this, cx| this.load_to_fill(cx))
+                    });
+                }
+                let messages = &app.read(cx).messages;
+                let shows = messages.unread_above().is_some();
+                let away = messages.ends_below() && !messages.away_from_end;
+                if away || (first && shows) {
+                    window.defer(cx, move |_, cx| {
+                        app.update(cx, |this, cx| {
+                            this.messages.away_from_end |= away;
+                            cx.notify();
+                        })
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0()
+    }
+
+    /// "42 new messages", over the timeline while the first is out of sight.
+    fn render_jump_to_unread(
+        &self,
+        count: u64,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let label = match count {
+            ..1000 => tr!("new-messages", count = count),
+            _ => t("new-messages-many").to_owned(),
+        };
+        div()
+            .absolute()
+            .top_2()
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .rounded_full()
+                    .bg(palette.elevated)
+                    .border_1()
+                    .border_color(palette.border)
+                    .shadow(palette.popover_shadow())
+                    .child(
+                        Button::new("jump-to-unread")
+                            .accessibility_label(tr!("new-messages-go", messages = label.as_str()))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .pl_3()
+                            .pr_2()
+                            .rounded_full()
+                            .cursor_pointer()
+                            .hover_fade(gpui::transparent_black(), palette.fill_hover)
+                            .tap_height(space::CHIP)
+                            .t_small()
+                            .text_color(palette.foreground)
+                            .on_click(cx.listener(|this, _, _, cx| this.go_to_unread(cx)))
+                            .child(icon(Icon::ArrowUp, 14., palette.brand))
+                            .child(label),
+                    )
+                    .child(
+                        icon_button_in(
+                            "forget-unread",
+                            Icon::X,
+                            14.,
+                            palette.muted_foreground,
+                            "Hide",
+                            palette,
+                            cx.listener(|this, _, _, cx| {
+                                this.messages.forget_unread();
+                                cx.notify();
+                            }),
+                        )
+                        .size(target_size(space::CHIP))
+                        .rounded_full(),
+                    ),
+            )
+    }
+
+    fn render_jump_to_end(&self, palette: &Palette, cx: &Context<Self>) -> gpui::Div {
+        let missed = self.messages.missed;
+        div().absolute().bottom_3().right_4().child(
+            div()
+                .relative()
+                .child(
+                    icon_button_in(
+                        "jump-to-latest",
+                        Icon::ArrowDown,
+                        18.,
+                        palette.foreground,
+                        t("jump-to-newest"),
+                        palette,
+                        cx.listener(|this, _, _, cx| {
+                            this.messages.jump_to_end();
+                            cx.notify();
+                        }),
+                    )
+                    .size(target_size(36.))
+                    .rounded(px(10.))
+                    .colors(palette.elevated, palette.fill_selected)
+                    .border_1()
+                    .border_color(palette.border)
+                    .shadow(palette.popover_shadow()),
+                )
+                .when(missed > 0, |d| {
+                    d.child(div().absolute().top(px(-6.)).right(px(-4.)).child(badge(
+                        missed.min(99).to_string(),
+                        palette.primary,
+                        palette.primary_foreground,
+                    )))
+                }),
+        )
+    }
+
+    /// "Kofi is typing" with three dots that pulse, in a small bubble where
+    /// the next message will show.
+    pub(super) fn render_typing(
+        &self,
+        typing: String,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        use gpui::AnimationExt as _;
+        let still = cx.reduce_motion();
+        let dots = (0..3u32).map(|i| {
+            let dot = div()
+                .size(px(5.))
+                .rounded_full()
+                .bg(palette.muted_foreground);
+            if still {
+                dot.into_any_element()
+            } else {
+                dot.with_animation(
+                    ("typing-dot", i),
+                    gpui::Animation::new(Duration::from_millis(1200)).repeat(),
+                    move |d, t| {
+                        // Each dot brightens in turn.
+                        let phase = (t * 3. - i as f32).rem_euclid(3.);
+                        let lit = if phase < 1. {
+                            1. - (phase - 0.5).abs() * 2.
+                        } else {
+                            0.
+                        };
+                        d.opacity(0.35 + 0.65 * lit)
+                    },
+                )
+                .into_any_element()
+            }
+        });
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_4()
+            .h(px(22.))
+            .child(div().flex().items_center().gap(px(3.)).children(dots))
+            .child(
+                div()
+                    .truncate()
+                    .t_meta()
+                    .text_color(palette.muted_foreground)
+                    .child(typing),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn render_threads(
+        &self,
+        conversation: &Conversation,
+        list: &crate::state::ThreadList,
+        narrow: bool,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let hover = palette.accent;
+        let entries = list
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(ix, entry)| {
+                let root = entry.root.clone();
+                let replies = tr!("replies", count = entry.summary.replies);
+                let unread = conversation
+                    .thread_unread
+                    .get(&entry.root)
+                    .copied()
+                    .or((entry.unread > 0).then_some(entry.unread));
+                Button::new(("thread-entry", ix))
+                    .hover_fade(gpui::transparent_black(), hover)
+                    .accessibility_label(format!("{} · {} · {replies}", entry.sender, entry.body))
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_1()
+                    .px_4()
+                    .py_3()
+                    .border_b_1()
+                    .border_color(palette.border)
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_thread(root.clone(), window, cx)
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .w_full()
+                            .items_end()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .truncate()
+                                    .t_name()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(entry.sender.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .t_meta()
+                                    // Its baseline on the name's.
+                                    .line_height(px(16.))
+                                    .text_color(palette.muted_foreground)
+                                    .child(replies),
+                            )
+                            .when_some(unread, |d, n| {
+                                d.child(badge(
+                                    n.to_string(),
+                                    palette.primary,
+                                    palette.primary_foreground,
+                                ))
+                            }),
+                    )
+                    .child(div().truncate().w_full().t_body().child(entry.body.clone()))
+                    .when_some(entry.summary.latest.as_ref(), |d, (sender, body)| {
+                        d.child(
+                            div()
+                                .truncate()
+                                .w_full()
+                                .t_small()
+                                .text_color(palette.muted_foreground)
+                                .child(format!("{sender} · {body}")),
+                        )
+                    })
+            })
+            .collect::<Vec<_>>();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(palette.background)
+            .text_color(palette.foreground)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .h(px(space::HEADER))
+                    .pl(button_inset())
+                    .pr_2()
+                    .flex_none()
+                    .border_b_1()
+                    .border_color(palette.border)
+                    .child(icon_button_in(
+                        "back",
+                        Icon::ArrowLeft,
+                        18.,
+                        palette.muted_foreground,
+                        t("back-to-conversation"),
+                        palette,
+                        cx.listener(|this, _, window, cx| this.back(window, cx)),
+                    ))
+                    // Laid out as an open thread's header.
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_2()
+                            .min_w_0()
+                            .map(|d| if narrow { d.flex_1() } else { d.flex_none() })
+                            .child(icon(Icon::MessagesSquare, 20., palette.faint).flex_none())
+                            .child(title_lines(
+                                t("threads").to_owned(),
+                                narrow.then(|| conversation.name.clone()),
+                                palette,
+                            )),
+                    )
+                    .when(!narrow, |d| {
+                        d.child(beside_title(conversation.name.clone(), palette))
+                    }),
+            )
+            .child(
+                div()
+                    .id("thread-list")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .children(entries)
+                    .when(list.loading, |d| {
+                        d.child(div().p_4().t_small().child(t("threads-loading")))
+                    })
+                    .when(
+                        list.entries.is_empty()
+                            && !list.loading
+                            && !list.more
+                            && list.error.is_none(),
+                        |d| {
+                            d.child(div().flex().justify_center().pt_10().child(empty_state(
+                                Icon::MessagesSquare,
+                                t("threads-empty"),
+                                t("threads-empty-about"),
+                                Vec::new(),
+                                palette,
+                            )))
+                        },
+                    )
+                    .when_some(list.error.as_ref(), |d, _| {
+                        d.child(
+                            div()
+                                .p_4()
+                                .t_small()
+                                .text_color(palette.destructive)
+                                .child(t("threads-failed")),
+                        )
+                    })
+                    .when(list.more && !list.loading, |d| {
+                        d.child(div().px_4().py_3().child(button(
+                            "more-threads",
+                            if list.error.is_some() {
+                                t("try-again")
+                            } else {
+                                t("threads-more")
+                            },
+                            ButtonKind::Secondary,
+                            palette,
+                            cx.listener(|this, _, _, cx| {
+                                this.chat.update(cx, |chat, cx| chat.list_threads(true, cx));
+                            }),
+                        )))
+                    }),
+            )
+            .into_any_element()
+    }
+
+    /// The pane where a conversation would be: what to do to see one.
+    pub(super) fn render_placeholder(
+        &self,
+        palette: &Palette,
+        signed_in: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let shortcut = if cfg!(target_os = "macos") {
+            "⌘K"
+        } else {
+            "Ctrl+K"
+        };
+        let anchor = crate::widgets::Anchor::default();
+        let (glyph, title, text, actions) = if signed_in {
+            (
+                Icon::MessagesSquare,
+                t("pick-conversation").to_owned(),
+                tr!("pick-conversation-about", shortcut = shortcut),
+                vec![
+                    button(
+                        "placeholder-new",
+                        t("list-new"),
+                        ButtonKind::Primary,
+                        palette,
+                        cx.listener({
+                            let anchor = anchor.clone();
+                            move |this, _, _, cx| {
+                                this.toggle_menu(MenuKind::NewChat, anchor.bounds(), cx)
+                            }
+                        }),
+                    )
+                    .child(anchor.mark())
+                    .into_any_element(),
+                    button(
+                        "placeholder-find",
+                        tr!("pick-find", shortcut = shortcut),
+                        ButtonKind::Outline,
+                        palette,
+                        cx.listener(|this, _, window, cx| this.open_switcher(window, cx)),
+                    )
+                    .into_any_element(),
+                ],
+            )
+        } else {
+            (
+                Icon::UserPlus,
+                t("no-account").to_owned(),
+                t("no-account-about").to_owned(),
+                Vec::new(),
+            )
+        };
+        div()
+            .flex_1()
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(palette.background)
+            .child(empty_state(glyph, title, text, actions, palette))
+    }
+}
+
+/// On desktop, a conversation chosen from the list fades in over where the
+/// last one was. Keyed by the conversation, so opening its details beside
+/// it does not fade it again.
+pub(super) fn switch_fade(id: &caelum_core::ConversationId, pane: gpui::Div) -> AnyElement {
+    use gpui::AnimationExt as _;
+    pane.with_animation(
+        gpui::ElementId::Name(format!("chat-switch-{id}").into()),
+        gpui::Animation::new(Duration::from_millis(160)).with_easing(crate::motion::ease_out),
+        |d, t| d.opacity(0.25 + 0.75 * t),
+    )
+    .into_any_element()
+}
+
+/// "Ana is typing…" for the people typing, or `None` when nobody is.
+pub(super) fn typing_line(users: &[String]) -> Option<String> {
+    Some(match users {
+        [] => return None,
+        [one] => tr!("typing-one", a = one.as_str()),
+        [one, two] => tr!("typing-two", a = one.as_str(), b = two.as_str()),
+        [one, two, three] => tr!(
+            "typing-three",
+            a = one.as_str(),
+            b = two.as_str(),
+            c = three.as_str()
+        ),
+        _ => t("typing-many").to_owned(),
+    })
+}
+
+/// Says that older messages are on their way, over the newer ones.
+fn loading_history(palette: &Palette) -> gpui::Div {
+    div()
+        .absolute()
+        .top_2()
+        .left_0()
+        .right_0()
+        .flex()
+        .justify_center()
+        .child(
+            // Floats over the messages, so it stands apart from
+            // them rather than mixing with their text.
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_1()
+                .rounded_full()
+                .bg(palette.elevated)
+                .border_1()
+                .border_color(palette.border)
+                .shadow(palette.popover_shadow())
+                .t_meta()
+                .text_color(palette.muted_foreground)
+                .child(icon(Icon::Loader, 12., palette.muted_foreground))
+                .child(t("history-loading")),
+        )
+}
+
+/// Under the header while the account is offline, as phones show the list
+/// and how the account is connected elsewhere.
+fn render_offline(account: &crate::state::Account, palette: &Palette) -> Option<gpui::Div> {
+    let why = crate::errors::readable(account.offline_for_long()?);
+    let text = match why.trim_end_matches('.') {
+        "" => t("offline").to_owned(),
+        why => tr!("offline-because", reason = why),
+    };
+    Some(
+        notice(Tone::Warning, Icon::CloudOff, text, Vec::new(), palette)
+            .debug_selector(|| "offline-bar".into()),
+    )
+}
+
+/// The words, and their icon, for a conversation without messages.
+fn nothing_yet(conversation: &Conversation, at_start: bool) -> (Icon, String, String) {
+    let name = conversation.name.as_str();
+    if at_start {
+        (
+            Icon::MessageCircle,
+            tr!("messages-start", name = name),
+            if conversation.kind == ConversationKind::Group {
+                t("messages-start-room").to_owned()
+            } else {
+                tr!("messages-start-chat", name = name)
+            },
+        )
+    } else {
+        (
+            Icon::Loader,
+            t("messages-loading").to_owned(),
+            t("messages-loading-about").to_owned(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_conversation_says_why() {
+        let ana = Conversation::new("ana@example.org", "Ana", ConversationKind::Direct);
+        assert_eq!(nothing_yet(&ana, false).1, "Loading messages");
+        assert_eq!(nothing_yet(&ana, true).1, "This is the start of Ana");
+    }
+}

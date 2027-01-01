@@ -1,0 +1,651 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
+
+//! Setting the app up: its fields, and what it listens to.
+
+use caelum_core::{AccountId, ChatLink};
+use gpui::{
+    App, AppContext as _, Context, Entity, FollowMode, ListAlignment, ListState, Subscription,
+    Task, Window,
+};
+use gpui_base::input::{InputEvent, InputState, TextareaState};
+
+use super::emoji::EmojiPicker;
+use super::messages::MessageList;
+use super::overlays::Switcher;
+use super::{CaelumApp, Detail, ENTER_SENDS, media, rooms};
+use crate::about::AboutPanel;
+use crate::ime::Field;
+use crate::login::LoginView;
+use crate::security::SecurityPanel;
+use crate::settings::{SettingsEvent, SettingsPanel};
+use crate::state::{ChatEvent, ChatState};
+use crate::zoom::{self, px};
+use crate::{NotificationAction, PlatformHooks};
+
+/// The one-line text fields of the main window.
+pub(super) struct Fields {
+    /// The room to join, and the contact to add.
+    pub join: Entity<InputState>,
+    pub contact: Entity<InputState>,
+    /// The new group chat's name and the people to invite to it.
+    pub create_name: Entity<InputState>,
+    pub create_invite: Entity<InputState>,
+    /// The name of a folder, new or not.
+    pub folder_name: Entity<InputState>,
+    /// The details panel's: the conversation's name and topic, and who to
+    /// invite.
+    pub rename: Entity<InputState>,
+    pub topic: Entity<InputState>,
+    pub invite: Entity<InputState>,
+    /// Searches the open conversation.
+    pub search: Entity<InputState>,
+    /// Narrows the conversation list to names containing its text.
+    pub list_filter: Entity<InputState>,
+}
+
+impl Fields {
+    fn new(hooks: &PlatformHooks, window: &mut Window, cx: &mut Context<CaelumApp>) -> Self {
+        let mut field = |placeholder: &'static str, kind: Field| {
+            new_field(placeholder, kind, hooks, window, cx)
+        };
+        Self {
+            join: field("#room:example.org", Field::Address),
+            contact: field(super::add::PERSON_HINT, Field::Address),
+            create_name: field("Book club", Field::Prose),
+            create_invite: field(super::add::PERSON_HINT, Field::Address),
+            folder_name: field(crate::i18n::t("folder-name-hint"), Field::Prose),
+            rename: field("", Field::Prose),
+            topic: field("What it is about", Field::Prose),
+            invite: field(super::add::PERSON_HINT, Field::Address),
+            search: field("Words to find", Field::Prose),
+            list_filter: field(crate::i18n::t("list-find"), Field::Prose),
+        }
+    }
+
+    fn subscriptions(&self, window: &mut Window, cx: &mut Context<CaelumApp>) -> Vec<Subscription> {
+        let mut on_enter = |field, submit| on_enter(field, submit, window, cx);
+        let mut subscriptions = vec![
+            on_enter(&self.join, CaelumApp::submit_add_box),
+            on_enter(&self.contact, CaelumApp::submit_add_box),
+            on_enter(&self.create_name, CaelumApp::submit_create),
+            on_enter(&self.create_invite, CaelumApp::submit_create),
+            on_enter(&self.folder_name, CaelumApp::submit_folder),
+            on_enter(&self.rename, |this, window, cx| {
+                this.submit_detail(Detail::Name, window, cx)
+            }),
+            on_enter(&self.topic, |this, window, cx| {
+                this.submit_detail(Detail::Topic, window, cx)
+            }),
+            on_enter(&self.invite, |this, window, cx| {
+                this.submit_detail(Detail::Invite, window, cx)
+            }),
+        ];
+        subscriptions.extend([
+            cx.subscribe(
+                &self.search,
+                |this, _, event: &InputEvent, cx| match event {
+                    InputEvent::PressEnter { .. } => {
+                        this.search_debounce = None;
+                        this.submit_search(cx);
+                    }
+                    InputEvent::Change => this.search_typed(cx),
+                    _ => {}
+                },
+            ),
+            cx.subscribe(&self.list_filter, |_, _, event: &InputEvent, cx| {
+                if let InputEvent::Change = event {
+                    cx.notify();
+                }
+            }),
+        ]);
+        subscriptions
+    }
+}
+
+/// A text field the platform's keyboard knows.
+pub(super) fn new_field(
+    placeholder: &'static str,
+    kind: Field,
+    hooks: &PlatformHooks,
+    window: &mut Window,
+    cx: &mut Context<CaelumApp>,
+) -> Entity<InputState> {
+    let field = cx.new(|cx| {
+        let field = InputState::new(window, cx);
+        if placeholder.is_empty() {
+            field
+        } else {
+            field.placeholder(placeholder)
+        }
+    });
+    hooks.bind_input(&field, kind, window, cx);
+    field
+}
+
+/// Does `submit` when Enter is pressed in a field.
+pub(super) fn on_enter(
+    field: &Entity<InputState>,
+    submit: fn(&mut CaelumApp, &mut Window, &mut Context<CaelumApp>),
+    window: &mut Window,
+    cx: &mut Context<CaelumApp>,
+) -> Subscription {
+    cx.subscribe_in(
+        field,
+        window,
+        move |this, _, event: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                submit(this, window, cx);
+            }
+        },
+    )
+}
+
+impl CaelumApp {
+    pub fn new(
+        chat: Entity<ChatState>,
+        hooks: PlatformHooks,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let about = cx.new(|_| AboutPanel::new(hooks.clone()));
+        let login =
+            cx.new(|cx| LoginView::new(chat.clone(), about.clone(), hooks.clone(), window, cx));
+        let security = cx.new(|cx| SecurityPanel::new(chat.clone(), hooks.clone(), window, cx));
+        let settings = cx.new(|cx| SettingsPanel::new(chat.clone(), hooks.clone(), window, cx));
+        let rooms = rooms::RoomUi::new(&hooks, window, cx);
+        let fields = Fields::new(&hooks, window, cx);
+        let picker = EmojiPicker::new(&hooks, window, cx);
+        let switcher = Switcher::new(&hooks, window, cx);
+        let composer = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(1, 6)
+                .submit_on_enter(ENTER_SENDS)
+                .placeholder("Message")
+        });
+        hooks.bind_input(&composer, Field::Prose, window, cx);
+
+        let lock = super::lock::LockScreen::new(&hooks, window, cx);
+
+        // Messages count as read only while the window has focus.
+        let active = window.is_window_active();
+        chat.update(cx, |chat, cx| chat.set_window_active(active, cx));
+        // They stop with this window: another may open after it, which then
+        // hears what the platform reports.
+        let mut tasks = Self::follow_platform(&hooks, window, cx);
+        tasks.extend(Self::follow_camera(&hooks, window, cx));
+        tasks.extend(Self::look_for_cameras(&hooks, window, cx));
+
+        let mut subscriptions = rooms.subscriptions(
+            [&fields.contact, &fields.invite, &fields.create_invite],
+            window,
+            cx,
+        );
+        subscriptions.extend(fields.subscriptions(window, cx));
+        subscriptions.push(picker.subscription(cx));
+        subscriptions.push(switcher.subscription(window, cx));
+        subscriptions.push(on_enter(&lock.password, Self::try_unlock, window, cx));
+        subscriptions.push(Self::follow_composer_input(&composer, window, cx));
+        subscriptions.push(cx.observe(&composer, |this, _, cx| this.composer_composing(cx)));
+        subscriptions.extend(Self::follow_chat(&chat, window, cx));
+        subscriptions.extend([
+            cx.observe(&security, |_, _, cx| cx.notify()),
+            cx.observe(&settings, |_, _, cx| cx.notify()),
+            cx.subscribe_in(
+                &settings,
+                window,
+                |this, _, event, window, cx| match event {
+                    SettingsEvent::Security(account) => this
+                        .security
+                        .update(cx, |panel, cx| panel.open(account, window, cx)),
+                    SettingsEvent::About => this.about.update(cx, |panel, cx| panel.open(cx)),
+                    SettingsEvent::NewList(name) => {
+                        this.settings.update(cx, |panel, cx| panel.close(cx));
+                        let command =
+                            caelum_core::RoomCommand::CreatePolicyList { name: name.clone() };
+                        this.chat.read(cx).send_active(command);
+                    }
+                    SettingsEvent::Person(address) => {
+                        this.settings.update(cx, |panel, cx| panel.close(cx));
+                        let person = ChatLink::Person(address.clone());
+                        this.open_chat_link(person, window, cx)
+                    }
+                },
+            ),
+            cx.observe(&about, |_, _, cx| cx.notify()),
+            cx.observe(&login, |this, login, cx| {
+                if login.read(cx).cancelled {
+                    this.adding_account = false;
+                }
+                cx.notify();
+            }),
+            cx.observe_window_activation(window, Self::window_activated),
+            // What had focus went, as a closed dialog's field does. Keys
+            // would reach nothing from there, so the shortcuts would stop.
+            cx.on_focus_lost(window, |this, window, cx| this.focus_idle(window, cx)),
+            cx.observe_window_appearance(window, |_, window, cx| {
+                crate::theme::apply(window.appearance(), cx);
+            }),
+        ]);
+
+        let old_media = {
+            let chat = chat.read(cx);
+            vec![chat.media_dir(), chat.recordings_dir()]
+        };
+        cx.background_executor()
+            .spawn(async move { media::prune(&old_media) })
+            .detach();
+        // A conversation open from the start gets its draft and placeholder
+        // too.
+        cx.defer_in(window, |this: &mut Self, window, cx| {
+            if window.focused(cx).is_none() {
+                window.focus(&this.focus, cx);
+            }
+            this.follow_composer(window, cx);
+            this.sync_timeline(cx);
+            this.hooks.update_background(&this.chat, cx);
+            this.follow_lock(window, cx);
+        });
+        cx.on_release(Self::window_closed).detach();
+
+        let messages = MessageList::new(Self::new_message_list(&chat, cx));
+        let call = cx.new(|cx| super::call::CallView::new(chat.clone(), cx));
+        Self {
+            chat,
+            panes: super::panes::Panes::new(cx),
+            hooks,
+            back_enabled: false,
+            login,
+            security,
+            settings,
+            about,
+            rooms,
+            fields,
+            picker,
+            gifs: Default::default(),
+            switcher,
+            messages,
+            open: Default::default(),
+            adding_account: false,
+            composer,
+            add: Default::default(),
+            confirm_sign_out: false,
+            menus: Default::default(),
+            keeps: Default::default(),
+            writing: Default::default(),
+            platform: Default::default(),
+            translations: Default::default(),
+            from_outside: Default::default(),
+            list_motion: Default::default(),
+            shortcuts: false,
+            media: Default::default(),
+            viewer: None,
+            call,
+            lock,
+            camera: None,
+            show_members: true,
+            compact: false,
+            zoom: zoom::factor(),
+            search_debounce: None,
+            focus: cx.focus_handle(),
+            beneath: Default::default(),
+            _subscriptions: subscriptions,
+            _tasks: tasks,
+        }
+    }
+
+    /// Listens to what the platform reports: its Back button, push
+    /// endpoints and notifications.
+    fn follow_platform(
+        hooks: &PlatformHooks,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Task<()>> {
+        let mut tasks = Vec::new();
+        if let Some(back) = &hooks.back {
+            let requested = back.requested.clone();
+            tasks.push(cx.spawn_in(window, async move |this, cx| {
+                while requested.recv().await.is_ok() {
+                    if this
+                        .update_in(cx, |this, window, cx| this.system_back(window, cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }));
+        }
+        // Endpoints go to their accounts' servers.
+        if let Some(push) = &hooks.push {
+            let endpoints = push.endpoints.clone();
+            tasks.push(cx.spawn(async move |this, cx| {
+                while let Ok((account, endpoint)) = endpoints.recv().await {
+                    let alive = this.update(cx, |this, cx| {
+                        this.chat.read(cx).set_push(&AccountId(account), endpoint);
+                        // The app that gives them may be another now.
+                        this.hooks.update_background(&this.chat, cx);
+                    });
+                    if alive.is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
+        if let Some(links) = hooks.links.clone() {
+            tasks.push(cx.spawn_in(window, async move |this, cx| {
+                while let Ok(link) = links.recv().await {
+                    let alive =
+                        this.update_in(cx, |this, window, cx| this.opened_with(&link, window, cx));
+                    if alive.is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
+        if let Some(shared) = hooks.shared.clone() {
+            tasks.push(cx.spawn_in(window, async move |this, cx| {
+                while let Ok(shared) = shared.recv().await {
+                    let alive =
+                        this.update_in(cx, |this, window, cx| this.shared_with(shared, window, cx));
+                    if alive.is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
+        if let Some(actions) = hooks.notification_actions.clone() {
+            tasks.push(cx.spawn_in(window, async move |this, cx| {
+                while let Ok((tag, action)) = actions.recv().await {
+                    let alive = this.update_in(cx, |this, window, cx| {
+                        this.notification_action(&tag, action, window, cx)
+                    });
+                    if alive.is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
+        tasks
+    }
+
+    /// Activating a notification opens its conversation; its buttons mark it
+    /// read or answer it without opening it.
+    fn notification_action(
+        &mut self,
+        tag: &str,
+        action: NotificationAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((account, conversation, thread)) = caelum_core::parse_notification_tag(tag) else {
+            // It stands for all new messages: the app itself opens.
+            window.activate_window();
+            return;
+        };
+        match action {
+            NotificationAction::Decline => self
+                .chat
+                .update(cx, |chat, cx| chat.notification_declined(thread, cx)),
+            NotificationAction::Take => self
+                .chat
+                .update(cx, |chat, cx| chat.notification_taken(thread, cx)),
+            NotificationAction::Mute(muted) => self
+                .chat
+                .update(cx, |chat, cx| chat.notification_muted(thread, muted, cx)),
+            NotificationAction::Open | NotificationAction::Compose | NotificationAction::Answer => {
+                self.leave_timeline(window, cx);
+                self.open = Default::default();
+                self.chat.update(cx, |chat, cx| match action {
+                    NotificationAction::Answer => {
+                        chat.notification_answered(account, conversation, thread, cx)
+                    }
+                    _ => chat.notification_opened(account, conversation, thread, cx),
+                });
+                self.sync_timeline(cx);
+                window.activate_window();
+                if action == NotificationAction::Compose && !self.chat.read(cx).locked() {
+                    self.composer.update(cx, |s, cx| s.focus(window, cx));
+                }
+            }
+            NotificationAction::MarkRead => self.chat.update(cx, |chat, cx| {
+                chat.notification_mark_read(account, conversation, thread, cx)
+            }),
+            NotificationAction::Reply(body) => self.chat.update(cx, |chat, cx| {
+                chat.notification_reply(account, conversation, thread, body, cx)
+            }),
+        }
+    }
+
+    /// The list that scrolls the messages, which loads older ones near its
+    /// top and notes when it leaves its end.
+    fn new_message_list(chat: &Entity<ChatState>, cx: &mut Context<Self>) -> ListState {
+        let list = ListState::new(0, ListAlignment::Bottom, px(800.));
+        list.set_follow_mode(FollowMode::Tail);
+        let weak_chat = chat.downgrade();
+        let weak_app = cx.weak_entity();
+        list.set_scroll_handler(move |event, _window, cx| {
+            // Near the top: fetch older history. Messages that do not fill
+            // the list are at its end as well, and never count as scrolled.
+            if event.visible_range.start <= 2
+                && let Some(chat) = weak_chat.upgrade()
+            {
+                chat.update(cx, |chat, cx| chat.load_older(cx));
+            }
+            // Near the end of messages from a day on: fetch newer ones.
+            if event.visible_range.end + 3 > event.count
+                && let Some(chat) = weak_chat.upgrade()
+            {
+                chat.update(cx, |chat, cx| chat.load_newer(cx));
+            }
+            // The newest message out of sight: offer to jump back to it.
+            // The list is borrowed here, so only the event says where it is.
+            let away = event.is_scrolled && event.visible_range.end < event.count;
+            weak_app
+                .update(cx, |this, cx| {
+                    if event.is_scrolled {
+                        this.point_at_none(cx);
+                    }
+                    if this.messages.away_from_end != away {
+                        this.messages.away_from_end = away;
+                        if !away {
+                            this.messages.missed = 0;
+                        }
+                        cx.notify();
+                    }
+                })
+                .ok();
+        });
+        list
+    }
+
+    fn follow_composer_input(
+        composer: &Entity<TextareaState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        cx.subscribe_in(
+            composer,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                // gpui-base also reports the Enter that inserted a newline.
+                InputEvent::PressEnter { shift: false, .. } if ENTER_SENDS => {
+                    // With suggestions showing, Enter picks the chosen one.
+                    match this.chosen_suggestion(cx) {
+                        Some(suggestion) => this.pick_suggestion(suggestion, window, cx),
+                        None => this.send(window, cx),
+                    }
+                }
+                InputEvent::Change => this.composer_changed(window, cx),
+                _ => {}
+            },
+        )
+    }
+
+    /// The window went, and Caelum may go on without it: nothing is left to
+    /// stop what plays, records or films.
+    fn window_closed(&mut self, cx: &mut App) {
+        self.end_media();
+        if self.camera.is_some() {
+            self.close_camera();
+        }
+        let draft = self.writing.target.clone().map(|k| (k, self.written(cx)));
+        self.chat.update(cx, |chat, cx| {
+            if let Some((key, written)) = draft {
+                chat.set_draft(key, &written);
+            }
+            chat.set_window_active(false, cx);
+        });
+    }
+
+    /// Stops what plays and drops what is being recorded.
+    pub(super) fn end_media(&mut self) {
+        if let Some(audio) = &self.hooks.audio {
+            self.media.end(&**audio);
+        }
+    }
+
+    fn window_activated(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let active = window.is_window_active();
+        // The app may be closed while in the background.
+        if !active {
+            self.save_draft(cx);
+            // On a phone, no longer to be seen either.
+            if cfg!(target_os = "android") {
+                self.pause_film(cx);
+            }
+        }
+        self.chat
+            .update(cx, |chat, cx| chat.set_window_active(active, cx));
+        self.lock_seen(active, cx);
+        self.follow_lock(window, cx);
+        if active {
+            self.chat.update(cx, |chat, cx| chat.look_for_camera(cx));
+            self.hooks.update_background(&self.chat, cx);
+        }
+    }
+
+    fn follow_chat(
+        chat: &Entity<ChatState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> [Subscription; 3] {
+        [
+            cx.observe(chat, |this, chat, cx| {
+                // Stay connected in the background while signed in.
+                let signed_in = chat.read(cx).signed_in().next().is_some();
+                if this.platform.kept_alive != Some(signed_in) {
+                    this.platform.kept_alive = Some(signed_in);
+                    this.hooks.keep_alive(signed_in);
+                }
+                if chat.read(cx).active_conversation.is_none() {
+                    this.messages.leave();
+                }
+                this.update_push(cx);
+                this.follow_image_packs(cx);
+                cx.notify()
+            }),
+            // Each conversation and thread keeps its own unsent text.
+            cx.observe_in(chat, window, |this, _, window, cx| {
+                this.quiet_for_call(cx);
+                this.follow_composer(window, cx);
+                this.hint_composer(window, cx);
+                this.follow_room_form(window, cx);
+                this.follow_policy_rules(window, cx);
+                this.follow_page(window, cx);
+                this.follow_reasons(window, cx);
+                this.follow_waiting_link(window, cx);
+                this.offer_waiting_share(window, cx);
+                this.follow_lock(window, cx);
+            }),
+            cx.subscribe_in(chat, window, |this, _, event: &ChatEvent, window, cx| {
+                this.chat_event(event, window, cx)
+            }),
+        ]
+    }
+
+    fn chat_event(&mut self, event: &ChatEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            ChatEvent::RoomLinked(conversation, message) => {
+                self.finish_add_box(window, cx);
+                self.open_linked(conversation.clone(), message.clone(), window, cx)
+            }
+            ChatEvent::ConversationReady(account) => {
+                if self.add.asked == super::add::Asked::Waiting(account.clone()) {
+                    self.finish_add_box(window, cx);
+                }
+            }
+            ChatEvent::NotReady(account, why) => self.not_ready(account, why, cx),
+            ChatEvent::MessageFound(conversation, message, result) => {
+                self.message_found(conversation, message, result, window, cx)
+            }
+            ChatEvent::TimelineChanged(account, conversation) => {
+                let chat = self.chat.read(cx);
+                if chat.is_open(account, conversation) {
+                    let research = self.open.search_reload
+                        && chat.search.is_some()
+                        && chat.active_timeline().is_some_and(|t| !t.loading_older);
+                    self.sync_timeline(cx);
+                    self.seek_message(cx);
+                    self.seek_unread(cx);
+                    if research {
+                        self.open.search_reload = false;
+                        self.submit_search(cx);
+                    }
+                }
+            }
+            ChatEvent::ScheduleAnswer(account, conversation, error) => {
+                self.schedule_answered((account, conversation), error.as_ref(), window, cx)
+            }
+            ChatEvent::ReadUpTo(place, event_id) => {
+                self.messages.read_up_to(place, event_id.clone())
+            }
+            ChatEvent::PreviewChanged(account, conversation, message_id) => {
+                if self.chat.read(cx).is_open(account, conversation) {
+                    // The row changes height once the image is in.
+                    let (message, _) = caelum_core::file_of(message_id);
+                    if self.messages.remeasure(|m| m.id == message) {
+                        cx.notify();
+                    }
+                }
+            }
+            ChatEvent::TextPictureLoaded(key) => {
+                let shows = |m: &caelum_core::Message| {
+                    let mut texts = m.formatted_texts();
+                    texts.any(|rich| rich.picture_keys().any(|other| other == key))
+                };
+                if self.messages.remeasure(shows) {
+                    cx.notify();
+                }
+            }
+            ChatEvent::LinkPreviewChanged(account, conversation, link) => {
+                let chat = self.chat.read(cx);
+                if chat.is_open(account, conversation) {
+                    self.messages
+                        .remeasure(|m| chat.shown_link(m).as_ref() == Some(link));
+                    cx.notify();
+                }
+            }
+            ChatEvent::LoginSucceeded(_) => {
+                self.adding_account = false;
+                self.sync_timeline(cx);
+            }
+            // The sign-in form follows these.
+            ChatEvent::LoginFailed(_)
+            | ChatEvent::ContinueInBrowser(_)
+            | ChatEvent::FinishInBrowser(_)
+            | ChatEvent::SignInCode(_)
+            | ChatEvent::OpenLinkInEmail(_)
+            | ChatEvent::SignInQr(_) => {}
+            ChatEvent::Notify(..)
+            | ChatEvent::DismissNotification(..)
+            | ChatEvent::DismissMessages
+            | ChatEvent::NotifyHidden(..) => self.hooks.clone().follow_notifications(event, cx),
+            ChatEvent::Arriving(path, file) => self.media_arriving(path, file, cx),
+            ChatEvent::Saved(path) => self.saved(path.clone(), cx),
+            ChatEvent::SaveFailed(path) => {
+                self.platform.downloads.remove(path);
+                self.media_save_failed(path, cx);
+            }
+        }
+    }
+}

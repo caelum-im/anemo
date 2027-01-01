@@ -1,0 +1,9 @@
+# Blank issues stay possible, for questions and what fits neither form.
+blank_issues_enabled: true
+contact_links:
+  - name: Known limitations
+    url: https://github.com/caelum-im/anemo/blob/main/README.md#known-limitations
+    about: What does not work yet. Look here before you report a bug.
+  - name: Security problem
+    url: https://github.com/caelum-im/anemo/security/advisories/new
+    about: Report a vulnerability in private, not in a public issue.

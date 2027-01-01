@@ -1,0 +1,238 @@
+name: CI
+
+# macOS has a workflow of its own, macos.yml.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A new push to a pull request ends the runs of the one before it. Each push
+# to main keeps its own.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# All caches of a repository share 10 GB, and past that the oldest go. So only
+# main saves them, and debug information, much of their size, is left out
+# except where tests need it for backtraces.
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  checks:
+    name: Checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust, at the version rust-toolchain.toml names
+        run: rustup toolchain install
+      - run: cargo fmt --all --check
+      - name: Vendored crates are upstream's plus our patches
+        if: ${{ !cancelled() }}
+        run: scripts/vendor.py check
+      - name: Java and Rust agree on the native methods
+        if: ${{ !cancelled() }}
+        run: scripts/check-android-java.py
+      - name: The licenses screen lists what Anemo is built from
+        if: ${{ !cancelled() }}
+        run: scripts/licenses.py check
+      - name: The interface takes its sizes from theme.rs and layout.rs
+        if: ${{ !cancelled() }}
+        run: scripts/check-layout.py --self-test && scripts/check-layout.py
+
+  # Only pull requests are checked, but the job runs on main too, since
+  # "CI passed" takes a skipped job for a failed one.
+  signoff:
+    name: Sign-offs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # All of the history, to tell the pull request's commits from main's.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      # What is checked out is the pull request merged into its base. Dependabot
+      # signs off with another address than it commits with.
+      - name: Every commit is signed off
+        if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]'
+        run: scripts/check-signoff.py HEAD^1..HEAD^2
+
+  clippy:
+    name: Clippy
+    # The arm64 runners are the faster ones.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake pkg-config libdbus-1-dev libxkbcommon-x11-dev libfontconfig-dev libasound2-dev
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: clippy
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The demo and the screenshots, which nothing else builds.
+      - run: cargo clippy -p caelum-ui --features demo --all-targets --locked -- -D warnings
+
+  test:
+    name: Tests (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      # Full DWARF in every test binary fills the runner's disk; line tables
+      # are enough for backtraces.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-24.04 }
+          - { name: Linux arm64, os: ubuntu-24.04-arm }
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake pkg-config libdbus-1-dev libxkbcommon-x11-dev libfontconfig-dev libasound2-dev
+      - run: rustup toolchain install
+      # live.yml uses this cache too.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: test
+      - run: cargo test --workspace --locked
+
+  web:
+    name: Web (clippy, build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install && rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: web
+      # Clippy lints only the packages named, so each of our crates in the
+      # browser build is. With the build's profile, so that they share what
+      # they can.
+      - run: >
+          cargo clippy --target wasm32-unknown-unknown --profile web-dev --locked
+          -p anemo-web -p anemo-web-wake
+          -p caelum-web -p caelum-web-wake -p caelum-ui -p caelum-call -p caelum-matrix -p caelum-core
+          -- -D warnings
+      - name: The version of wasm-bindgen in Cargo.lock
+        id: wasm-bindgen
+        run: sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/version=\1/p;}' Cargo.lock >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+        with:
+          tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
+      # build-web.sh downloads them only when they are missing, and checks their
+      # hashes either way.
+      - name: Keep the web fonts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/web-fonts
+          key: web-fonts-${{ hashFiles('scripts/build-web.sh') }}
+      - run: scripts/build-web.sh
+
+  windows:
+    name: ${{ matrix.name }} (${{ matrix.clippy && 'clippy, build, tests' || 'build' }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest, clippy: true }
+          - { name: Windows arm64, os: windows-11-arm, clippy: false }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: windows
+      # The crates with code of their own for Windows, and what uses them.
+      - if: matrix.clippy
+        run: >
+          cargo clippy --locked
+          -p anemo-desktop -p caelum-desktop
+          -p caelum-camera -p caelum-video -p caelum-ui
+          -- -D warnings
+      - run: cargo build -p anemo-desktop --locked
+      # Of what runs on Windows. The app is named so that the features, and
+      # with them the dependencies built above, stay the same. The interface's
+      # tests need no Windows and would build GPUI again.
+      - if: matrix.clippy
+        run: >
+          cargo test --locked
+          -p anemo-desktop -p caelum-desktop
+          -p caelum-core -p caelum-image
+          -p caelum-audio -p caelum-camera -p caelum-video
+
+  android:
+    name: Android (clippy, APK)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      # Keeps what Gradle downloads: Maven Central turns runners away at times.
+      # Saves only on main, as it does by default.
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      # The image's own ANDROID_NDK_HOME can be an older one.
+      - name: Use the newest NDK
+        run: echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+      - run: rustup toolchain install && rustup target add aarch64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: android
+      # Does nothing when the cache has it.
+      - run: cargo install cargo-ndk --version 4.1.2 --locked
+      # With the APK's profile, so that its build reuses the dependencies.
+      - name: Clippy
+        run: >
+          cargo ndk -t arm64-v8a -P 26
+          clippy -p anemo-android -p caelum-android --profile android-dev --locked -- -D warnings
+      - name: Build a debug APK (arm64)
+        env:
+          ANDROID_TARGETS: arm64-v8a
+        run: scripts/build-android.sh
+
+  # The one check that main's rules ask for, whatever the jobs are called.
+  passed:
+    name: CI passed
+    if: always()
+    needs: [checks, signoff, clippy, test, web, windows, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do [[ $result == success ]]; done

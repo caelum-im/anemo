@@ -1,0 +1,1709 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 7137c5c..3445741 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -164,11 +164,6 @@ unstable-msc4546 = ["ruma/unstable-msc4546"]
+ name = "matrix_sdk"
+ path = "src/lib.rs"
+ 
+-[[test]]
+-name = "integration"
+-path = "tests/integration/main.rs"
+-required-features = ["testing"]
+-
+ [dependencies.anyhow]
+ version = "1.0.105"
+ optional = true
+diff --git a/src/client/futures.rs b/src/client/futures.rs
+index 57160f9..ddbd524 100644
+--- a/src/client/futures.rs
++++ b/src/client/futures.rs
+@@ -181,7 +181,14 @@ where
+                             );
+                             // The refresh was denied, signal to sign out the
+                             // user.
+-                            client.broadcast_unknown_token(&rejection);
++                            // Caelum patch: a sign-in service says nothing about
++                            // the device, so what the homeserver said about it
++                            // counts.
++                            let rejection = match &refresh_error {
++                                RefreshTokenError::OAuth(_) => unknown_token_data,
++                                _ => &rejection,
++                            };
++                            client.broadcast_unknown_token(rejection);
+                         } else {
+                             trace!("Token refresh: the refresh request itself failed.");
+                         }
+diff --git a/src/client/mod.rs b/src/client/mod.rs
+index 9d6a916..d4e93c9 100644
+--- a/src/client/mod.rs
++++ b/src/client/mod.rs
+@@ -33,7 +33,7 @@ use futures_core::Stream;
+ use futures_util::{StreamExt, future::OptionFuture, join};
+ #[cfg(feature = "e2e-encryption")]
+ use matrix_sdk_base::crypto::{
+-    DecryptionSettings, store::LockableCryptoStore, store::types::RoomPendingKeyBundleDetails,
++    CollectStrategy, DecryptionSettings, store::LockableCryptoStore, store::types::RoomPendingKeyBundleDetails,
+     vodozemac::olm,
+ };
+ use matrix_sdk_base::{
+@@ -138,7 +138,7 @@ use crate::{
+     room::RoomMember,
+     room_preview::RoomPreview,
+     send_queue::{SendQueue, SendQueueData},
+-    sliding_sync::Version as SlidingSyncVersion,
++    sliding_sync::{PresenceNews, Version as SlidingSyncVersion},
+     sync::{RoomUpdate, SyncResponse},
+ };
+ #[cfg(feature = "e2e-encryption")]
+@@ -177,6 +177,10 @@ type NotificationHandlerFn =
+ #[cfg(target_family = "wasm")]
+ type NotificationHandlerFn = Box<dyn Fn(Notification, Room, Client) -> NotificationHandlerFut>;
+ 
++/// Caelum patch: says of someone whether the app does not show what they send
++/// to a room. See [`Client::set_hidden_senders`].
++pub type HiddenSenders = dyn Fn(&Room, &UserId) -> bool + Send + Sync;
++
+ /// Enum controlling if a loop running callbacks should continue or abort.
+ ///
+ /// This is mainly used in the [`sync_with_callback`] method, the return value
+@@ -283,6 +287,11 @@ pub(crate) struct ClientLocks {
+     #[cfg(feature = "e2e-encryption")]
+     pub(crate) key_claim_lock: Mutex<()>,
+ 
++    /// Caelum patch: lock making sure we're only taking in the answer to one
++    /// key query at a time. See `Client::keys_query`.
++    #[cfg(feature = "e2e-encryption")]
++    pub(crate) key_query_response_lock: Mutex<()>,
++
+     /// Handler to ensure that only one members request is running at a time,
+     /// given a room.
+     pub(crate) members_request_deduplicated_handler: DeduplicatingHandler<OwnedRoomId>,
+@@ -425,6 +434,16 @@ pub(crate) struct ClientInner {
+     #[cfg(feature = "e2e-encryption")]
+     pub(crate) enable_share_history_on_invite: bool,
+ 
++    /// Caelum patch: see [`Client::set_room_key_recipient_strategy`].
++    #[cfg(feature = "e2e-encryption")]
++    room_key_recipient_strategy: StdRwLock<CollectStrategy>,
++
++    /// Caelum patch: see [`Client::set_hidden_senders`].
++    hidden_senders: StdRwLock<Option<Arc<HiddenSenders>>>,
++
++    /// Caelum patch: see [`Client::subscribe_to_presence_updates`].
++    pub(crate) presence_updates: broadcast::Sender<PresenceNews>,
++
+     /// Data related to the [`SendQueue`].
+     ///
+     /// [`SendQueue`]: crate::send_queue::SendQueue
+@@ -515,6 +534,12 @@ impl ClientInner {
+         };
+ 
+         let client = Self {
++            #[cfg(feature = "e2e-encryption")]
++            room_key_recipient_strategy: StdRwLock::new(
++                base_client.room_key_recipient_strategy.clone(),
++            ),
++            hidden_senders: Default::default(),
++            presence_updates: broadcast::Sender::new(32),
+             server: StdRwLock::new(server),
+             homeserver: StdRwLock::new(homeserver),
+             auth_ctx,
+@@ -683,6 +708,40 @@ impl Client {
+         &self.inner.base_client
+     }
+ 
++    /// Changes which devices get the keys of encrypted rooms from now on.
++    ///
++    /// Caelum patch: upstream has only
++    /// [`ClientBuilder::with_room_key_recipient_strategy`], so that a change
++    /// needs a new client.
++    #[cfg(feature = "e2e-encryption")]
++    pub fn set_room_key_recipient_strategy(&self, strategy: CollectStrategy) {
++        *self.inner.room_key_recipient_strategy.write().unwrap() = strategy;
++    }
++
++    /// Which devices get the keys of encrypted rooms.
++    ///
++    /// Caelum patch, as there.
++    #[cfg(feature = "e2e-encryption")]
++    pub fn room_key_recipient_strategy(&self) -> CollectStrategy {
++        self.inner.room_key_recipient_strategy.read().unwrap().clone()
++    }
++
++    /// Changes whose events the app does not show. These do not count as unread
++    /// and are not a room's latest event. What rooms have already stays until
++    /// [`EventCache::hidden_senders_changed`].
++    ///
++    /// Caelum patch: this method.
++    pub fn set_hidden_senders(&self, hidden: Option<Arc<HiddenSenders>>) {
++        *self.inner.hidden_senders.write().unwrap() = hidden;
++    }
++
++    /// Whose events the app does not show.
++    ///
++    /// Caelum patch, as there.
++    pub(crate) fn hidden_senders(&self) -> Option<Arc<HiddenSenders>> {
++        self.inner.hidden_senders.read().unwrap().clone()
++    }
++
+     /// The [`HttpClient`] used by this client, with its [`RequestConfig`]
+     /// retry and concurrency limits.
+     ///
+@@ -864,6 +923,17 @@ impl Client {
+         self.base_client().subscribe_to_global_profile_updates()
+     }
+ 
++    /// Returns a receiver of whose presence came with a sliding sync, for
++    /// [`Client::synced_presence`] to read. The sync has to ask for it, with
++    /// [`SlidingSyncBuilder::with_presence_extension`].
++    ///
++    /// Caelum patch: this method.
++    ///
++    /// [`SlidingSyncBuilder::with_presence_extension`]: crate::sliding_sync::SlidingSyncBuilder::with_presence_extension
++    pub fn subscribe_to_presence_updates(&self) -> broadcast::Receiver<PresenceNews> {
++        self.inner.presence_updates.subscribe()
++    }
++
+     /// Observe updates to the current user's global profile.
+     ///
+     /// Emits the current value immediately, then again whenever the user's
+@@ -1755,6 +1825,17 @@ impl Client {
+         self.base_client().get_room(room_id).map(|room| Room::new(self.clone(), room))
+     }
+ 
++    /// Get a room to read without being in it, which works where its history
++    /// is world-readable.
++    ///
++    /// Caelum patch: upstream has [`Room`]s only for those the user is in, was
++    /// in or was invited to. One that is not known yet counts as left. Nothing
++    /// syncs it.
++    pub fn room_to_read(&self, room_id: &RoomId) -> Room {
++        let room = self.base_client().get_or_create_room(room_id, RoomState::Left);
++        Room::new(self.clone(), room)
++    }
++
+     /// Gets the preview of a room, whether the current user has joined it or
+     /// not.
+     pub async fn get_room_preview(
+diff --git a/src/encryption/dehydrated_devices.rs b/src/encryption/dehydrated_devices.rs
+index 6aa58e2..0bf5a2b 100644
+--- a/src/encryption/dehydrated_devices.rs
++++ b/src/encryption/dehydrated_devices.rs
+@@ -461,8 +461,9 @@ impl DehydratedDevices {
+     ///
+     /// Subsequent rehydration attempts can then resolve the key from the cache
+     /// without an account-data round-trip.
++    // Caelum patch: public, for a client that opens the key itself.
+     #[instrument(skip_all)]
+-    pub(crate) async fn cache_key(
++    pub async fn cache_key(
+         &self,
+         dehydration_key: &DehydratedDeviceKey,
+     ) -> Result<(), DehydratedDeviceError> {
+@@ -474,6 +475,33 @@ impl DehydratedDevices {
+         Ok(())
+     }
+ 
++    /// Replace the dehydrated device on the server with a fresh one, with the
++    /// dehydration key cached in the local crypto store.
++    ///
++    /// Unlike the rotation that [`Self::start`] schedules, this works in a
++    /// client that was restarted, where Secret Storage is locked.
++    ///
++    /// Does nothing and returns `Ok(false)` if no key is cached, if the server
++    /// has no dehydrated device, as another client may have deleted it for
++    /// good, or if the key does not open the one it has, as another client may
++    /// have changed the key.
++    // Caelum patch: this method.
++    #[instrument(skip_all)]
++    pub async fn renew(&self, display_name: Option<&str>) -> Result<bool, DehydratedDeviceError> {
++        let Some(key) = self.cached_key().await? else { return Ok(false) };
++        let Some(current) = self.download_device().await? else { return Ok(false) };
++        match self.rehydrate_device(&current, &key).await {
++            Ok(_) => {}
++            Err(DehydratedDeviceError::Crypto(error)) => {
++                warn!(%error, "The cached dehydration key does not open the dehydrated device");
++                return Ok(false);
++            }
++            Err(error) => return Err(error),
++        }
++        self.create(display_name, &key).await?;
++        Ok(true)
++    }
++
+     /// Return the dehydration key currently cached in the local crypto store.
+     ///
+     /// `Ok(None)` if no key has been cached. The returned key matches the last
+diff --git a/src/encryption/mod.rs b/src/encryption/mod.rs
+index 41a6003..911f5af 100644
+--- a/src/encryption/mod.rs
++++ b/src/encryption/mod.rs
+@@ -675,12 +675,81 @@ impl Client {
+         let request = assign!(get_keys::v3::Request::new(), { device_keys });
+ 
+         let response = self.send(request).await?;
+-        self.mark_request_as_sent(request_id, &response).await?;
+-        self.encryption().update_state_after_keys_query(&response).await;
++        self.take_in_keys_query(request_id, &response).await?;
+ 
+         Ok(response)
+     }
+ 
++    /// Caelum patch: takes in the answers to key queries one after the other.
++    /// The machine compares an answer with the devices it has, and saves the
++    /// difference later. Of two at once, the second does not see what the first
++    /// is about to save, so a device that it says is gone would stay.
++    async fn take_in_keys_query(
++        &self,
++        request_id: &TransactionId,
++        response: &get_keys::v3::Response,
++    ) -> Result<()> {
++        {
++            let _lock = self.locks().key_query_response_lock.lock().await;
++            self.mark_request_as_sent(request_id, response).await?;
++        }
++        self.encryption().update_state_after_keys_query(response).await;
++        Ok(())
++    }
++
++    /// Caelum patch: asks for the user's devices if one of them that is not
++    /// known yet wants to verify this one, or answers that it is ready to. The
++    /// [`OlmMachine`] drops both, and only then asks for the devices the same
++    /// sync told of.
++    ///
++    /// Only the user's own account can have a sync wait for this.
++    pub(crate) async fn query_devices_that_ask_to_verify(
++        &self,
++        to_device: &[ruma::serde::Raw<ruma::events::AnyToDeviceEvent>],
++    ) {
++        #[derive(serde::Deserialize)]
++        struct Content {
++            from_device: OwnedDeviceId,
++        }
++
++        let machine = self.olm_machine().await;
++        let Some(machine) = machine.as_ref() else { return };
++        let own = machine.user_id();
++
++        for event in to_device {
++            let begins = event.get_field::<String>("type").is_ok_and(|kind| {
++                matches!(
++                    kind.as_deref(),
++                    Some("m.key.verification.request" | "m.key.verification.ready")
++                )
++            });
++            let is_own = event
++                .get_field::<OwnedUserId>("sender")
++                .is_ok_and(|sender| sender.as_deref() == Some(own));
++            if !begins || !is_own {
++                continue;
++            }
++            let Ok(Some(content)) = event.get_field::<Content>("content") else { continue };
++            if !matches!(machine.get_device(own, &content.from_device, None).await, Ok(None)) {
++                continue;
++            }
++
++            let (request_id, request) = machine.query_keys_for_users([own]);
++            let request =
++                assign!(get_keys::v3::Request::new(), { device_keys: request.device_keys });
++            let config = self.request_config().timeout(Duration::from_secs(10)).disable_retry();
++            let answer = async {
++                let response = self.send(request).with_request_config(config).await?;
++                self.take_in_keys_query(&request_id, &response).await
++            };
++            if let Err(error) = answer.await {
++                warn!(?error, "Error when asking for the device that wants to verify this one");
++            }
++            // The answer has all of the user's devices.
++            return;
++        }
++    }
++
+     /// Construct a [`EncryptedFile`][ruma::events::room::EncryptedFile] by
+     /// encrypting and uploading a provided reader.
+     ///
+@@ -991,8 +1060,36 @@ impl Client {
+ 
+     #[instrument(skip_all)]
+     pub(crate) async fn send_outgoing_requests(&self) -> Result<()> {
++        use matrix_sdk_base::crypto::types::requests::AnyOutgoingRequest;
++
+         const MAX_CONCURRENT_REQUESTS: usize = 20;
+ 
++        // Caelum patch: ask for devices before claiming keys. Whoever holds the
++        // lock for claims may wait for the answer, for up to five seconds, and
++        // the sync that brings news of devices waits for this. This device's own
++        // keys go out at the same time: others ignore it until they have them.
++        let first = self
++            .olm_machine()
++            .await
++            .as_ref()
++            .ok_or(Error::NoOlmMachine)?
++            .outgoing_requests()
++            .await?
++            .into_iter()
++            .filter(|r| {
++                matches!(
++                    r.request(),
++                    AnyOutgoingRequest::KeysQuery(_) | AnyOutgoingRequest::KeysUpload(_)
++                )
++            });
++        stream::iter(first)
++            .for_each_concurrent(MAX_CONCURRENT_REQUESTS, |r| async move {
++                if let Err(e) = self.send_outgoing_request(r).await {
++                    warn!(error = ?e, "Error when uploading keys or asking for devices");
++                }
++            })
++            .await;
++
+         // This is needed because sometimes we need to automatically claim some
+         // one-time keys to unwedge an existing Olm session.
+         if let Err(e) = self.claim_one_time_keys(iter::empty()).await {
+@@ -1986,6 +2083,36 @@ impl Encryption {
+         Ok(ret)
+     }
+ 
++    /// The room keys, encrypted with the passphrase: what
++    /// `export_room_keys` writes to a file elsewhere.
++    ///
++    /// Caelum patch: the browser has no files, and upstream no other way to
++    /// the keys there.
++    #[cfg(target_family = "wasm")]
++    pub async fn room_key_export(&self, passphrase: &str) -> Result<String> {
++        let olm = self.client.olm_machine().await;
++        let olm = olm.as_ref().ok_or(Error::NoOlmMachine)?;
++        let keys = olm.store().export_room_keys(|_| true).await?;
++        Ok(matrix_sdk_base::crypto::encrypt_room_key_export(&keys, passphrase, 500_000)?)
++    }
++
++    /// Imports what [`Self::room_key_export`] made.
++    ///
++    /// Caelum patch, as there.
++    #[cfg(target_family = "wasm")]
++    pub async fn import_room_key_export(
++        &self,
++        export: &[u8],
++        passphrase: &str,
++    ) -> Result<RoomKeyImportResult, RoomKeyImportError> {
++        let olm = self.client.olm_machine().await;
++        let olm = olm.as_ref().ok_or(RoomKeyImportError::StoreClosed)?;
++        let import = matrix_sdk_base::crypto::decrypt_room_key_export(export, passphrase)?;
++        let ret = olm.store().import_exported_room_keys(import, |_, _| {}).await?;
++        self.backups().maybe_trigger_backup();
++        Ok(ret)
++    }
++
+     /// Receive notifications of room keys being received as a [`Stream`].
+     ///
+     /// Each time a room key is updated in any way, an update will be sent to
+@@ -2803,6 +2930,257 @@ mod tests {
+         assert!(after_taking_lock_first_time.same_as(&after_taking_lock_second_time));
+     }
+ 
++    // Caelum patch.
++    #[async_test]
++    async fn test_key_queries_go_out_while_a_key_claim_waits_for_them() {
++        use std::{iter, time::Duration};
++
++        let server = MockServer::start().await;
++        let client = logged_in_client(Some(server.uri())).await;
++        let alice = user_id!("@alice:example.org");
++
++        Mock::given(method("POST"))
++            .and(path_regex(r"^/_matrix/client/.*/keys/query"))
++            .respond_with(
++                ResponseTemplate::new(200).set_body_json(json!({ "device_keys": { alice: {} } })),
++            )
++            .mount(&server)
++            .await;
++        Mock::given(method("POST"))
++            .and(path_regex(r"^/_matrix/client/.*/keys/upload"))
++            .respond_with(
++                ResponseTemplate::new(200).set_body_json(json!({ "one_time_key_counts": {} })),
++            )
++            .mount(&server)
++            .await;
++
++        // Alice's devices are not known, and yet to be asked for.
++        client.olm_machine().await.as_ref().unwrap().update_tracked_users([alice]).await.unwrap();
++
++        // Someone claims keys for her devices, and waits for that.
++        let claim = tokio::spawn({
++            let client = client.clone();
++            async move { client.claim_one_time_keys(iter::once(alice)).await }
++        });
++        while client.locks().key_claim_lock.try_lock().is_ok() {
++            tokio::task::yield_now().await;
++        }
++
++        // The sync asks, rather than wait for them in turn.
++        tokio::time::timeout(Duration::from_secs(3), async {
++            client.send_outgoing_requests().await.unwrap();
++            claim.await.unwrap().unwrap();
++        })
++        .await
++        .expect("the key query should not wait for the key claim");
++    }
++
++    // Caelum patch.
++    #[async_test]
++    async fn test_answers_to_key_queries_are_taken_in_one_after_the_other() {
++        use std::time::Duration;
++
++        use ruma::device_id;
++
++        let server = MockServer::start().await;
++        let client = logged_in_client(Some(server.uri())).await;
++        let user = user_id!("@example:localhost");
++        let device = json!({
++            "algorithms": ["m.olm.v1.curve25519-aes-sha2", "m.megolm.v1.aes-sha2"],
++            "user_id": user,
++            "device_id": "UNSIGNEDDEVICE",
++            "keys": {
++                "curve25519:UNSIGNEDDEVICE": "mMby6NpprkHxj+ONfO9Z5lBqVUHJBMkrPFSNJhogBkg",
++                "ed25519:UNSIGNEDDEVICE": "Zifq39ZDrlIaSRf0Hh22owEqXCPE+1JSSgs6LDlubwQ",
++            },
++            "signatures": { user: {
++                "ed25519:UNSIGNEDDEVICE": "+L29RoDKoTufPGm/Bae65KHno7Z1H7GYhxSKpB4RQZRS7NrR29AMW1PVhEsIozYuDVEFuMZ0L8H3dlcaHxagBA",
++            } },
++        });
++        Mock::given(method("POST"))
++            .and(path_regex(r"^/_matrix/client/.*/keys/query"))
++            .respond_with(ResponseTemplate::new(200).set_body_json(
++                json!({ "device_keys": { user: { "UNSIGNEDDEVICE": device } } }),
++            ))
++            .mount(&server)
++            .await;
++        let known = async || {
++            let device = device_id!("UNSIGNEDDEVICE");
++            client.encryption().get_device(user, device).await.unwrap().is_some()
++        };
++
++        // Another answer is being taken in.
++        let other = client.locks().key_query_response_lock.lock().await;
++        let mut query = tokio::spawn({
++            let client = client.clone();
++            async move { client.encryption().request_user_identity(user).await }
++        });
++        assert!(tokio::time::timeout(Duration::from_millis(500), &mut query).await.is_err());
++        let asked = server.received_requests().await.unwrap();
++        assert!(asked.iter().any(|r| r.url.path().ends_with("/keys/query")));
++        assert!(!known().await);
++
++        drop(other);
++        query.await.unwrap().unwrap();
++        assert!(known().await);
++    }
++
++    // Caelum patch.
++    #[async_test]
++    async fn test_a_new_device_asks_to_verify_in_the_sync_that_tells_of_it() {
++        use ruma::{
++            MilliSecondsSinceUnixEpoch, api::client::sync::sync_events::msc4186 as http, assign,
++            device_id,
++        };
++
++        use crate::test_utils::mocks::MatrixMockServer;
++
++        let mut received = Vec::new();
++        // It asks, or answers that it is ready.
++        for (sliding, answers) in [(false, false), (true, false), (false, true), (true, true)] {
++            let server = MatrixMockServer::new().await;
++            server.mock_crypto_endpoints_preset().await;
++            let alice = user_id!("@alice:example.org");
++            let old = server
++                .client_builder_for_crypto_end_to_end(alice, device_id!("OLD"))
++                .build()
++                .await;
++            server.mock_sync().ok_and_run(&old, |_| {}).await;
++            server.mock_sync().ok_and_run(&old, |_| {}).await;
++
++            // The first sync asks for all devices. This is about later ones.
++            let sync = old
++                .sliding_sync("test")
++                .unwrap()
++                .with_to_device_extension(
++                    assign!(http::request::ToDevice::default(), { enabled: true }),
++                )
++                .with_e2ee_extension(assign!(http::request::E2EE::default(), { enabled: true }))
++                .build()
++                .await
++                .unwrap();
++            if sliding {
++                Mock::given(method("POST"))
++                    .and(path_regex(r"/org\.matrix\.simplified_msc3575/sync$"))
++                    .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "pos": "0" })))
++                    .up_to_n_times(1)
++                    .mount(server.server())
++                    .await;
++                sync.sync_once().await.unwrap();
++            }
++
++            let asked = if answers {
++                Mock::given(method("PUT"))
++                    .and(path_regex(r"/sendToDevice/m\.key\.verification\.request/"))
++                    .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
++                    .mount(server.server())
++                    .await;
++                old.encryption().bootstrap_cross_signing(None).await.unwrap();
++                let identity = old.encryption().get_user_identity(alice).await.unwrap().unwrap();
++                Some(identity.request_verification().await.unwrap())
++            } else {
++                None
++            };
++
++            // The new device uploads its keys, and asks or answers at once.
++            let new = server
++                .client_builder_for_crypto_end_to_end(alice, device_id!("NEW"))
++                .build()
++                .await;
++            server.mock_sync().ok_and_run(&new, |_| {}).await;
++            let event = match &asked {
++                Some(asked) => json!({
++                    "type": "m.key.verification.ready",
++                    "sender": alice,
++                    "content": {
++                        "from_device": "NEW",
++                        "methods": ["m.sas.v1"],
++                        "transaction_id": asked.flow_id(),
++                    },
++                }),
++                None => json!({
++                    "type": "m.key.verification.request",
++                    "sender": alice,
++                    "content": {
++                        "from_device": "NEW",
++                        "methods": ["m.sas.v1"],
++                        "timestamp": MilliSecondsSinceUnixEpoch::now(),
++                        "transaction_id": "flow",
++                    },
++                }),
++            };
++
++            if sliding {
++                Mock::given(method("POST"))
++                    .and(path_regex(r"/org\.matrix\.simplified_msc3575/sync$"))
++                    .respond_with(ResponseTemplate::new(200).set_body_json(json!({
++                        "pos": "1",
++                        "extensions": {
++                            "to_device": { "next_batch": "1", "events": [event] },
++                            "e2ee": { "device_lists": { "changed": [alice] } },
++                        },
++                    })))
++                    .mount(server.server())
++                    .await;
++                sync.sync_once().await.unwrap();
++            } else {
++                server
++                    .mock_sync()
++                    .ok_and_run(&old, |builder| {
++                        builder.add_change_device(alice).add_to_device_event(event);
++                    })
++                    .await;
++            }
++
++            received.push(match asked {
++                Some(asked) => asked.is_ready(),
++                None => old.encryption().get_verification_request(alice, "flow").await.is_some(),
++            });
++        }
++        assert_eq!(received, [true; 4]);
++    }
++
++    // Caelum patch.
++    #[async_test]
++    async fn test_keys_are_uploaded_without_waiting_for_key_queries() {
++        use std::time::Duration;
++
++        let server = MockServer::start().await;
++        let client = logged_in_client(Some(server.uri())).await;
++
++        Mock::given(method("POST"))
++            .and(path_regex(r"^/_matrix/client/.*/keys/query"))
++            .respond_with(
++                ResponseTemplate::new(200)
++                    .set_delay(Duration::from_secs(20))
++                    .set_body_json(json!({ "device_keys": {} })),
++            )
++            .mount(&server)
++            .await;
++        Mock::given(method("POST"))
++            .and(path_regex(r"^/_matrix/client/.*/keys/upload"))
++            .respond_with(
++                ResponseTemplate::new(200).set_body_json(json!({ "one_time_key_counts": {} })),
++            )
++            .mount(&server)
++            .await;
++
++        // Others ignore what comes from a device whose keys they cannot get.
++        let sending = tokio::spawn(async move { client.send_outgoing_requests().await });
++        tokio::time::timeout(Duration::from_secs(3), async {
++            loop {
++                let requests = server.received_requests().await.unwrap();
++                if requests.iter().any(|r| r.url.path().ends_with("/keys/upload")) {
++                    break;
++                }
++                tokio::time::sleep(Duration::from_millis(20)).await;
++            }
++        })
++        .await
++        .expect("the key upload should not wait for the key query");
++        sending.abort();
++    }
++
+     #[async_test]
+     async fn test_update_verification_state_is_updated_before_any_requests_happen() {
+         // Given a client and a server
+diff --git a/src/event_cache/caches/event_focused/mod.rs b/src/event_cache/caches/event_focused/mod.rs
+index ece4ad5..62a099f 100644
+--- a/src/event_cache/caches/event_focused/mod.rs
++++ b/src/event_cache/caches/event_focused/mod.rs
+@@ -487,6 +487,10 @@ impl EventFocusedCacheState {
+         };
+ 
+         let hit_end = new_token.is_none();
++        // Caelum patch: a token after which there is nothing yet stays, so
++        // that paginating again later finds what was sent meanwhile. Upstream
++        // drops it, and never asks again.
++        let new_token = new_token.or_else(|| events.is_empty().then_some(token));
+         let new_gap = new_token.map(|t| Gap { token: t });
+ 
+         let hide_thread_events = match &self.pagination_mode {
+diff --git a/src/event_cache/caches/mod.rs b/src/event_cache/caches/mod.rs
+index 92a963b..784e111 100644
+--- a/src/event_cache/caches/mod.rs
++++ b/src/event_cache/caches/mod.rs
+@@ -514,6 +514,26 @@ impl Caches {
+         Ok(())
+     }
+ 
++    /// Caelum patch: see [`EventCache::hidden_senders_changed`].
++    ///
++    /// [`EventCache::hidden_senders_changed`]: super::EventCache::hidden_senders_changed
++    pub async fn hidden_senders_changed(&self) -> Result<()> {
++        self.room.state().write().await?.recount_unread().await?;
++
++        for thread in self.threads.read().await.values() {
++            thread.state().write().await?.recount_unread().await?;
++        }
++
++        // This has the latest events look again.
++        let _ = self
++            .room
++            .update_sender()
++            .generic_update_sender()
++            .send(room::RoomEventCacheGenericUpdate { room_id: self.room.room_id().to_owned() });
++
++        Ok(())
++    }
++
+     /// Get all in-memory events from all the event caches managed by this
+     /// [`Caches`].
+     ///
+diff --git a/src/event_cache/caches/read_receipts.rs b/src/event_cache/caches/read_receipts.rs
+index b0b5138..2359de8 100644
+--- a/src/event_cache/caches/read_receipts.rs
++++ b/src/event_cache/caches/read_receipts.rs
+@@ -132,7 +132,7 @@ use super::{
+     },
+     event_linked_chunk::EventLinkedChunk,
+ };
+-use crate::event_cache::caches::pagination::BackPaginationOutcome;
++use crate::{Room, event_cache::caches::pagination::BackPaginationOutcome};
+ 
+ /// Number of paginations allowed per read-receipt request: the safety net for a
+ /// receipt target that never surfaces.
+@@ -595,11 +595,16 @@ pub(crate) async fn compute_unread_counts<T>(
+     event_filter: &T,
+     read_receipts: &mut ReadReceipts,
+     back_pagination_queue: Option<&BackPaginationQueue>,
++    room: &Room,
+ ) where
+     T: EventFilter,
+ {
+     debug!(?read_receipts, "Starting");
+ 
++    // Caelum patch: the app does not show the events of some people.
++    let hidden = room.hides_events();
++    let counts = |event: &TimelineEvent| !hidden(event);
++
+     // If we don't have a latest active receipt for this timeline, try to reload
+     // one from the state store into the `ReadReceipts`.
+     if read_receipts.latest_active.is_none() {
+@@ -634,7 +639,9 @@ pub(crate) async fn compute_unread_counts<T>(
+             user_id,
+             linked_chunk
+                 .revents()
+-                .filter_map(|(_pos, event)| event_filter.filter(event).then_some(event)),
++                .filter_map(|(_pos, event)| event_filter.filter(event).then_some(event))
++                // Caelum patch: that of the receipt is where to stop.
++                .filter(|event| event.event_id() == Some(&event_id) || counts(event)),
+         );
+ 
+         debug!(?read_receipts, "after finding a better receipt");
+@@ -666,6 +673,8 @@ pub(crate) async fn compute_unread_counts<T>(
+     for event in linked_chunk
+         .events()
+         .filter_map(|(_pos, event)| event_filter.filter(event).then_some(event))
++        // Caelum patch, as above.
++        .filter(|event| counts(event))
+     {
+         read_receipts.process_event(event, user_id);
+     }
+@@ -673,6 +682,18 @@ pub(crate) async fn compute_unread_counts<T>(
+     debug!(?read_receipts, "no better receipt");
+ }
+ 
++/// Whether to count again what is unread. Not where nothing is and the event
++/// up to which the user read is not loaded: all that is would count.
++///
++/// Caelum patch: this function.
++pub(super) fn can_recount(read_receipts: &ReadReceipts, linked_chunk: &EventLinkedChunk) -> bool {
++    read_receipts.num_unread > 0
++        || read_receipts.num_notifications > 0
++        || read_receipts.latest_active.as_ref().is_none_or(|latest| {
++            linked_chunk.revents().any(|(_, event)| event.event_id() == Some(&latest.event_id))
++        })
++}
++
+ /// Is the event worth marking a timeline as unread?
+ fn marks_as_unread(event: &Raw<AnySyncTimelineEvent>, user_id: &UserId) -> bool {
+     // Parse the sender from the raw event.
+diff --git a/src/event_cache/caches/room/mod.rs b/src/event_cache/caches/room/mod.rs
+index c854844..5863c2c 100644
+--- a/src/event_cache/caches/room/mod.rs
++++ b/src/event_cache/caches/room/mod.rs
+@@ -119,7 +119,9 @@ impl RoomEventCache {
+     }
+ 
+     /// Get the weak room of this [`RoomEventCache`].
+-    pub(super) fn weak_room(&self) -> &WeakRoom {
++    //
++    // Caelum patch: for the latest events, too.
++    pub(crate) fn weak_room(&self) -> &WeakRoom {
+         &self.inner.weak_room
+     }
+ 
+diff --git a/src/event_cache/caches/room/state.rs b/src/event_cache/caches/room/state.rs
+index ed909a9..3159d54 100644
+--- a/src/event_cache/caches/room/state.rs
++++ b/src/event_cache/caches/room/state.rs
+@@ -55,7 +55,8 @@ use super::{
+         event_linked_chunk::EventLinkedChunk,
+         pagination::SharedPaginationStatus,
+         read_receipts::{
+-            MaybeReceiptEventContent, RoomReadReceiptEventFilter, compute_unread_counts,
++            MaybeReceiptEventContent, RoomReadReceiptEventFilter, can_recount,
++            compute_unread_counts,
+         },
+         subscriber::SubscribersHandle,
+     },
+@@ -736,6 +737,7 @@ impl<'a> StateLockWriteGuard<'a, RoomEventCacheState> {
+             &event_filter,
+             &mut read_receipts,
+             self.state.back_pagination_queue.as_ref(),
++            &room,
+         )
+         .await;
+ 
+@@ -758,6 +760,19 @@ impl<'a> StateLockWriteGuard<'a, RoomEventCacheState> {
+         Ok(())
+     }
+ 
++    /// Counts what is unread again.
++    ///
++    /// Caelum patch: this method.
++    pub async fn recount_unread(&mut self) -> Result<(), EventCacheError> {
++        let receipts = self.state.weak_room.get().map(|room| room.read_receipts());
++
++        if receipts.is_some_and(|receipts| can_recount(&receipts, &self.state.room_linked_chunk)) {
++            self.update_read_receipts(None).await?;
++        }
++
++        Ok(())
++    }
++
+     /// Replaces a single event, be it saved in memory or in the store.
+     ///
+     /// If it was saved in memory, this will emit a notification to observers
+diff --git a/src/event_cache/caches/thread/state.rs b/src/event_cache/caches/thread/state.rs
+index 2640691..4db3865 100644
+--- a/src/event_cache/caches/thread/state.rs
++++ b/src/event_cache/caches/thread/state.rs
+@@ -53,7 +53,8 @@ use super::{
+         EventLocation,
+         event_linked_chunk::{EventLinkedChunk, sort_positions_descending},
+         read_receipts::{
+-            MaybeReceiptEventContent, ThreadReadReceiptEventFilter, compute_unread_counts,
++            MaybeReceiptEventContent, ThreadReadReceiptEventFilter, can_recount,
++            compute_unread_counts,
+         },
+         subscriber::SubscribersHandle,
+     },
+@@ -527,6 +528,7 @@ impl<'a> StateLockWriteGuard<'a, ThreadEventCacheState> {
+             &event_filter,
+             &mut read_receipts,
+             None,
++            &room,
+         )
+         .await;
+ 
+@@ -545,6 +547,19 @@ impl<'a> StateLockWriteGuard<'a, ThreadEventCacheState> {
+         Ok(())
+     }
+ 
++    /// Counts what is unread again.
++    ///
++    /// Caelum patch: this method.
++    pub async fn recount_unread(&mut self) -> Result<()> {
++        let receipts = self.state.thread_info.read().await.read_receipts.clone();
++
++        if can_recount(&receipts, &self.state.thread_linked_chunk) {
++            self.update_read_receipts(None).await?;
++        }
++
++        Ok(())
++    }
++
+     /// Update the [`ThreadSummary`] for this thread, and return a copy of it.
+     pub(super) async fn update_thread_summary(&mut self) -> Result<ThreadSummary> {
+         // Read the latest number of thread replies from the store.
+diff --git a/src/event_cache/mod.rs b/src/event_cache/mod.rs
+index 6addf28..00df84d 100644
+--- a/src/event_cache/mod.rs
++++ b/src/event_cache/mod.rs
+@@ -85,8 +85,8 @@ pub use self::{
+         pagination::{BackPaginationOutcome, PaginationStatus},
+         pinned_events::PinnedEventsCache,
+         room::{
+-            RoomEventCache, RoomEventCacheGenericUpdate, RoomEventCacheUpdate,
+-            pagination::RoomPagination,
++            RoomEventCache, RoomEventCacheGenericUpdate, RoomEventCacheLinkedChunkUpdate,
++            RoomEventCacheUpdate, pagination::RoomPagination,
+         },
+         subscriber::Subscriber,
+         thread::{ThreadEventCache, ThreadEventCacheUpdate, pagination::ThreadPagination},
+@@ -94,7 +94,7 @@ pub use self::{
+     search_backfill::SearchBackfillStrategy,
+ };
+ use self::{
+-    caches::{Caches, room::RoomEventCacheLinkedChunkUpdate, subscriber::AutoShrinkMessage},
++    caches::{Caches, subscriber::AutoShrinkMessage},
+     states::StateLock,
+ };
+ 
+@@ -587,6 +587,16 @@ impl EventCache {
+         Ok(store.load_thread_info(room_id, thread_id, false).await?)
+     }
+ 
++    /// Counts what is unread in a room and its threads again, and looks for its
++    /// latest event, after [`Client::set_hidden_senders`].
++    ///
++    /// Caelum patch: this method.
++    ///
++    /// [`Client::set_hidden_senders`]: crate::Client::set_hidden_senders
++    pub async fn hidden_senders_changed(&self, room_id: &RoomId) -> Result<()> {
++        self.inner.all_caches_for_room(room_id).await?.hidden_senders_changed().await
++    }
++
+     /// Forget all caches related to a single room.
+     ///
+     /// This will notify any live observers that the room has been cleared.
+@@ -614,6 +624,18 @@ impl EventCache {
+         self.inner.generic_update_sender.subscribe()
+     }
+ 
++    /// Caelum patch: subscribe to every change of the saved events of any
++    /// room, after it was saved.
++    pub fn subscribe_to_linked_chunk_updates(&self) -> Receiver<RoomEventCacheLinkedChunkUpdate> {
++        self.inner.linked_chunk_update_sender.subscribe()
++    }
++
++    /// Caelum patch: tells those who subscribed of a change, for tests.
++    #[doc(hidden)]
++    pub fn tell_of_linked_chunk_update(&self, update: RoomEventCacheLinkedChunkUpdate) {
++        self.inner.linked_chunk_update_sender.send(update);
++    }
++
+     /// Returns the shared [`BackPaginationQueue`], if enabled at construction
+     /// with [`ClientBuilder::with_enable_automatic_back_pagination`].
+     ///
+diff --git a/src/event_cache/tasks.rs b/src/event_cache/tasks.rs
+index bec1bef..640f7d1 100644
+--- a/src/event_cache/tasks.rs
++++ b/src/event_cache/tasks.rs
+@@ -413,8 +413,13 @@ async fn handle_thread_subscriber_linked_chunk_update(
+     // Find if there's an event that would trigger a mention for the current
+     // user, iterating from the end of the new events towards the oldest, so we
+     // can find the most recent event to subscribe to.
++    //
++    // Caelum patch: a mention highlights. Upstream takes any event that
++    // notifies, which in a room that notifies of every message is any reply:
++    // the user could not unsubscribe from a thread for longer than until the
++    // next one.
+     for ev in new_events.rev() {
+-        if push_context.for_event(ev.raw()).await.into_iter().any(|action| action.should_notify()) {
++        if push_context.for_event(ev.raw()).await.into_iter().any(|action| action.is_highlight()) {
+             let Some(event_id) = ev.event_id() else {
+                 // Shouldn't happen.
+                 continue;
+diff --git a/src/latest_events/latest_event/builder.rs b/src/latest_events/latest_event/builder.rs
+index 8664a24..f5af146 100644
+--- a/src/latest_events/latest_event/builder.rs
++++ b/src/latest_events/latest_event/builder.rs
+@@ -77,6 +77,11 @@ impl Builder {
+         let mut room_has_been_emptied = true;
+         let mut current_value_must_be_erased = false;
+ 
++        // Caelum patch: what the app does not show is not suitable either.
++        let room = room_event_cache.weak_room().get();
++        let hidden = room.as_ref().map(|room| room.hides_events());
++        let mut current_value_is_hidden = false;
++
+         // Track the most recent edit for each event.
+         let mut latest_edit_for_event: HashMap<OwnedEventId, TimelineEvent> = HashMap::new();
+ 
+@@ -85,6 +90,12 @@ impl Builder {
+                 // At least one event lives in-memory: we consider the room is not empty.
+                 room_has_been_emptied = false;
+ 
++                if hidden.as_ref().is_some_and(|hidden| hidden(event)) {
++                    current_value_is_hidden |= event.event_id().is_some()
++                        && event.event_id() == current_event.event_id().as_deref();
++                    return None;
++                }
++
+                 match filter_timeline_event(
+                     event,
+                     current_event.event_id().as_ref(),
+@@ -158,7 +169,7 @@ impl Builder {
+         };
+ 
+         // When the room has been emptied, we must erase any previous value.
+-        if room_has_been_emptied {
++        if room_has_been_emptied || current_value_is_hidden {
+             current_value_must_be_erased = true;
+         }
+ 
+@@ -767,7 +778,10 @@ fn filter_any_message_like_event_content(
+ 
+         // `org.matrix.msc3381.poll.start` `m.call.invite` `m.rtc.notification`
+         // `m.sticker`
++        //
++        // Caelum patch: also `m.poll.start`.
+         AnyMessageLikeEventContent::UnstablePollStart(_)
++        | AnyMessageLikeEventContent::PollStart(_)
+         | AnyMessageLikeEventContent::CallInvite(_)
+         | AnyMessageLikeEventContent::RtcNotification(_)
+         | AnyMessageLikeEventContent::Sticker(_) => filter_break(),
+diff --git a/src/lib.rs b/src/lib.rs
+index d1a37d5..3cc27f0 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -79,7 +79,7 @@ pub use client::homeserver_capabilities::HomeserverCapabilities;
+ pub mod search_index;
+ pub use client::{
+     Client, ClientBuildError, ClientBuilder, LoopCtrl, ServerVendorInfo, SessionChange, StoreSizes,
+-    TileServerInfo, ToDeviceMessage, WeakClient, sanitize_server_name,
++    TileServerInfo, ToDeviceMessage, HiddenSenders, WeakClient, sanitize_server_name,
+ };
+ pub use error::{
+     BeaconError, Error, HttpError, HttpResult, NotificationSettingsError, RefreshTokenError,
+diff --git a/src/room/mod.rs b/src/room/mod.rs
+index baf1d6a..bb205cf 100644
+--- a/src/room/mod.rs
++++ b/src/room/mod.rs
+@@ -414,7 +414,7 @@ impl Room {
+     /// Only invited and joined rooms can be left.
+     #[doc(alias = "reject_invitation")]
+     #[instrument(skip_all, fields(room_id = ?self.inner.room_id()))]
+-    async fn leave_impl(&self) -> (Result<()>, &Room) {
++    async fn leave_impl(&self, reason: Option<String>) -> (Result<()>, &Room) {
+         let state = self.state();
+         if state == RoomState::Left {
+             return (
+@@ -430,7 +430,9 @@ impl Room {
+         // declining the invite.
+         let should_forget = matches!(self.state(), RoomState::Invited);
+ 
+-        let request = leave_room::v3::Request::new(self.inner.room_id().to_owned());
++        // Caelum patch: with a reason.
++        let request =
++            assign!(leave_room::v3::Request::new(self.inner.room_id().to_owned()), { reason });
+         let response = self.client.send(request).await;
+ 
+         // The server can return with an error that is acceptable to ignore.
+@@ -478,6 +480,11 @@ impl Room {
+     /// current room fails to leave but will only warn if a predecessor fails to
+     /// leave.
+     pub async fn leave(&self) -> Result<()> {
++        self.leave_with_reason(None).await
++    }
++
++    /// Caelum patch: as [`Room::leave`], and tells those in the room why.
++    pub async fn leave_with_reason(&self, reason: Option<String>) -> Result<()> {
+         let mut rooms: Vec<Room> = vec![self.clone()];
+         let mut current_room = self;
+ 
+@@ -499,7 +506,7 @@ impl Room {
+             .iter()
+             .filter_map(|room| match room.state() {
+                 RoomState::Joined | RoomState::Invited | RoomState::Knocked => {
+-                    Some(room.leave_impl())
++                    Some(room.leave_impl(reason.clone()))
+                 }
+                 RoomState::Banned | RoomState::Left => None,
+             })
+@@ -541,6 +548,18 @@ impl Room {
+         Ok(())
+     }
+ 
++    /// Whether the app does not show an event of this room, by who sent it.
++    ///
++    /// Caelum patch: see [`Client::set_hidden_senders`].
++    pub(crate) fn hides_events(&self) -> impl Fn(&TimelineEvent) -> bool + '_ {
++        let hidden = self.client.hidden_senders();
++        move |event| {
++            hidden
++                .as_ref()
++                .is_some_and(|hidden| event.sender().is_some_and(|sender| hidden(self, &sender)))
++        }
++    }
++
+     /// Get the inner client saved in this room instance.
+     ///
+     /// Returns the client this room is part of.
+@@ -2138,12 +2157,22 @@ impl Room {
+     /// * `user_id` - The `UserId` of the user to invite to the room.
+     #[instrument(skip_all)]
+     pub async fn invite_user_by_id(&self, user_id: &UserId) -> Result<()> {
++        self.invite_user_by_id_with_reason(user_id, None).await
++    }
++
++    /// Caelum patch: as [`Room::invite_user_by_id`], and tells them why.
++    #[instrument(skip_all)]
++    pub async fn invite_user_by_id_with_reason(
++        &self,
++        user_id: &UserId,
++        reason: Option<String>,
++    ) -> Result<()> {
+         #[cfg(feature = "e2e-encryption")]
+         if self.client.inner.enable_share_history_on_invite {
+             shared_room_history::share_room_history(self, user_id.to_owned()).await?;
+         }
+ 
+-        self.invite_user_by_id_without_sharing_history(user_id).await
++        self.send_invite(user_id, reason).await
+     }
+ 
+     /// Invite the specified user by `UserId` to this room, without sharing the
+@@ -2159,7 +2188,13 @@ impl Room {
+         &self,
+         user_id: &UserId,
+     ) -> Result<()> {
+-        let recipient = InvitationRecipient::UserId(InviteUserId::new(user_id.to_owned()));
++        self.send_invite(user_id, None).await
++    }
++
++    /// Caelum patch: split out of the above to take a reason.
++    async fn send_invite(&self, user_id: &UserId, reason: Option<String>) -> Result<()> {
++        let invited = assign!(InviteUserId::new(user_id.to_owned()), { reason });
++        let recipient = InvitationRecipient::UserId(invited);
+         let request = invite_user::v3::Request::new(self.room_id().to_owned(), recipient);
+         self.client.send(request).await?;
+ 
+@@ -2575,7 +2610,10 @@ impl Room {
+     async fn share_room_key(&self) -> Result<()> {
+         self.ensure_room_joined()?;
+ 
+-        let requests = self.client.base_client().share_room_key(self.room_id()).await?;
++        // Caelum patch: with the strategy that is set now.
++        let mut base_client = self.client.base_client().clone();
++        base_client.room_key_recipient_strategy = self.client.room_key_recipient_strategy();
++        let requests = base_client.share_room_key(self.room_id()).await?;
+ 
+         for request in requests {
+             let response = self.client.send_to_device(&request).await?;
+diff --git a/src/room/shared_room_history.rs b/src/room/shared_room_history.rs
+index b3c14e4..3be0c9d 100644
+--- a/src/room/shared_room_history.rs
++++ b/src/room/shared_room_history.rs
+@@ -117,7 +117,8 @@ pub(super) async fn share_room_history(room: &Room, user_id: OwnedUserId) -> Res
+         olm_machine
+             .share_room_key_bundle_data(
+                 &user_id,
+-                &client.base_client().room_key_recipient_strategy,
++                // Caelum patch: the strategy that is set now.
++                &client.room_key_recipient_strategy(),
+                 content,
+             )
+             .await?
+diff --git a/src/sliding_sync/builder.rs b/src/sliding_sync/builder.rs
+index 7a7952a..351b9c3 100644
+--- a/src/sliding_sync/builder.rs
++++ b/src/sliding_sync/builder.rs
+@@ -211,6 +211,19 @@ impl SlidingSyncBuilder {
+         self
+     }
+ 
++    /// Asks for the presence of the people in some lists and rooms (MSC4559).
++    /// A room is an ID, or `*` for all that are subscribed to. See
++    /// [`Client::subscribe_to_presence_updates`] for what comes.
++    ///
++    /// Caelum patch: this method.
++    pub fn with_presence_extension(mut self, lists: &[&str], rooms: &[&str]) -> Self {
++        let extensions = self.extensions.get_or_insert_with(Default::default);
++        if let Err(error) = super::presence::ask(extensions, lists, rooms) {
++            tracing::warn!("Failed to ask for presence: {error}");
++        }
++        self
++    }
++
+     /// Set the sticky events (MSC4480) extension configuration.
+     ///
+     /// The `since` token of the extension is managed by the sliding sync
+diff --git a/src/sliding_sync/mod.rs b/src/sliding_sync/mod.rs
+index 888bbcf..41c4394 100644
+--- a/src/sliding_sync/mod.rs
++++ b/src/sliding_sync/mod.rs
+@@ -20,6 +20,8 @@ mod cache;
+ mod client;
+ mod error;
+ mod list;
++mod presence;
++mod request;
+ 
+ use std::{
+     collections::{BTreeMap, btree_map::Entry},
+@@ -49,7 +51,9 @@ use tokio::{
+ };
+ use tracing::{Instrument, Span, debug, error, info, instrument, trace, warn};
+ 
+-pub use self::{builder::*, client::VersionBuilderError, error::*, list::*};
++pub use self::{
++    builder::*, client::VersionBuilderError, error::*, list::*, presence::PresenceNews,
++};
+ use self::{cache::restore_sliding_sync_state, client::SlidingSyncResponseProcessor};
+ use crate::{Client, Result, config::RequestConfig};
+ 
+@@ -334,6 +338,15 @@ impl SlidingSync {
+         let sync_response = {
+             let _timer = timer!("response processor");
+ 
++            // Caelum patch: a new device can ask to verify this one at once.
++            #[cfg(feature = "e2e-encryption")]
++            if self.is_e2ee_enabled()
++                && let Some(to_device) = &sliding_sync_response.extensions.to_device
++            {
++                Box::pin(self.inner.client.query_devices_that_ask_to_verify(&to_device.events))
++                    .await;
++            }
++
+             let response_processor = {
+                 // Take the lock to synchronise accesses to the state store, to
+                 // avoid concurrent sliding syncs overwriting each other's room
+@@ -609,6 +622,10 @@ impl SlidingSync {
+ 
+         // Prepare the request.
+         let requested_required_states = RequestedRequiredStates::from(&request);
++        // Caelum patch: the server tells of everyone's presence anew.
++        let presence_anew = request.pos.is_none() && presence::is_asked(&request.extensions);
++        // Caelum patch: written as more servers understand it.
++        let request = request::Request(request);
+         let request = self.inner.client.send(request).with_request_config(request_config);
+ 
+         // Send the request and get a response with end-to-end encryption
+@@ -675,6 +692,9 @@ impl SlidingSync {
+         #[cfg(not(feature = "e2e-encryption"))]
+         let response = request.await?;
+ 
++        // Caelum patch: the presence in it is handled apart.
++        let presence::Response { response, presence } = response;
++
+         debug!("Received response");
+ 
+         // At this point, the request has been sent, and a response has been
+@@ -703,6 +723,9 @@ impl SlidingSync {
+                 .handle_response(response, &mut position_guard, requested_required_states)
+                 .await?;
+ 
++            // Caelum patch: the server does not say it again after this position.
++            this.inner.client.take_in_presence(presence, presence_anew).await?;
++
+             this.cache_to_storage(&position_guard).await?;
+ 
+             // Release the position guard lock. It means that other responses
+diff --git b/src/sliding_sync/presence.rs b/src/sliding_sync/presence.rs
+new file mode 100644
+index 0000000..01b834c
+--- /dev/null
++++ b/src/sliding_sync/presence.rs
+@@ -0,0 +1,311 @@
++//! Caelum patch: presence in sliding sync (MSC4559).
++//!
++//! Ruma has types for it, but only together with those of MSC4532, which
++//! change how presence is set: Synapse refuses the request as Ruma then writes
++//! it. So this reads the extension by itself.
++
++use std::collections::{BTreeMap, BTreeSet};
++
++use ruma::{
++    OwnedUserId, TransactionId,
++    api::{
++        IncomingResponse, client::sync::sync_events::msc4186, error::DeserializationError,
++    },
++    events::presence::PresenceEvent,
++    exports::http,
++    presence::PresenceState,
++    serde::Raw,
++};
++use serde::Deserialize;
++use serde_json::json;
++use tracing::warn;
++
++use crate::Client;
++
++/// What the extension is called until the proposal is accepted.
++pub(super) const KEY: &str = "org.continuwuity.presence_v2.msc4559.presence";
++
++/// What a server says that has it.
++const FEATURE: &str = "org.continuwuity.presence_v2.msc4559";
++
++/// Under what the state store has the name of the connection that the presence
++/// in it has to be from.
++const CONNECTION: &[u8] = b"caelum.presence_connection";
++
++/// News of people's presence, which the state store has by then.
++#[derive(Clone, Debug, Default)]
++pub struct PresenceNews {
++    /// The server began anew: what it said before no longer holds. It may
++    /// leave out those who are offline.
++    pub anew: bool,
++    /// Those it told of.
++    pub users: BTreeSet<OwnedUserId>,
++}
++
++/// The people whose presence came with a response, each as it is now.
++pub(super) type Updates = BTreeMap<OwnedUserId, Update>;
++
++/// The presence of someone. What it leaves out has its default, whatever was
++/// said before.
++#[derive(Clone, Debug, Deserialize)]
++pub(super) struct Update {
++    #[serde(default = "offline")]
++    presence: PresenceState,
++    #[serde(default)]
++    status: Status,
++}
++
++#[derive(Clone, Debug, Default, Deserialize)]
++struct Status {
++    msg: Option<String>,
++}
++
++fn offline() -> PresenceState {
++    PresenceState::Offline
++}
++
++/// As much of a response as this needs.
++#[derive(Default, Deserialize)]
++struct Body {
++    #[serde(default)]
++    extensions: Extensions,
++}
++
++#[derive(Default, Deserialize)]
++struct Extensions {
++    #[serde(default, rename = "org.continuwuity.presence_v2.msc4559.presence")]
++    presence: Presence,
++}
++
++#[derive(Default, Deserialize)]
++struct Presence {
++    #[serde(default)]
++    user_ids: Updates,
++}
++
++/// Adds the extension to those a request has, for the people in these lists
++/// and rooms. A room is an ID, or `*` for all that are subscribed to.
++pub(super) fn ask(
++    extensions: &mut msc4186::request::Extensions,
++    lists: &[&str],
++    rooms: &[&str],
++) -> serde_json::Result<()> {
++    let mut asked = serde_json::to_value(&*extensions)?;
++    asked[KEY] = json!({ "enabled": true, "lists": lists, "rooms": rooms });
++    *extensions = serde_json::from_value(asked)?;
++    Ok(())
++}
++
++/// Whether a request has the extension.
++pub(super) fn is_asked(extensions: &msc4186::request::Extensions) -> bool {
++    serde_json::to_value(extensions).is_ok_and(|asked| asked.get(KEY).is_some())
++}
++
++/// A sync response, with the presence in it.
++#[derive(Clone, Debug)]
++pub(crate) struct Response {
++    pub(super) response: msc4186::Response,
++    pub(super) presence: Updates,
++}
++
++impl IncomingResponse for Response {
++    type EndpointError = <msc4186::Response as IncomingResponse>::EndpointError;
++
++    fn try_from_http_response_inner(
++        response: http::Response<&[u8]>,
++    ) -> Result<Self, DeserializationError> {
++        // Few responses have it, and the others need not be read twice.
++        let body = *response.body();
++        let has_it = body.windows(KEY.len()).any(|part| part == KEY.as_bytes());
++        let presence = if has_it {
++            // Nothing else must wait for what a server got wrong here.
++            let body = serde_json::from_slice::<Body>(body)
++                .inspect_err(|error| warn!("Failed to read the presence in a sync: {error}"));
++            body.unwrap_or_default().extensions.presence.user_ids
++        } else {
++            Updates::default()
++        };
++        let response = msc4186::Response::try_from_http_response_inner(response)?;
++        Ok(Self { response, presence })
++    }
++}
++
++impl Client {
++    /// Whether the server can send presence with sliding sync (MSC4559).
++    ///
++    /// Caelum patch: this method.
++    pub async fn has_presence_in_sliding_sync(&self) -> crate::HttpResult<bool> {
++        Ok(self.unstable_features().await?.contains(&FEATURE.into()))
++    }
++
++    /// Keeps the presence that came with a sync, and tells of whom there is
++    /// news. The server says each only once per connection, also if that goes
++    /// on after a restart. When one begins `anew`, all from before is void. So
++    /// it is when one that began before presence was asked for has it at last.
++    pub(super) async fn take_in_presence(&self, updates: Updates, anew: bool) -> crate::Result<()> {
++        if updates.is_empty() && !anew {
++            return Ok(());
++        }
++        let store = self.state_store();
++        let known = if anew { None } else { self.presence_connection().await? };
++        let anew = known.is_none();
++        let connection = match known {
++            Some(connection) => connection,
++            None => {
++                let connection = TransactionId::new().to_string();
++                let name = connection.clone().into_bytes();
++                store.set_custom_value_no_read(CONNECTION, name).await?;
++                connection
++            }
++        };
++        let mut changes = matrix_sdk_base::StateChanges::default();
++        let mut users = BTreeSet::new();
++        for (user, update) in updates {
++            let event = json!({
++                "type": "m.presence",
++                "sender": user,
++                "content": { "presence": update.presence, "status_msg": update.status.msg },
++                "connection": connection,
++            });
++            changes.presence.insert(user.clone(), Raw::new(&event)?.cast_unchecked());
++            users.insert(user);
++        }
++        store.save_changes(&changes).await?;
++        // Perhaps nobody listens.
++        let _ = self.inner.presence_updates.send(PresenceNews { anew, users });
++        Ok(())
++    }
++
++    async fn presence_connection(&self) -> crate::Result<Option<String>> {
++        let name = self.state_store().get_custom_value(CONNECTION).await?;
++        Ok(name.and_then(|name| String::from_utf8(name).ok()))
++    }
++
++    /// The presence of these people, of those the server told of with sliding
++    /// sync since the connection began.
++    ///
++    /// Caelum patch: this method.
++    pub async fn synced_presence(
++        &self,
++        users: &[OwnedUserId],
++    ) -> crate::Result<Vec<PresenceEvent>> {
++        #[derive(Deserialize)]
++        struct From {
++            connection: Option<String>,
++        }
++        let Some(connection) = self.presence_connection().await? else {
++            return Ok(Vec::new());
++        };
++        let events = self.state_store().get_presence_events(users).await?;
++        let current = events.iter().filter(|event| {
++            let from = event.deserialize_as_unchecked::<From>();
++            from.is_ok_and(|from| from.connection.as_ref() == Some(&connection))
++        });
++        Ok(current.filter_map(|event| event.deserialize().ok()).collect())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use ruma::{assign, user_id};
++
++    use super::*;
++
++    #[test]
++    fn test_the_extension_is_asked_for_beside_the_others() {
++        let mut extensions = assign!(msc4186::request::Extensions::default(), {
++            typing: assign!(msc4186::request::Typing::default(), { enabled: Some(true) }),
++        });
++        ask(&mut extensions, &["dms"], &["*"]).unwrap();
++        assert!(is_asked(&extensions));
++        assert!(!is_asked(&Default::default()));
++        // What is set later leaves it in place.
++        extensions.e2ee.enabled = true;
++        assert_eq!(
++            serde_json::to_value(&extensions).unwrap(),
++            json!({
++                "typing": { "enabled": true },
++                "e2ee": { "enabled": true },
++                KEY: { "enabled": true, "lists": ["dms"], "rooms": ["*"] },
++            })
++        );
++    }
++
++    fn read(extensions: serde_json::Value) -> Response {
++        let body = json!({ "pos": "1", "extensions": extensions }).to_string();
++        let response = http::Response::new(body.as_bytes());
++        Response::try_from_http_response_inner(response).unwrap()
++    }
++
++    #[test]
++    fn test_presence_is_read_with_its_defaults() {
++        let presence = json!({ "user_ids": {
++            "@ana:example.org": { "presence": "online", "status": { "msg": "Hi", "x": 1 } },
++            "@ben:example.org": {},
++        }});
++        let read = read(json!({ KEY: presence }));
++        assert_eq!(read.response.pos, "1");
++        let ana = &read.presence[user_id!("@ana:example.org")];
++        assert_eq!(ana.presence, PresenceState::Online);
++        assert_eq!(ana.status.msg.as_deref(), Some("Hi"));
++        let ben = &read.presence[user_id!("@ben:example.org")];
++        assert_eq!(ben.presence, PresenceState::Offline);
++        assert_eq!(ben.status.msg, None);
++    }
++
++    #[test]
++    fn test_a_response_counts_whatever_its_presence_is() {
++        assert!(read(json!({ KEY: "nonsense" })).presence.is_empty());
++        assert!(read(json!({})).presence.is_empty());
++    }
++
++    #[matrix_sdk_test::async_test]
++    async fn test_what_an_earlier_connection_said_is_void() {
++        let client = crate::test_utils::logged_in_client(None).await;
++        let mut news = client.subscribe_to_presence_updates();
++        let (ana, ben) = (user_id!("@ana:example.org"), user_id!("@ben:example.org"));
++        let both = [ana.to_owned(), ben.to_owned()];
++        let online = |user: &ruma::UserId| {
++            let ids = json!({ user: { "presence": "online" } });
++            read(json!({ KEY: { "user_ids": ids } })).presence
++        };
++        let known = async || {
++            let events = client.synced_presence(&both).await.unwrap();
++            events.into_iter().map(|event| event.sender).collect::<BTreeSet<_>>()
++        };
++
++        client.take_in_presence(online(ana), true).await.unwrap();
++        client.take_in_presence(online(ben), false).await.unwrap();
++        assert_eq!(known().await, both.iter().cloned().collect());
++        assert!(news.try_recv().unwrap().anew);
++        assert!(!news.try_recv().unwrap().anew);
++
++        // Nobody is there now, which a server need not say.
++        client.take_in_presence(Updates::default(), true).await.unwrap();
++        assert!(known().await.is_empty());
++        assert!(news.try_recv().unwrap().anew);
++
++        // Nothing new is no news.
++        client.take_in_presence(Updates::default(), false).await.unwrap();
++        assert!(news.try_recv().is_err());
++        client.take_in_presence(online(ben), false).await.unwrap();
++        assert_eq!(known().await, BTreeSet::from([ben.to_owned()]));
++    }
++
++    #[matrix_sdk_test::async_test]
++    async fn test_a_connection_from_before_it_was_asked_for_counts() {
++        let client = crate::test_utils::logged_in_client(None).await;
++        let mut news = client.subscribe_to_presence_updates();
++        let ana = user_id!("@ana:example.org");
++        let ids = json!({ ana: { "presence": "online" } });
++        let online = read(json!({ KEY: { "user_ids": ids } })).presence;
++
++        client.take_in_presence(online.clone(), false).await.unwrap();
++        let known = client.synced_presence(&[ana.to_owned()]).await.unwrap();
++        assert_eq!(known.len(), 1);
++        // Nothing is known of those it left out.
++        assert!(news.try_recv().unwrap().anew);
++        client.take_in_presence(online, false).await.unwrap();
++        assert!(!news.try_recv().unwrap().anew);
++    }
++}
+diff --git b/src/sliding_sync/request.rs b/src/sliding_sync/request.rs
+new file mode 100644
+index 0000000..cbf3162
+--- /dev/null
++++ b/src/sliding_sync/request.rs
+@@ -0,0 +1,135 @@
++//! Caelum patch: a sync request as more servers understand it.
++//!
++//! It asks for message retention (MSC1763) by both of its names. Synapse knows the state event as `m.room.retention` only. A
++//! `StateEventType` reads that name, but always writes
++//! `org.matrix.msc1763.retention`, so the server would not find it.
++//!
++//! It says how available the user is in its body, too. The accepted proposal
++//! (MSC4186) has that there, and so does Palpo, but Ruma puts it in the URL.
++
++use bytes::BufMut;
++use http::HeaderValue;
++use ruma::{
++    api::{
++        Metadata, OutgoingBody, OutgoingRequest, client::sync::sync_events::msc4186,
++        error::IntoHttpError, path_builder::PathBuilder,
++    },
++    exports::http,
++    presence::PresenceState,
++};
++
++/// How a request has it among the state it requires. No room ID or other
++/// text in it can look like this, as the quotes would be escaped.
++const ASKED: &str = r#"["org.matrix.msc1763.retention",""]"#;
++const ASKED_BY_BOTH: &str = r#"["org.matrix.msc1763.retention",""],["m.room.retention",""]"#;
++
++/// A sync request, written as above.
++#[derive(Clone, Debug)]
++pub(super) struct Request(pub(super) msc4186::Request);
++
++impl Metadata for Request {
++    const METHOD: http::Method = msc4186::Request::METHOD;
++    const RATE_LIMITED: bool = msc4186::Request::RATE_LIMITED;
++    type Authentication = <msc4186::Request as Metadata>::Authentication;
++    type PathBuilder = <msc4186::Request as Metadata>::PathBuilder;
++    const PATH_BUILDER: Self::PathBuilder = msc4186::Request::PATH_BUILDER;
++}
++
++impl OutgoingRequest for Request {
++    type Body = Body<<msc4186::Request as OutgoingRequest>::Body>;
++    type EndpointError = <msc4186::Request as OutgoingRequest>::EndpointError;
++    type IncomingResponse = super::presence::Response;
++
++    fn try_into_http_request_inner(
++        self,
++        base_url: &str,
++        path_builder_input: <Self::PathBuilder as PathBuilder>::Input<'_>,
++    ) -> Result<http::Request<Self::Body>, IntoHttpError> {
++        let presence = self.0.set_presence.clone();
++        let request = self.0.try_into_http_request_inner(base_url, path_builder_input)?;
++        Ok(request.map(|body| Body { body, presence }))
++    }
++}
++
++pub(super) struct Body<B> {
++    body: B,
++    presence: PresenceState,
++}
++
++impl<B: OutgoingBody> OutgoingBody for Body<B> {
++    type Error = B::Error;
++
++    fn content_type(&self) -> Option<HeaderValue> {
++        self.body.content_type()
++    }
++
++    fn try_into_buf<T: Default + BufMut + AsRef<[u8]>>(self) -> Result<T, Self::Error> {
++        let json = self.body.try_into_buf::<Vec<u8>>()?;
++        let mut buf = T::default();
++        let Ok(json) = std::str::from_utf8(&json) else {
++            buf.put_slice(&json);
++            return Ok(buf);
++        };
++        let mut json = json.replace(ASKED, ASKED_BY_BOTH);
++        // Online is what a server takes it for by itself.
++        if self.presence != PresenceState::Online && json.starts_with('{') {
++            let presence = serde_json::Value::from(self.presence.as_str());
++            let more = if json == "{}" { "" } else { "," };
++            json.insert_str(1, &format!(r#""set_presence":{presence}{more}"#));
++        }
++        buf.put_slice(json.as_bytes());
++        Ok(buf)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use std::borrow::Cow;
++
++    use ruma::{api::SupportedVersions, assign, events::StateEventType, owned_room_id};
++
++    use super::*;
++
++    fn body(request: msc4186::Request) -> serde_json::Value {
++        let versions = SupportedVersions::from_parts(&["v1.11".to_owned()], &Default::default());
++        let request = Request(request)
++            .try_into_http_request_inner("https://example.org", Cow::Owned(versions))
++            .unwrap();
++        let body: Vec<u8> = request.into_body().try_into_buf().unwrap_or_default();
++        serde_json::from_slice(&body).unwrap()
++    }
++
++    #[test]
++    fn test_the_body_says_how_available_the_user_is() {
++        let mut request = msc4186::Request::new();
++        assert_eq!(body(request.clone()), serde_json::json!({}));
++        request.set_presence = PresenceState::Unavailable;
++        let away = serde_json::json!({ "set_presence": "unavailable" });
++        assert_eq!(body(request.clone()), away);
++        request.conn_id = Some("rooms".to_owned());
++        let away = serde_json::json!({ "set_presence": "unavailable", "conn_id": "rooms" });
++        assert_eq!(body(request), away);
++    }
++
++    #[test]
++    fn test_retention_is_asked_for_by_both_names() {
++        let mut request = msc4186::Request::new();
++        request.room_subscriptions.insert(
++            owned_room_id!("!a:example.org"),
++            assign!(msc4186::request::RoomSubscription::default(), {
++                required_state: vec![
++                    (StateEventType::RoomRetention, String::new()),
++                    (StateEventType::RoomName, String::new()),
++                ],
++            }),
++        );
++        assert_eq!(
++            body(request)["room_subscriptions"]["!a:example.org"]["required_state"],
++            serde_json::json!([
++                ["org.matrix.msc1763.retention", ""],
++                ["m.room.retention", ""],
++                ["m.room.name", ""],
++            ])
++        );
++    }
++}
+diff --git a/src/sync.rs b/src/sync.rs
+index f1645ec..7e2e275 100644
+--- a/src/sync.rs
++++ b/src/sync.rs
+@@ -157,6 +157,10 @@ impl Client {
+         )
+         .await;
+ 
++        // Caelum patch: a new device can ask to verify this one at once.
++        #[cfg(feature = "e2e-encryption")]
++        Box::pin(self.query_devices_that_ask_to_verify(&response.to_device.events)).await;
++
+         let response = Box::pin(self.base_client().receive_sync_response(response)).await?;
+ 
+         // Some new keys might have been received, so trigger a backup if

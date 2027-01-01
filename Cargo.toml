@@ -1,0 +1,311 @@
+[workspace]
+resolver = "3"
+# The shared code, and the programs for each platform.
+members = ["crates/*", "apps/*/desktop", "apps/*/android", "apps/*/web", "apps/*/web-wake"]
+default-members = ["crates/caelum-core", "crates/caelum-matrix", "crates/caelum-ui", "crates/caelum-desktop", "apps/*/desktop"]
+# On macOS, the build script of gpui_platform_apple runs `cargo metadata` in its
+# own folder, which fails for a crate that is neither a member nor excluded.
+exclude = ["patches"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+# With an additional permission under section 7: see LICENSE-EXCEPTION.md.
+license = "AGPL-3.0-or-later"
+rust-version = "1.101.0"
+
+[workspace.dependencies]
+caelum-core = { path = "crates/caelum-core" }
+caelum-matrix = { path = "crates/caelum-matrix" }
+caelum-ui = { path = "crates/caelum-ui" }
+caelum-audio = { path = "crates/caelum-audio" }
+caelum-call = { path = "crates/caelum-call" }
+caelum-camera = { path = "crates/caelum-camera" }
+caelum-translate = { path = "crates/caelum-translate" }
+caelum-image = { path = "crates/caelum-image" }
+caelum-video = { path = "crates/caelum-video" }
+caelum-desktop = { path = "crates/caelum-desktop" }
+caelum-android = { path = "crates/caelum-android" }
+caelum-web = { path = "crates/caelum-web" }
+caelum-web-wake = { path = "crates/caelum-web-wake" }
+
+# UI. These pins must move together: gpui-mobile and gpui-base 1.0.0 both
+# require the official gpui =0.3.0. See "Why the GPUI versions are pinned" in
+# the README.
+gpui = { version = "=0.3.0", default-features = false }
+gpui_platform = { version = "=0.3.0", default-features = false }
+gpui_platform_web = { version = "=0.3.0", default-features = false }
+gpui-base = { version = "=1.0.0" }
+gpui-mobile = { git = "https://github.com/itsbalamurali/gpui-mobile", rev = "247d46235e3f5b09db8ef69c216d5ce3b354ce4e" }
+
+# Protocols
+matrix-sdk = { version = "0.21", default-features = false }
+matrix-sdk-ui = { version = "0.21", default-features = false }
+
+anyhow = "1"
+async-channel = "2"
+futures-util = "0.3"
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# What also builds for the browser. Native crates add "rt-multi-thread", "time"
+# and "fs" for their target (see caelum_core::rt for the browser's runtime).
+tokio = { version = "1", features = ["rt", "macros", "sync"] }
+# Browser builds: std::time panics on wasm32-unknown-unknown, so time comes
+# from web-time, which is std::time elsewhere.
+web-time = "1.1"
+wasm-bindgen = "0.2.120"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = "0.3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true
+overflow-checks = true
+incremental = false
+trim-paths = "object"
+
+# The decoders of videos and their sound: see the ones of the dev profile.
+[profile.release.package.rust_h264]
+overflow-checks = false
+[profile.release.package.rust_h265]
+overflow-checks = false
+[profile.release.package.rusty_vp9]
+overflow-checks = false
+[profile.release.package.av1oxide]
+overflow-checks = false
+[profile.release.package.vp8-decoder]
+overflow-checks = false
+[profile.release.package.yuv]
+overflow-checks = false
+[profile.release.package.vp8-encoder]
+overflow-checks = false
+[profile.release.package.sonora]
+overflow-checks = false
+[profile.release.package.sonora-aec3]
+overflow-checks = false
+[profile.release.package.sonora-agc2]
+overflow-checks = false
+[profile.release.package.sonora-common-audio]
+overflow-checks = false
+[profile.release.package.sonora-fft]
+overflow-checks = false
+[profile.release.package.sonora-ns]
+overflow-checks = false
+[profile.release.package.sonora-simd]
+overflow-checks = false
+[profile.release.package.symphonia-core]
+overflow-checks = false
+[profile.release.package.symphonia-codec-aac]
+overflow-checks = false
+[profile.release.package.lewton]
+overflow-checks = false
+[profile.release.package.symphonia-bundle-mp3]
+overflow-checks = false
+
+# Debug-mode wgpu labels every GPU object (vkSetDebugUtilsObjectNameEXT),
+# which crashes the Android emulator's Vulkan driver, and its validation makes
+# debug builds slow. Build the graphics stack without debug assertions.
+[profile.dev.package.wgpu-types]
+debug-assertions = false
+[profile.dev.package.wgpu-core]
+debug-assertions = false
+opt-level = 2
+[profile.dev.package.wgpu-hal]
+debug-assertions = false
+opt-level = 2
+[profile.dev.package.wgpu]
+debug-assertions = false
+# Reading a camera frame for a QR code should not take a debug build seconds.
+[profile.dev.package.rqrr]
+opt-level = 3
+[profile.dev.package.caelum-camera]
+opt-level = 3
+# Nor would a call sound right in a debug build.
+[profile.dev.package.caelum-call]
+opt-level = 3
+[profile.dev.package.sonora]
+opt-level = 3
+[profile.dev.package.sonora-aec3]
+opt-level = 3
+[profile.dev.package.sonora-agc2]
+opt-level = 3
+[profile.dev.package.sonora-common-audio]
+opt-level = 3
+[profile.dev.package.sonora-fft]
+opt-level = 3
+[profile.dev.package.sonora-ns]
+opt-level = 3
+[profile.dev.package.sonora-simd]
+opt-level = 3
+[profile.dev.package.vp8-encoder]
+opt-level = 3
+# Unoptimized, a short animated GIF or WebP takes many seconds to decode,
+# and the browser build does that on its only thread.
+[profile.dev.package.caelum-image]
+opt-level = 3
+# Nor should translating a message.
+[profile.dev.package.fxtranslate]
+opt-level = 3
+[profile.dev.package.fasttext]
+opt-level = 3
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.image-webp]
+opt-level = 3
+[profile.dev.package.gif]
+opt-level = 3
+[profile.dev.package.weezl]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.tiff]
+opt-level = 3
+[profile.dev.package.avif-rust]
+opt-level = 3
+[profile.dev.package.fast_image_resize]
+opt-level = 3
+# Unlocking with a passphrase takes many passes over much memory by design.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+# Nor would a video play in a debug build.
+[profile.dev.package.caelum-video]
+opt-level = 3
+# A damaged file can make a decoder's numbers overflow. That should spoil a
+# picture or a sound, not end Caelum, in release builds too (see below).
+[profile.dev.package.rust_h264]
+opt-level = 3
+overflow-checks = false
+debug-assertions = false
+[profile.dev.package.rust_h265]
+opt-level = 3
+overflow-checks = false
+debug-assertions = false
+[profile.dev.package.rusty_vp9]
+opt-level = 3
+overflow-checks = false
+debug-assertions = false
+[profile.dev.package.av1oxide]
+opt-level = 3
+overflow-checks = false
+debug-assertions = false
+[profile.dev.package.vp8-decoder]
+opt-level = 3
+overflow-checks = false
+debug-assertions = false
+[profile.dev.package.yuv]
+opt-level = 3
+overflow-checks = false
+debug-assertions = false
+[profile.dev.package.symphonia-core]
+opt-level = 3
+overflow-checks = false
+debug-assertions = false
+[profile.dev.package.symphonia-codec-aac]
+opt-level = 3
+overflow-checks = false
+debug-assertions = false
+[profile.dev.package.lewton]
+opt-level = 3
+overflow-checks = false
+debug-assertions = false
+[profile.dev.package.symphonia-bundle-mp3]
+opt-level = 3
+overflow-checks = false
+debug-assertions = false
+
+# The browser downloads all of it before anything shows, so there size comes
+# before speed, except for pictures, encryption, layout and text, which the
+# page's only thread waits for.
+[profile.web-release]
+inherits = "release"
+opt-level = "s"
+[profile.web-release.package.caelum-image]
+opt-level = 3
+[profile.web-release.package.image]
+opt-level = 3
+[profile.web-release.package.image-webp]
+opt-level = 3
+[profile.web-release.package.avif-rust]
+opt-level = 3
+[profile.web-release.package.zune-jpeg]
+opt-level = 3
+[profile.web-release.package.png]
+opt-level = 3
+[profile.web-release.package.fdeflate]
+opt-level = 3
+[profile.web-release.package.miniz_oxide]
+opt-level = 3
+[profile.web-release.package.gif]
+opt-level = 3
+[profile.web-release.package.weezl]
+opt-level = 3
+[profile.web-release.package.fast_image_resize]
+opt-level = 3
+[profile.web-release.package.argon2]
+opt-level = 3
+[profile.web-release.package.blake2]
+opt-level = 3
+[profile.web-release.package.sha2]
+opt-level = 3
+[profile.web-release.package.aes]
+opt-level = 3
+[profile.web-release.package.ghash]
+opt-level = 3
+[profile.web-release.package.polyval]
+opt-level = 3
+[profile.web-release.package.chacha20]
+opt-level = 3
+[profile.web-release.package.curve25519-dalek]
+opt-level = 3
+[profile.web-release.package.taffy]
+opt-level = 3
+[profile.web-release.package.harfrust]
+opt-level = 3
+[profile.web-release.package.swash]
+opt-level = 3
+
+# Debug builds for devices: no DWARF (it makes the APK gigabytes large), but
+# symbols stay so tombstones and panics show function names.
+[profile.android-dev]
+inherits = "dev"
+debug = false
+
+# Debug builds for the browser: without DWARF the module is a tenth of the
+# size, which wasm-bindgen can process without gigabytes of memory.
+[profile.web-dev]
+inherits = "dev"
+debug = false
+
+[patch.crates-io]
+# ndk-context may be set more than once: see patches/ndk-context/README.caelum.md.
+ndk-context = { path = "patches/ndk-context" }
+# Emojis in the bundled font: see patches/gpui_platform_apple/README.caelum.md
+# and patches/gpui_platform_windows/README.caelum.md.
+gpui_platform_apple = { path = "patches/gpui_platform_apple" }
+gpui_platform_windows = { path = "patches/gpui_platform_windows" }
+# Emojis cut off in Firefox on Android: see patches/gpui_platform_web/README.caelum.md.
+gpui_platform_web = { path = "patches/gpui_platform_web" }
+# Emoji fonts as font fallbacks: see patches/gpui_renderer_wgpu/README.caelum.md.
+gpui_renderer_wgpu = { path = "patches/gpui_renderer_wgpu" }
+# "The chunk is not found" panics: see patches/matrix-sdk-common/README.caelum.md.
+matrix-sdk-common = { path = "patches/matrix-sdk-common" }
+# Threads followed again at any reply: see patches/matrix-sdk/README.caelum.md.
+matrix-sdk = { path = "patches/matrix-sdk" }
+# Polls by their stable names: see patches/matrix-sdk-ui/README.caelum.md.
+matrix-sdk-ui = { path = "patches/matrix-sdk-ui" }
+
+[patch."https://github.com/itsbalamurali/gpui-mobile"]
+# Pinches that also dragged, launching behind the lock screen, and fonts:
+# see patches/gpui-mobile/README.caelum.md.
+gpui-mobile = { path = "patches/gpui-mobile" }

@@ -1,0 +1,14 @@
+target/
+/patches/*/Cargo.lock
+/android/app/src/*/jniLibs/
+/android/.gradle/
+/android/app/build/
+/android/build/
+/android/local.properties
+/android/keystore.properties
+*.jks
+*.keystore
+*.apk
+node_modules/
+.cloudflare/
+/deploy/canary/site/

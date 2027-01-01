@@ -1,0 +1,3180 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
+
+//! Matrix backend for Anemo, built on matrix-sdk and matrix-sdk-ui.
+//!
+//! One account is one [`run`] task. It logs in or restores a session, starts
+//! the [`SyncService`] (Simplified Sliding Sync, MSC4186), streams the room
+//! list, and keeps one [`Timeline`] per open conversation.
+
+// The SDK's services and timelines are `Send` and `Sync` everywhere but in
+// the browser, where everything runs on one thread; the code that shares
+// them is the same for both.
+#![cfg_attr(target_family = "wasm", allow(clippy::arc_with_non_send_sync))]
+
+mod about;
+mod account;
+mod addresses;
+mod again;
+mod calls;
+mod changes;
+mod code_login;
+mod commands;
+mod convert;
+mod crypto;
+mod desktop;
+mod emailed;
+mod error;
+mod fallback;
+mod gallery;
+mod held;
+mod history;
+mod html;
+mod identity;
+mod in_call;
+#[cfg(any(target_family = "wasm", test))]
+mod index;
+mod joining;
+mod links;
+mod listed;
+mod live_location;
+mod manage;
+mod marks;
+mod math;
+mod media;
+mod mention;
+mod missed;
+mod networks;
+mod notify;
+mod packs;
+mod past;
+mod people;
+mod permissions;
+mod pins;
+mod policies;
+mod policy_rules;
+mod policy_server;
+mod poll;
+mod preview;
+mod progress;
+mod push;
+mod qr_login;
+mod recent_emoji;
+mod recovery;
+mod register;
+mod reset;
+mod retention;
+mod revisions;
+mod room_list;
+mod scheduled;
+mod search;
+mod server;
+mod server_accounts;
+mod sharing;
+mod sieve;
+mod space_order;
+mod spaces;
+mod spoiler;
+mod strangers;
+mod support;
+mod tex;
+#[cfg(any(target_family = "wasm", test))]
+mod texts;
+mod threads;
+mod token_login;
+mod topic;
+mod uploads;
+mod visit;
+#[cfg(target_family = "wasm")]
+mod web;
+mod while_away;
+
+pub use live_location::live_share_until;
+
+use crate::error::SdkResult as _;
+use crate::room_list::RoomList;
+use crate::server::{Errands, News, Server};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::pin::pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context as _, Result, anyhow, bail};
+use caelum_core::{
+    AccountCommand, AccountEvent, EncryptionEvent, MediaEvent, RoomEvent, TimelineEvent,
+    rt::{JoinHandle, time::Instant},
+};
+use caelum_core::{
+    BackendCommand, BackendContext, BackendEvent, ConversationId, EncryptionStatus, EventSink,
+    LoginRequest, MessageLifetime, Protocol, Reader, SessionEnd, Standing, StartMode, Storage,
+    StoredAccount, VerificationPeer, VerificationStage, secret_keys,
+};
+use eyeball_im::Vector;
+use futures_util::{FutureExt as _, StreamExt as _};
+use matrix_sdk::attachment::{AttachmentInfo, BaseImageInfo, Thumbnail};
+use matrix_sdk::authentication::matrix::MatrixSession;
+use matrix_sdk::authentication::oauth::OAuthSession;
+use matrix_sdk::authentication::oauth::registration::{
+    ApplicationType, ClientMetadata, Localized, OAuthGrantType,
+};
+use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedTimelineEvent;
+use matrix_sdk::encryption::recovery::RecoveryError;
+use matrix_sdk::encryption::secret_storage::SecretStorageError;
+use matrix_sdk::encryption::verification::{VerificationRequest, VerificationRequestState};
+use matrix_sdk::encryption::{BackupDownloadStrategy, EncryptionSettings};
+use matrix_sdk::event_handler::EventHandlerHandle;
+use matrix_sdk::media::MediaRequestParameters;
+use matrix_sdk::room::reply::{EnforceThread, Reply};
+use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
+use matrix_sdk::ruma::api::client::session::logout_all;
+use matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent;
+use matrix_sdk::ruma::events::media_preview_config::MediaPreviewConfigEventContent;
+use matrix_sdk::ruma::events::room::message::{
+    AddMentions, MessageType, OriginalSyncRoomMessageEvent, ReplyWithinThread,
+    RoomMessageEventContent, RoomMessageEventContentWithoutRelation,
+};
+use matrix_sdk::ruma::events::{
+    AnyMessageLikeEventContent, AnySyncMessageLikeEvent, AnySyncTimelineEvent, RoomAccountDataEvent,
+};
+use matrix_sdk::ruma::serde::Raw;
+use matrix_sdk::ruma::{DeviceId, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UInt, UserId};
+use matrix_sdk::send_queue::RoomSendQueueUpdate;
+use matrix_sdk::utils::UrlOrQuery;
+#[cfg(not(target_family = "wasm"))]
+use matrix_sdk::utils::local_server::{
+    LocalServerBuilder, LocalServerIpAddress, LocalServerResponse,
+};
+use matrix_sdk::{Client, Room, RoomState, SessionMeta, ThreadingSupport};
+use matrix_sdk_ui::room_list_service::RoomListLoadingState;
+use matrix_sdk_ui::room_list_service::filters::{
+    new_filter_all, new_filter_any, new_filter_invite, new_filter_non_left, new_filter_not,
+    new_filter_space,
+};
+use matrix_sdk_ui::spaces::SpaceService;
+use matrix_sdk_ui::sync_service::{self, SyncService};
+use matrix_sdk_ui::timeline::{
+    AttachmentConfig, AttachmentSource, EventTimelineItem, RoomExt as _, Timeline, TimelineBuilder,
+    TimelineFocus, TimelineItem,
+};
+use tokio::sync::mpsc;
+
+/// Events requested per "load older" step.
+const BACK_PAGINATION: u16 = 30;
+/// Pages fetched at most for one "load older" that turns up no messages.
+const MAX_EMPTY_PAGES: usize = 10;
+/// Pictures downloaded at once, so that a long room list does not hold up
+/// the downloads a user is waiting for.
+const AVATAR_FETCHES: usize = 6;
+/// How long rooms that could not send wait before they try again: at first,
+/// and at most.
+const SEND_AGAIN: (Duration, Duration) = (Duration::from_secs(2), Duration::from_secs(60));
+/// Distinguishes thread items from room items in commands about a message.
+const THREAD_IDS: &str = "thread-";
+/// Events fetched for a notification's action when nothing of its
+/// conversation or thread is cached: enough to find a message among them.
+const NOTIFIED_PAGE: u16 = 10;
+/// The name this device gets on the server.
+pub(crate) const DEVICE_NAME: &str = "Anemo";
+/// The homepage Anemo registers with OAuth 2.0 servers, which may show it
+/// on their consent page.
+const CLIENT_URI: &str = "https://caelum.im/anemo";
+/// The page the browser shows once it hands the sign-in back to Anemo.
+#[cfg(not(target_family = "wasm"))]
+const SIGNED_IN_PAGE: &str = "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\
+<meta name=\"viewport\" content=\"width=device-width\"><title>Anemo</title></head>\
+<body style=\"font-family:sans-serif;text-align:center;margin-top:20vh\">\
+<h1>Back to Anemo</h1><p>You can close this page.</p></body></html>";
+
+/// A stored session: from a password login, or from OAuth 2.0.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum StoredSession {
+    // First: an OAuth session has a client ID, which a Matrix one lacks.
+    OAuth(OAuthSession),
+    Matrix(MatrixSession),
+}
+
+impl StoredSession {
+    fn of(client: &Client) -> Option<Self> {
+        client
+            .oauth()
+            .full_session()
+            .map(Self::OAuth)
+            .or_else(|| client.matrix_auth().session().map(Self::Matrix))
+    }
+
+    fn meta(&self) -> &SessionMeta {
+        match self {
+            Self::OAuth(s) => &s.user.meta,
+            Self::Matrix(s) => &s.meta,
+        }
+    }
+
+    fn user_id(&self) -> &UserId {
+        &self.meta().user_id
+    }
+
+    fn device_id(&self) -> &DeviceId {
+        &self.meta().device_id
+    }
+}
+
+/// How long the server gets to answer a sign-in that was cancelled, to sign
+/// the device out again if it took it.
+const CANCELLED_ANSWER: Duration = Duration::from_secs(30);
+
+/// How a session came to its end.
+enum Ending {
+    /// The app closes, or the user signed out.
+    Stopped,
+    /// The server ended it.
+    Ended(SessionEnd),
+}
+
+/// The user stopped the sign-in.
+#[derive(Debug)]
+struct Cancelled;
+
+impl std::fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Sign-in cancelled.")
+    }
+}
+
+impl std::error::Error for Cancelled {}
+
+/// What runs the app's accounts.
+pub const BACKEND: caelum_core::Backend = caelum_core::Backend {
+    run: |ctx| Box::pin(run(ctx)),
+    live_share_until,
+    chat_link: links::chat_link,
+    link_to: links::link_to,
+    settings_files: &[account::SETTINGS_FILE],
+};
+
+/// Runs one Matrix account until it logs out, shuts down or the UI goes away.
+pub async fn run(mut ctx: BackendContext) {
+    let events = ctx.events.clone();
+    // Out of a backup, which has no session in it.
+    let restored = matches!(ctx.mode, StartMode::Restore) && needs_sign_in(&ctx);
+    let connected = match restored {
+        true => {
+            events.send(BackendEvent::SessionEnded(SessionEnd::NotSignedInYet));
+            match Box::pin(again::wait(&ctx)).await {
+                Some(client) => Ok(client),
+                None => return,
+            }
+        }
+        false => Box::pin(connect(&ctx)).await,
+    };
+    let mut client = match connected {
+        Ok(client) => client,
+        Err(e) => {
+            log::error!("matrix login failed: {e:#}");
+            events.send(BackendEvent::LoginFailed(error::explain(&e)));
+            if !matches!(ctx.mode, StartMode::Restore) {
+                if e.is::<Cancelled>() {
+                    forget(&ctx).await;
+                }
+                return;
+            }
+            // An account that can't start can still be signed out of.
+            match Box::pin(again::wait(&ctx)).await {
+                Some(client) => client,
+                None => return,
+            }
+        }
+    };
+    // Drop the sign-in credentials or QR payload once the client owns the session.
+    ctx.mode = StartMode::Restore;
+    loop {
+        let ending = match Box::pin(Session::new(client, ctx.clone())).await {
+            Ok(session) => Box::pin(session.run()).await,
+            Err(e) => Err(e),
+        };
+        match ending {
+            Ok(Ending::Stopped) => return,
+            Ok(Ending::Ended(end)) => {
+                log::warn!("the server ended the session: {end:?}");
+                events.send(BackendEvent::SessionEnded(end));
+                match Box::pin(again::wait(&ctx)).await {
+                    Some(signed_in) => client = signed_in,
+                    None => return,
+                }
+            }
+            Err(e) => {
+                log::error!("matrix backend stopped: {e:#}");
+                events.send(BackendEvent::Error(format!("Matrix: {}", error::plain(&e))));
+                return;
+            }
+        }
+    }
+}
+
+async fn connect(ctx: &BackendContext) -> Result<Client> {
+    let storage = &ctx.storage;
+    let store_dir = storage.account_dir(&ctx.account)?.join("matrix");
+    let passphrase = store_passphrase(storage, ctx)?;
+
+    if !matches!(ctx.mode, StartMode::Restore) {
+        ctx.events.send(BackendEvent::Status("Signing in…".into()));
+        clear_stores(ctx).await?;
+    }
+    let client = match &ctx.mode {
+        StartMode::Login(request) => {
+            let client = open(ctx, &request_server(request)?, &passphrase).await?;
+            sign_in(&client, ctx, request, None).await?;
+            client
+        }
+        StartMode::QrLogin(bytes) => tokio::select! {
+            biased;
+            () = cancelled(ctx) => bail!(Cancelled),
+            result = qr_login::sign_in(bytes, &store_dir, &passphrase, &ctx.events) => result?,
+        },
+        StartMode::Restore => {
+            ctx.events
+                .send(BackendEvent::Status("Restoring session…".into()));
+            let (account, session) = stored(ctx)?;
+            let client = open(ctx, &account.server, &passphrase).await?;
+            match session {
+                StoredSession::OAuth(session) => {
+                    client.restore_session(session).await.into_anyhow()?
+                }
+                StoredSession::Matrix(session) => {
+                    client.restore_session(session).await.into_anyhow()?
+                }
+            }
+            return Ok(client);
+        }
+    };
+    keep_session(ctx, &client)?;
+    Ok(client)
+}
+
+/// Whether the account came from a backup and the user has yet to sign in.
+fn needs_sign_in(ctx: &BackendContext) -> bool {
+    let accounts = ctx.storage.load_accounts();
+    accounts
+        .iter()
+        .any(|a| a.id == ctx.account && a.needs_sign_in)
+}
+
+/// Removes the stores of a sign-in that failed, which has no session to go
+/// with them.
+async fn clear_stores(ctx: &BackendContext) -> Result<()> {
+    let dir = ctx.storage.account_dir(&ctx.account)?;
+    let store_dir = dir.join("matrix");
+    #[cfg(not(target_family = "wasm"))]
+    if store_dir.exists() {
+        std::fs::remove_dir_all(&store_dir)?;
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        web::delete_stores(&store_dir.to_string_lossy()).await?;
+        let _ = caelum_core::fs::remove_file(search::marker(&dir));
+        let _ = caelum_core::fs::remove_file(history::file(&dir));
+    }
+    Ok(())
+}
+
+/// A client for `server` on the account's stores.
+async fn open(ctx: &BackendContext, server: &str, passphrase: &str) -> Result<Client> {
+    let store_dir = ctx.storage.account_dir(&ctx.account)?.join("matrix");
+    build_client(server, &store_dir, passphrase).await
+}
+
+/// The account and its session, as they were last kept.
+fn stored(ctx: &BackendContext) -> Result<(StoredAccount, StoredSession)> {
+    let account = ctx
+        .storage
+        .load_accounts()
+        .into_iter()
+        .find(|a| a.id == ctx.account)
+        .ok_or_else(|| anyhow!("account not found"))?;
+    let session = ctx
+        .storage
+        .secret(&ctx.account, secret_keys::MATRIX_SESSION)
+        .ok_or_else(|| anyhow!("no stored session; sign in again"))?;
+    Ok((account, serde_json::from_str(&session)?))
+}
+
+/// Keeps the session of a client that just signed in for the next start.
+fn keep_session(ctx: &BackendContext, client: &Client) -> Result<()> {
+    let session = StoredSession::of(client).ok_or_else(|| anyhow!("no session after login"))?;
+    ctx.storage.set_secret(
+        &ctx.account,
+        secret_keys::MATRIX_SESSION,
+        &serde_json::to_string(&session)?,
+    )?;
+    ctx.storage.save_account(StoredAccount {
+        id: ctx.account.clone(),
+        protocol: Protocol::Matrix,
+        user_id: session.user_id().to_string(),
+        server: client.homeserver().to_string(),
+        needs_sign_in: false,
+    })
+}
+
+/// Signs in as the request says, as `device` if the account has one here
+/// already, and else as a new one.
+async fn sign_in(
+    client: &Client,
+    ctx: &BackendContext,
+    request: &LoginRequest,
+    device: Option<&DeviceId>,
+) -> Result<()> {
+    // A server with OAuth 2.0 makes accounts on its own page.
+    let oauth_signup =
+        request.register && !request.browser && client.oauth().server_metadata().await.is_ok();
+    if request.qr {
+        qr_login::sign_in_showing(client, ctx).await
+    } else if request.code {
+        code_login::sign_in(client, ctx, device).await
+    } else if request.browser || oauth_signup {
+        sign_in_with_browser(client, ctx, request, device).await
+    } else if request.register {
+        let registering = register::register(client, ctx, request);
+        unless_cancelled(client, ctx, device, registering).await
+    } else {
+        if let Some(asked) = &request.reset {
+            reset::set_password(client, ctx, asked, &request.password).await?;
+            ctx.events.send(BackendEvent::Status("Signing in…".into()));
+        }
+        let mut login = client
+            .matrix_auth()
+            .login_identifier(reset::identifier(&request.user), &request.password)
+            .initial_device_display_name(DEVICE_NAME);
+        if let Some(device) = device {
+            login = login.device_id(device.as_str());
+        }
+        let signing_in = async {
+            login.await.into_anyhow().context("login rejected")?;
+            Ok(())
+        };
+        unless_cancelled(client, ctx, device, signing_in).await
+    }
+}
+
+/// Runs a sign-in that asks nothing of the user until it is done or they
+/// cancel it. The server may take what it was sent before that all the same:
+/// then the new device is signed out again.
+async fn unless_cancelled(
+    client: &Client,
+    ctx: &BackendContext,
+    device: Option<&DeviceId>,
+    signing_in: impl Future<Output = Result<()>>,
+) -> Result<()> {
+    // Nothing is sent yet.
+    if cancelled(ctx).now_or_never().is_some() {
+        bail!(Cancelled);
+    }
+    let mut signing_in = pin!(signing_in);
+    tokio::select! {
+        result = &mut signing_in => return result,
+        () = cancelled(ctx) => {}
+    }
+    // The device the account has here stays.
+    if device.is_none()
+        && let Ok(Ok(())) = caelum_core::rt::time::timeout(CANCELLED_ANSWER, signing_in).await
+        && let Err(e) = client.logout().await
+    {
+        log::warn!("signing out after the sign-in was cancelled: {e}");
+    }
+    bail!(Cancelled)
+}
+
+/// Signs in on the homeserver's web page (OAuth 2.0, MSC3861): registers
+/// Anemo as a native client whose redirect goes to a server on 127.0.0.1
+/// (RFC 8252), has the UI open the page, and waits for the browser to come
+/// back, or for the user to cancel. In the browser Anemo registers as a
+/// web client instead, whose redirect comes back to its own page in the
+/// window the UI opened (see `web::redirected`).
+async fn sign_in_with_browser(
+    client: &Client,
+    ctx: &BackendContext,
+    request: &LoginRequest,
+    device: Option<&DeviceId>,
+) -> Result<()> {
+    let oauth = client.oauth();
+    if let Err(e) = oauth.server_metadata().await {
+        log::info!("no OAuth 2.0 server: {e}");
+        if register::offers_sso(client).await {
+            return sign_in_with_sso(client, ctx, device).await;
+        }
+        anyhow::bail!(
+            "{} does not offer signing in with the browser. Sign in with a password.",
+            client.homeserver()
+        );
+    }
+    #[cfg(not(target_family = "wasm"))]
+    let (redirect_uri, metadata, redirected) = {
+        let (redirect_uri, redirected) = LocalServerBuilder::new()
+            .ip_address(LocalServerIpAddress::Localhostv4)
+            .response(LocalServerResponse::Html(SIGNED_IN_PAGE.into()))
+            .spawn()
+            .await
+            .context("listening for the browser")?;
+        // Tuwunel requires loopback registration without a port. Keep the
+        // listener's ephemeral port in the authorization request (RFC 8252 §7.3).
+        let mut registered_uri = redirect_uri.clone();
+        registered_uri
+            .set_port(None)
+            .map_err(|_| anyhow!("invalid loopback redirect URI"))?;
+        let metadata = ClientMetadata::new(
+            ApplicationType::Native,
+            vec![OAuthGrantType::AuthorizationCode {
+                redirect_uris: vec![registered_uri],
+            }],
+            Localized::new(CLIENT_URI.parse()?, []),
+        );
+        let redirected = async move { redirected.await.map(|query| query.0) };
+        (redirect_uri, metadata, redirected)
+    };
+    #[cfg(target_family = "wasm")]
+    let (redirect_uri, metadata, redirected) = {
+        let redirect_uri = web::redirect_uri()?;
+        let metadata = ClientMetadata::new(
+            ApplicationType::Web,
+            vec![OAuthGrantType::AuthorizationCode {
+                redirect_uris: vec![redirect_uri.clone()],
+            }],
+            Localized::new(web::client_uri()?, []),
+        );
+        (redirect_uri, metadata, web::redirected())
+    };
+    let mut metadata = metadata;
+    metadata.client_name = Some(Localized::new("Anemo".to_owned(), []));
+    let mut login = oauth.login(
+        redirect_uri,
+        device.map(ToOwned::to_owned),
+        Some(Raw::new(&metadata)?.into()),
+        None,
+    );
+    if let Ok(user_id) = <&UserId>::try_from(request.user.trim()) {
+        login = login.user_id_hint(user_id);
+    }
+    if request.register {
+        use matrix_sdk::ruma::api::client::discovery::get_authorization_server_metadata::v1::Prompt;
+        login = login.prompt(vec![Prompt::Create]);
+    }
+    let auth = match login.build().await.into_anyhow() {
+        Ok(auth) => auth,
+        // Sign-in services take web apps only from secure pages (MAS's
+        // default policy), and say so only as an invalid address.
+        #[cfg(target_family = "wasm")]
+        Err(e) if !web::secure_page() && format!("{e:#}").contains("invalid_redirect_uri") => {
+            bail!(
+                "This server's sign-in service accepts web apps only on pages served over \
+                 https. Open Anemo over https to sign in this way."
+            )
+        }
+        Err(e) => return Err(e.context("registering with the sign-in service")),
+    };
+    ctx.events
+        .send(BackendEvent::ContinueInBrowser(auth.url.to_string()));
+    #[cfg(not(target_family = "wasm"))]
+    let waiting = "Continue in your browser…";
+    #[cfg(target_family = "wasm")]
+    let waiting = "Continue in the new tab…";
+    ctx.events.send(BackendEvent::Status(waiting.into()));
+    let query = tokio::select! {
+        query = redirected => query,
+        () = cancelled(ctx) => None,
+    };
+    let Some(query) = query else {
+        oauth.abort_login(&auth.state).await;
+        bail!(Cancelled);
+    };
+    ctx.events.send(BackendEvent::Status("Signing in…".into()));
+    // The code can be exchanged only once. Android cuts the network of apps
+    // in the background, where Anemo is while the browser has the
+    // redirect, so first wait until the server can be reached.
+    let mut delay = Duration::from_millis(500);
+    while let Err(e) = oauth.server_metadata().await {
+        log::info!("waiting for the server before finishing the sign-in: {e}");
+        tokio::select! {
+            () = caelum_core::rt::time::sleep(delay) => {}
+            () = cancelled(ctx) => {
+                oauth.abort_login(&auth.state).await;
+                bail!(Cancelled);
+            }
+        }
+        delay = (delay * 2).min(Duration::from_secs(5));
+    }
+    oauth
+        .finish_login(UrlOrQuery::Query(query))
+        .await
+        .into_anyhow()
+        .context("finishing the sign-in")?;
+    name_device(client, device).await;
+    Ok(())
+}
+
+/// Names the device that just signed in, unless it is `known`: the user may
+/// have given it another name since.
+pub(crate) async fn name_device(client: &Client, known: Option<&DeviceId>) {
+    if known.is_none()
+        && let Some(device) = client.device_id()
+        && let Err(e) = client.rename_device(device, DEVICE_NAME).await
+    {
+        log::warn!("naming this device: {e}");
+    }
+}
+
+/// Signs in through the server's older single sign-on page, which sends
+/// the browser back to Anemo as the OAuth 2.0 sign-in does.
+async fn sign_in_with_sso(
+    client: &Client,
+    ctx: &BackendContext,
+    device: Option<&DeviceId>,
+) -> Result<()> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let (redirect_uri, redirected) = LocalServerBuilder::new()
+            .ip_address(LocalServerIpAddress::Localhostv4)
+            .response(LocalServerResponse::Html(SIGNED_IN_PAGE.into()))
+            .spawn()
+            .await
+            .context("listening for the browser")?;
+        let redirected = async move { redirected.await.map(|query| query.0) };
+        register::sign_in_with_sso(client, ctx, redirect_uri.as_str(), redirected, device).await?;
+    }
+    #[cfg(target_family = "wasm")]
+    register::sign_in_with_sso(
+        client,
+        ctx,
+        web::redirect_uri()?.as_str(),
+        web::redirected(),
+        device,
+    )
+    .await?;
+    Ok(())
+}
+
+/// Boxes a stream for the task that reads it. In the browser, matrix-sdk's
+/// streams are not `Send`, and need not be.
+#[cfg(not(target_family = "wasm"))]
+fn box_stream<'a, S>(stream: S) -> futures_util::stream::BoxStream<'a, S::Item>
+where
+    S: futures_util::Stream + Send + 'a,
+{
+    futures_util::StreamExt::boxed(stream)
+}
+
+/// Boxes a stream for the task that reads it. In the browser, matrix-sdk's
+/// streams are not `Send`, and need not be.
+#[cfg(target_family = "wasm")]
+fn box_stream<'a, S>(stream: S) -> futures_util::stream::LocalBoxStream<'a, S::Item>
+where
+    S: futures_util::Stream + 'a,
+{
+    futures_util::StreamExt::boxed_local(stream)
+}
+
+/// Removes what this device has of the account, which signed out.
+async fn forget(ctx: &BackendContext) {
+    #[cfg(target_family = "wasm")]
+    let stores = ctx.storage.account_dir(&ctx.account);
+    if let Err(e) = ctx.storage.remove_account(&ctx.account) {
+        log::error!("removing account data: {e:#}");
+    }
+    // The browser deletes the databases once the client lets go of them.
+    #[cfg(target_family = "wasm")]
+    if let Err(e) = match stores {
+        Ok(dir) => web::delete_stores(&dir.join("matrix").to_string_lossy()).await,
+        Err(e) => Err(e),
+    } {
+        log::error!("removing the account's stores: {e:#}");
+    }
+    ctx.events.send(BackendEvent::LoggedOut);
+}
+
+/// When rooms that could not send try again: later each time, unless a
+/// while went well.
+#[derive(Default)]
+struct SendAgain {
+    at: Option<Instant>,
+    /// The last wait, and when it was over.
+    last: Option<(Duration, Instant)>,
+}
+
+impl SendAgain {
+    fn failed(&mut self, now: Instant) {
+        // Other rooms fail with the first.
+        if self.at.is_some() {
+            return;
+        }
+        let (first, most) = SEND_AGAIN;
+        let wait = match self.last {
+            Some((wait, over)) if now.saturating_duration_since(over) < most => {
+                (wait * 2).min(most)
+            }
+            _ => first,
+        };
+        self.last = Some((wait, now + wait));
+        self.at = Some(now + wait);
+    }
+
+    /// Resolves when they are to try again, once for each failure.
+    async fn due(&mut self) {
+        at(self.at).await;
+        self.at = None;
+    }
+}
+
+/// Resolves at the time given, if any.
+async fn at(time: Option<Instant>) {
+    match time {
+        Some(time) => caelum_core::rt::time::sleep_until(time).await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Resolves once the UI asks to stop the sign-in, or goes away. What else it
+/// asks meanwhile waits for the session.
+pub(crate) async fn cancelled(ctx: &BackendContext) {
+    loop {
+        match ctx.commands.recv().await {
+            Ok(BackendCommand::CancelSignIn) | Err(_) => return,
+            Ok(command @ (BackendCommand::Shutdown | BackendCommand::Logout)) => {
+                // Nothing the UI sends after this counts.
+                ctx.commands.close();
+                // An account that was signing in again has yet to follow it.
+                ctx.hold(command);
+                return;
+            }
+            Ok(other) => ctx.hold(other),
+        }
+    }
+}
+
+/// The server to contact for a login: the form's server field, or the server
+/// part of a full MXID.
+fn request_server(request: &LoginRequest) -> Result<String> {
+    let server = request.server.trim();
+    if !server.is_empty() {
+        return Ok(server.to_owned());
+    }
+    let user_id = <&UserId>::try_from(request.user.trim())
+        .map_err(|_| anyhow!("enter your homeserver, or a full user ID like @you:example.org"))?;
+    Ok(user_id.server_name().to_string())
+}
+
+/// A client for `server` whose stores are at `store_dir`: SQLite databases
+/// in that folder, or in the browser IndexedDB databases named after it.
+async fn build_client(server: &str, store_dir: &Path, passphrase: &str) -> Result<Client> {
+    #[allow(unused_mut)]
+    let mut builder = Client::builder();
+    // Where the platform gives the authorities to trust (Android) rather
+    // than a verifier to ask, only those; otherwise reqwest asks the
+    // platform's verifier.
+    #[cfg(not(target_family = "wasm"))]
+    if let Some(config) = caelum_core::tls::http_config() {
+        builder = builder.http_client(http_client(config)?);
+    }
+    #[cfg(not(target_family = "wasm"))]
+    let builder = builder
+        // Databases made before matrix-sdk 0.21 are rewritten once, so that
+        // like new ones they give the space of deleted messages, rooms and
+        // media back instead of keeping it for later.
+        .sqlite_store_with_config_and_cache_path(
+            matrix_sdk::SqliteStoreConfig::new(store_dir)
+                .passphrase(Some(passphrase))
+                .convert_to_incremental_auto_vacuum(true),
+            None::<&Path>,
+        )
+        // Message search, in an index of the messages this device loaded,
+        // encrypted like the stores.
+        .search_index_store(
+            matrix_sdk::search_index::SearchIndexStoreKind::EncryptedDirectory(
+                store_dir.join("search"),
+                passphrase.to_owned(),
+            ),
+        )
+        // Only one process opens an account's stores. The lock against others
+        // writes to the database 20 times a second, all the time, which a
+        // phone that stays connected pays for with its battery.
+        .cross_process_store_config(
+            matrix_sdk_common::cross_process_lock::CrossProcessLockConfig::SingleProcess,
+        );
+    #[cfg(target_family = "wasm")]
+    let builder = builder.indexeddb_store(&store_dir.to_string_lossy(), Some(passphrase));
+    builder
+        // For `search::fill_index`, the only thing that uses it.
+        .with_enable_automatic_back_pagination(true)
+        .server_name_or_homeserver_url(server)
+        .handle_refresh_tokens()
+        // Thread summaries, timelines of one thread, and following threads
+        // where the server knows about that.
+        .with_threading_support(ThreadingSupport::Enabled {
+            with_subscriptions: true,
+        })
+        // Set up cross-signing and key backup for accounts that lack them,
+        // and fetch keys from the backup for messages that fail to decrypt.
+        .with_encryption_settings(EncryptionSettings {
+            auto_enable_cross_signing: true,
+            auto_enable_backups: true,
+            backup_download_strategy: BackupDownloadStrategy::AfterDecryptionFailure,
+        })
+        .build()
+        .await
+        .into_anyhow()
+        .with_context(|| format!("cannot reach homeserver {server}"))
+}
+
+/// The HTTP client the SDK would make, with `config` for TLS, which it does
+/// not take. The SDK sets the timeout on each request.
+#[cfg(not(target_family = "wasm"))]
+fn http_client(config: impl std::any::Any) -> Result<matrix_sdk::reqwest::Client> {
+    Ok(matrix_sdk::reqwest::Client::builder()
+        .user_agent("matrix-rust-sdk")
+        .http2_keep_alive_interval(std::time::Duration::from_secs(10))
+        .http2_keep_alive_timeout(std::time::Duration::from_secs(5))
+        .http2_keep_alive_while_idle(true)
+        .tls_backend_preconfigured(config)
+        .build()?)
+}
+
+/// The passphrase that encrypts the local sqlite stores, created on first use.
+fn store_passphrase(storage: &Storage, ctx: &BackendContext) -> Result<String> {
+    if let Some(existing) = storage.secret(&ctx.account, secret_keys::MATRIX_STORE_PASSPHRASE) {
+        return Ok(existing);
+    }
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|e| anyhow!("no randomness: {e}"))?;
+    let passphrase: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    storage.set_secret(
+        &ctx.account,
+        secret_keys::MATRIX_STORE_PASSPHRASE,
+        &passphrase,
+    )?;
+    Ok(passphrase)
+}
+
+struct OpenTimeline {
+    timeline: Arc<Timeline>,
+    // Dropping this timeline cancels its outstanding pagination.
+    history: caelum_core::rt::JoinSet<()>,
+    task: JoinHandle<()>,
+    /// Streams the room's pinned messages.
+    pinned: JoinHandle<()>,
+    /// Lists the room's members again when they change.
+    members: JoinHandle<()>,
+    /// The UI asked for the member list, so it gets every change to it.
+    members_listed: Arc<std::sync::atomic::AtomicBool>,
+    /// Servers that links to the room name, as they were when it was opened:
+    /// going through all members at each change would take long in a large
+    /// room.
+    via: Vec<String>,
+}
+
+impl OpenTimeline {
+    fn abort(&self) {
+        self.task.abort();
+        self.pinned.abort();
+        self.members.abort();
+    }
+}
+
+/// The thread open in a room.
+struct OpenThread {
+    /// Its first message, by its id in the room's timeline.
+    root: String,
+    timeline: Arc<Timeline>,
+    // Dropping this timeline cancels its outstanding pagination.
+    history: caelum_core::rt::JoinSet<()>,
+    task: JoinHandle<()>,
+    /// Tells the UI whether the user follows it.
+    follow: JoinHandle<()>,
+}
+
+/// A device verification in progress and the task reporting its stages.
+struct Flow {
+    request: VerificationRequest,
+    task: JoinHandle<()>,
+}
+
+struct Session {
+    client: Client,
+    ctx: BackendContext,
+    /// What the errands ask the server with.
+    server: Server,
+    /// What the user asked of the server.
+    errands: Errands,
+    /// The pages of a room directory they asked for, which may be a slow
+    /// server's: nothing else waits for them.
+    browsing: Errands,
+    /// What came of these.
+    news: mpsc::UnboundedReceiver<News>,
+    sync: Arc<SyncService>,
+    timelines: HashMap<ConversationId, OpenTimeline>,
+    threads: HashMap<ConversationId, OpenThread>,
+    /// The rooms that show their messages from a day on.
+    /// By their conversation, and the thread in it if they are of one.
+    pasts: HashMap<(ConversationId, Option<String>), past::OpenPast>,
+    /// The room the user reads without being in it.
+    visit: Option<visit::OpenVisit>,
+    /// Whether the app is in front, for what is only worth asking then.
+    in_front: tokio::sync::watch::Sender<bool>,
+    thread_list: Option<threads::List>,
+    grant: Option<qr_login::Grant>,
+    /// Sees to messages that come while the user is signed out everywhere.
+    while_away: while_away::Keeper,
+    encryption: EncryptionStatus,
+    /// What the server lets the account do, as far as it told.
+    standing: Standing,
+    verification: Option<Flow>,
+    /// A reset of the user's encryption identity waiting for the password
+    /// or for approval in the browser.
+    reset: Option<recovery::PendingReset>,
+    /// Verification requests other devices sent to this one.
+    incoming: mpsc::UnboundedReceiver<VerificationRequest>,
+    incoming_handlers: [EventHandlerHandle; 3],
+    /// Rooms the user is invited to and has open in the UI, which get a
+    /// timeline once joined.
+    open_invites: HashSet<ConversationId>,
+    known_invites: notify::KnownInvites,
+    /// When the session started: older events notify no one.
+    started_ms: i64,
+    /// Events notified, from the sync or from pushes.
+    notified: push::Notified,
+    notifier: notify::Notifier,
+    desktop: desktop::Desktop,
+    /// How far earlier sessions got, to notify what came after them.
+    missed: missed::Missed,
+    /// The changes to image packs that are on their way.
+    pack_edits: packs::Edits,
+    /// The emoji the user picked, on their way to the account's list.
+    picked_emoji: recent_emoji::Picked,
+    /// The rooms of the space the user browses.
+    space_listing: Option<spaces::Listing>,
+    /// Limits how many pictures download at once.
+    avatar_fetches: Arc<tokio::sync::Semaphore>,
+    /// Settings of the account kept on this device.
+    settings: account::Settings,
+    /// What the user lets people they may not know do.
+    allowed: tokio::sync::watch::Receiver<strangers::Allowed>,
+    /// Looks for people on the user's lists.
+    lookout: listed::Lookout,
+    /// Whether rooms are in the server's directory, once asked.
+    published: HashMap<OwnedRoomId, bool>,
+    /// The rooms that suggest to their members to share their presence.
+    suggest_presence: HashSet<OwnedRoomId>,
+    /// What links show, by conversation and link, for messages being
+    /// written to bring along.
+    prepared_previews: PreparedPreviews,
+    /// Rooms whose messages wait for one.
+    holds: held::Holds,
+    /// The room version the server makes new rooms with, once asked.
+    default_room_version: Option<String>,
+    /// What people say about themselves, as fetched.
+    found_people: (
+        mpsc::UnboundedSender<people::FoundPeople>,
+        mpsc::UnboundedReceiver<people::FoundPeople>,
+    ),
+    /// The profiles people were asked for.
+    profiles: people::Profiles,
+    /// The sync says how available people are (MSC4559), as it has done so.
+    syncs_presence: bool,
+    /// Rooms of which the account keeps something else now: their tags, or
+    /// whether pictures show there.
+    kept_changed: mpsc::UnboundedReceiver<OwnedRoomId>,
+    kept_handlers: [EventHandlerHandle; 2],
+    /// What the server keeps pinned where it writes to the user.
+    server_notices: pins::ServerNotices,
+    /// How long rooms keep messages, and which have expired.
+    retention: tokio::sync::watch::Receiver<retention::Retention>,
+    /// Files whose messages went out before them.
+    uploads: uploads::Uploads,
+    /// The rooms that are told where the user goes.
+    live_locations: live_location::LiveLocations,
+    scheduled: scheduled::Scheduled,
+    calls: calls::Calls,
+    in_call: in_call::InCall,
+    /// Looks for expired messages again.
+    retention_check: Arc<tokio::sync::Notify>,
+    /// How long the opened rooms last kept messages, where they limit it.
+    lifetimes: std::sync::Mutex<HashMap<OwnedRoomId, MessageLifetime>>,
+    /// How far back a search goes, and what extends that.
+    index_reach: tokio::sync::watch::Receiver<search::Reach>,
+    index_filling: Option<JoinHandle<()>>,
+    /// Keeps the browser's own index.
+    #[cfg(target_family = "wasm")]
+    index_keeping: Option<JoinHandle<()>>,
+    /// The rooms whose whole history is on this device, and what loads
+    /// that.
+    history: tokio::sync::watch::Receiver<history::Loaded>,
+    history_loading: Option<JoinHandle<()>>,
+    /// The rooms with a timeline.
+    open_rooms: tokio::sync::watch::Sender<HashSet<OwnedRoomId>>,
+    /// Going on with a search through older history.
+    searching: Option<JoinHandle<()>>,
+    texts: search::Texts,
+}
+
+/// See [`Session::prepared_previews`].
+type PreparedPreviews = HashMap<(ConversationId, String), held::Preparing>;
+
+/// How long the sync waits to start again after it failed.
+const SYNC_AGAIN: Duration = Duration::from_secs(5);
+
+/// How often a locked account asks whether it still is.
+const LOCKED_CHECK: Duration = Duration::from_secs(60);
+
+/// How often direct chat peers are asked again what they say about
+/// themselves, while the app is in front.
+const PEOPLE_POLL: Duration = Duration::from_secs(180);
+
+impl Session {
+    async fn new(client: Client, ctx: BackendContext) -> Result<Self> {
+        // Offline mode keeps the service alive through network loss and
+        // resumes on its own once the homeserver is reachable again.
+        let sync = SyncService::builder(client.clone())
+            .with_offline_mode()
+            .build()
+            .await
+            .into_anyhow()
+            .context("starting sync")?;
+        let (incoming_tx, incoming) = mpsc::unbounded_channel();
+        let to_device_tx = incoming_tx.clone();
+        let to_device = client.add_event_handler(
+            move |event: ToDeviceKeyVerificationRequestEvent, client: Client| {
+                let incoming = to_device_tx.clone();
+                async move {
+                    let request = client
+                        .encryption()
+                        .get_verification_request(&event.sender, &event.content.transaction_id)
+                        .await;
+                    if let Some(request) = request {
+                        let _ = incoming.send(request);
+                    }
+                }
+            },
+        );
+        // Other people ask in a room, usually the direct chat, with a
+        // message addressed to the user.
+        let in_room =
+            client.add_event_handler(move |event: OriginalSyncRoomMessageEvent, client: Client| {
+                let incoming = incoming_tx.clone();
+                async move {
+                    let MessageType::VerificationRequest(content) = &event.content.msgtype else {
+                        return;
+                    };
+                    if Some(content.to.as_ref()) != client.user_id() {
+                        return;
+                    }
+                    let request = client
+                        .encryption()
+                        .get_verification_request(&event.sender, &event.event_id)
+                        .await;
+                    // Old requests the crypto store let lapse come back as None.
+                    if let Some(request) = request.filter(|r| !r.is_done() && !r.is_cancelled()) {
+                        let _ = incoming.send(request);
+                    }
+                }
+            });
+        // The SDK queues its answers to verification steps that arrive in a
+        // room, but sends that queue only when the encryption sync gets a
+        // response, which can take its whole long poll of 30 seconds. A
+        // message to this device ends the poll at once.
+        let steps = client.add_event_handler(
+            |event: AnySyncMessageLikeEvent, client: Client| async move {
+                use AnySyncMessageLikeEvent::*;
+                let step = matches!(
+                    event,
+                    KeyVerificationReady(_)
+                        | KeyVerificationStart(_)
+                        | KeyVerificationAccept(_)
+                        | KeyVerificationKey(_)
+                        | KeyVerificationMac(_)
+                        | KeyVerificationDone(_)
+                );
+                if step && Some(event.sender()) != client.user_id() {
+                    wake_encryption_sync(&client).await;
+                }
+            },
+        );
+        let incoming_handlers = [to_device, in_room, steps];
+        // What the push rules say notifies, as it syncs.
+        let own = client.user_id().context("no user id")?.to_owned();
+        let started_ms = caelum_core::now_ms();
+        let known_invites = notify::KnownInvites::of(&client);
+        let handler_invites = known_invites.clone();
+        let allowed = strangers::follow(&client, ctx.events.clone()).await;
+        let lookout =
+            listed::Lookout::start(&client, own.clone(), allowed.clone(), ctx.events.clone());
+        let invites_allowed = allowed.clone();
+        let notifier = notify::Notifier::start(ctx.events.clone());
+        let desktop = desktop::follow(&client, notifier.queue.clone());
+        let handler_notifier = notifier.clone();
+        let notified = push::Notified::default();
+        let handler_notified = notified.clone();
+        client
+            .register_notification_handler(move |notification, room: Room, _| {
+                let notifier = handler_notifier.clone();
+                let own = own.clone();
+                let known_invites = handler_invites.clone();
+                let allowed = invites_allowed.clone();
+                let notified = handler_notified.clone();
+                async move {
+                    if let RawAnySyncOrStrippedTimelineEvent::Sync(raw) = &notification.event
+                        && matrix_sdk_common::serde_helpers::extract_thread_root(raw).is_some()
+                        && notify::follows_threads(&room.client()).await
+                    {
+                        return;
+                    }
+                    let described = notify::describe(
+                        &notification,
+                        &room,
+                        &own,
+                        started_ms,
+                        &known_invites,
+                        &allowed,
+                    )
+                    .await;
+                    let event_id = match &notification.event {
+                        RawAnySyncOrStrippedTimelineEvent::Sync(raw) => {
+                            raw.get_field::<OwnedEventId>("event_id").ok().flatten()
+                        }
+                        RawAnySyncOrStrippedTimelineEvent::Stripped(_) => None,
+                    };
+                    let Some(described) = described else {
+                        return;
+                    };
+                    // Keys sync apart from the rooms, and may come after
+                    // the message they are for.
+                    if let RawAnySyncOrStrippedTimelineEvent::Sync(raw) = &notification.event
+                        && push::is_encrypted(raw)
+                        && let Some(event_id) = event_id
+                    {
+                        caelum_core::rt::spawn(push::notify_pushed(
+                            room.client(),
+                            room.room_id().to_owned(),
+                            event_id,
+                            own,
+                            notified,
+                            notifier,
+                            allowed,
+                        ));
+                        return;
+                    }
+                    if event_id.is_none_or(|id| notified.first_time(&id)) {
+                        notifier.send(&room.client(), described);
+                    }
+                }
+            })
+            .await;
+        let notify_settings = client.notification_settings().await;
+        let spaces = Arc::new(SpaceService::new(client.clone()).await);
+        let account_dir = ctx.storage.account_dir(&ctx.account)?;
+        let settings = account::Settings::load(&account_dir, &ctx.events);
+        client.set_room_key_recipient_strategy(settings.key_recipients());
+        let missed = missed::Missed::load(ctx.storage.account_dir(&ctx.account).ok());
+        // The SDK reads only a room's favourite and low priority tags
+        // without being asked; the user's own groups are read when the tags
+        // change, and so is whether pictures show in it.
+        let (kept_tx, kept_changed) = mpsc::unbounded_channel();
+        let uploads = uploads::Uploads::resume(client.clone(), ctx.events.clone()).await;
+        let live_locations = live_location::LiveLocations::resume(client.clone(), &ctx);
+        let scheduled = scheduled::Scheduled::start(client.clone(), ctx.events.clone());
+        let (ringing, rang) = caelum_core::RingingCalls::load(&ctx.storage, &ctx.account);
+        let calls = calls::Calls::start(
+            client.clone(),
+            ctx.events.clone(),
+            ringing,
+            rang,
+            allowed.clone(),
+        )?;
+        let in_call = in_call::InCall::start(
+            client.clone(),
+            &ctx.storage.account_dir(&ctx.account)?,
+            calls.joined.clone(),
+            !settings.hides_calls,
+        );
+        let while_away = while_away::Keeper::start(client.clone(), ctx.events.clone());
+        let client_for_retention = client.clone();
+        let retention_check = Arc::new(tokio::sync::Notify::new());
+        let previews_tx = kept_tx.clone();
+        let kept_handlers = [
+            client.add_event_handler(
+                move |_: matrix_sdk::ruma::events::tag::TagEvent, room: Room| {
+                    let _ = kept_tx.send(room.room_id().to_owned());
+                    async {}
+                },
+            ),
+            client.add_event_handler(
+                move |_: RoomAccountDataEvent<MediaPreviewConfigEventContent>, room: Room| {
+                    let _ = previews_tx.send(room.room_id().to_owned());
+                    async {}
+                },
+            ),
+        ];
+        let (server, news) =
+            Server::new(client.clone(), ctx.events.clone(), notify_settings, spaces);
+        let texts = search::Texts::new(&client);
+        Ok(Self {
+            client,
+            errands: Errands::start(ctx.events.clone()),
+            browsing: Errands::start(ctx.events.clone()),
+            ctx,
+            server,
+            news,
+            sync: Arc::new(sync),
+            timelines: HashMap::new(),
+            threads: HashMap::new(),
+            pasts: HashMap::new(),
+            visit: None,
+            in_front: tokio::sync::watch::Sender::new(true),
+            thread_list: None,
+            grant: None,
+            while_away,
+            encryption: EncryptionStatus::default(),
+            standing: Standing::Good,
+            verification: None,
+            reset: None,
+            incoming,
+            incoming_handlers,
+            open_invites: HashSet::new(),
+            known_invites,
+            started_ms,
+            notified,
+            notifier,
+            desktop,
+            missed,
+            pack_edits: Default::default(),
+            picked_emoji: Default::default(),
+            space_listing: None,
+            avatar_fetches: Arc::new(tokio::sync::Semaphore::new(AVATAR_FETCHES)),
+            settings,
+            allowed,
+            lookout,
+            published: Default::default(),
+            suggest_presence: Default::default(),
+            prepared_previews: Default::default(),
+            holds: Default::default(),
+            default_room_version: Default::default(),
+            found_people: mpsc::unbounded_channel(),
+            profiles: Default::default(),
+            syncs_presence: false,
+            kept_changed,
+            kept_handlers,
+            server_notices: Default::default(),
+            uploads,
+            live_locations,
+            scheduled,
+            calls,
+            in_call,
+            retention: retention::follow(client_for_retention, retention_check.clone()),
+            retention_check,
+            lifetimes: Default::default(),
+            index_reach: tokio::sync::watch::channel(search::Reach::default()).1,
+            index_filling: None,
+            #[cfg(target_family = "wasm")]
+            index_keeping: None,
+            history: tokio::sync::watch::channel(Default::default()).1,
+            history_loading: None,
+            open_rooms: Default::default(),
+            searching: None,
+            texts,
+        })
+    }
+
+    /// Starts loading the last months of every room to search them.
+    fn fill_search_index(&mut self) {
+        let Ok(dir) = self.ctx.storage.account_dir(&self.ctx.account) else {
+            return;
+        };
+        let (reach, index_reach) = tokio::sync::watch::channel(search::Reach::Filling);
+        self.index_reach = index_reach;
+        let client = self.client.clone();
+        let check = self.retention_check.clone();
+        self.index_filling = Some(caelum_core::rt::spawn(async move {
+            search::fill_index(client, search::marker(&dir), reach).await;
+            // Some of what loaded may have expired.
+            check.notify_one();
+        }));
+        #[cfg(target_family = "wasm")]
+        {
+            let reach = self.index_reach.clone();
+            let index = self.texts.index.clone();
+            self.index_keeping =
+                index.map(|index| caelum_core::rt::spawn(index::keep_filled(index, reach)));
+        }
+        self.load_history();
+    }
+
+    /// Starts loading the whole history of every room to search it, or
+    /// stops that, as the user chose.
+    pub(crate) fn load_history(&mut self) {
+        if let Some(loading) = self.history_loading.take() {
+            loading.abort();
+        }
+        let Ok(dir) = self.ctx.storage.account_dir(&self.ctx.account) else {
+            return;
+        };
+        let file = history::file(&dir);
+        // Kept when it is turned off: what is loaded stays.
+        let (loaded, history) = tokio::sync::watch::channel(history::before(&file));
+        self.history = history;
+        if self.settings.loads_history && self.index_filling.is_some() {
+            self.history_loading = Some(caelum_core::rt::spawn(history::load(
+                self.client.clone(),
+                file,
+                self.index_reach.clone(),
+                self.open_rooms.subscribe(),
+                loaded,
+                self.retention_check.clone(),
+            )));
+        }
+    }
+
+    async fn run(mut self) -> Result<Ending> {
+        let events = self.ctx.events.clone();
+        // First: the server may have ended the session while the app was closed.
+        let mut session_changes = self.client.subscribe_to_session_changes();
+        let user_id = self
+            .client
+            .user_id()
+            .map(|u| u.to_string())
+            .unwrap_or_default();
+        events.send(BackendEvent::LoggedIn { user_id });
+        qr_login::check_grant_support(&self.client, &events);
+        // The page of a server that cannot be reached must hold up nothing.
+        self.beside(|server| async move {
+            server.send_account_page().await;
+            Ok(())
+        });
+        events.send(BackendEvent::Status("Syncing…".into()));
+        events.send(AccountEvent::PrivateReceipts(
+            self.settings.private_receipts,
+        ));
+        events.send(AccountEvent::LoadsHistory(self.settings.loads_history));
+        events.send(AccountEvent::VerifiedOnly(self.settings.verified_only));
+        account::follow_ignored(&self.client, events.clone());
+        recent_emoji::follow(&self.client, events.clone());
+        sharing::follow(&self.client, events.clone());
+        if let Some(own) = self.client.user_id().map(ToOwned::to_owned) {
+            let found = self.found_people.0.clone();
+            people::ask(self.client.clone(), vec![own], people::Asking::First, found);
+        }
+
+        let mut hiding = self.allowed.borrow().lists().clone();
+        // What was counted before may be from an Anemo that did not do this.
+        policies::hide(&self.client, &hiding, !hiding.is_empty());
+        let mut updates = self.client.subscribe_to_all_room_updates();
+        let mut presence_updates = self.client.subscribe_to_presence_updates();
+        let mut list = RoomList::new(threads::Unread::restore(&self.client).await);
+        self.sync.start().await;
+        self.client.send_queue().enable_upload_progress(true);
+        // What was still to be sent when the app closed.
+        self.client.send_queue().set_enabled(true).await;
+        let mut sync_state = self.sync.state();
+        let encryption = self.client.encryption();
+        let mut device_trust = encryption.verification_state();
+        let mut recovery_state = pin!(encryption.recovery().state_stream());
+        self.encryption.device = crypto::device_trust(device_trust.get());
+        self.encryption.recovery = crypto::recovery_status(encryption.recovery().state());
+        events.send(EncryptionEvent::Encryption(self.encryption));
+
+        let room_list_service = self.sync.room_list_service();
+        let all_rooms = room_list_service.all_rooms().await.into_anyhow()?;
+        // Both the switcher and notification navigation need every room.
+        // The SDK otherwise exposes only the first page of its local list.
+        let (room_stream, controller) = all_rooms.entries_with_dynamic_adapters(usize::MAX);
+        // Spaces the user joined show as filters (`Spaces`) rather than as
+        // conversations; invitations to them do show, to be answered.
+        controller.set_filter(Box::new(new_filter_all(vec![
+            Box::new(new_filter_non_left()),
+            Box::new(new_filter_any(vec![
+                Box::new(new_filter_not(Box::new(new_filter_space()))),
+                Box::new(new_filter_invite()),
+            ])),
+        ])));
+        let (filters, mut filter_updates) = self.server.spaces.subscribe_to_space_filters().await;
+        let mut space_filters = filters;
+        events.send(RoomEvent::Spaces(
+            spaces::spaces(&self.client, space_filters.iter()).await,
+        ));
+        self.send_own_avatar();
+        let mut room_stream = pin!(room_stream);
+        // "Syncing…" lasts until the room list first loads, as it does for an
+        // account without rooms too. `start` has already set the service to
+        // running, so its state stream reports only later changes.
+        let mut loading = all_rooms.loading_state();
+        let mut loaded = false;
+        let mut identity_updates = pin!(encryption.user_identities_stream().await.into_anyhow()?);
+
+        let mut rule_changes = self.server.notify_settings.subscribe_to_changes();
+        let mut rules_open = true;
+        self.server.send_notify_defaults().await;
+        let mut people_poll = caelum_core::rt::time::interval(PEOPLE_POLL);
+        let mut profile_updates = self.client.subscribe_to_global_profile_updates();
+        // In the background nobody looks at it: a poll waits until the app
+        // is in front again.
+        let mut in_background = false;
+        let mut poll_due = false;
+        let mut send_errors = self.client.send_queue().subscribe_errors();
+        let mut send_again = SendAgain::default();
+        let mut sending = self.client.send_queue().subscribe();
+        let mut locked_check = caelum_core::rt::time::interval(LOCKED_CHECK);
+        // When the sync starts again after it failed.
+        let mut sync_again: Option<Instant> = None;
+        loop {
+            tokio::select! {
+                Ok(failed) = send_errors.recv() => {
+                    // The room stops sending. The sync notices when the
+                    // server is back, but not always that it was away.
+                    if failed.is_recoverable {
+                        send_again.failed(Instant::now());
+                    }
+                }
+                () = send_again.due() => self.client.send_queue().set_enabled(true).await,
+                Ok(update) = sending.recv() => {
+                    match update.update {
+                        RoomSendQueueUpdate::SendError { error, .. } => {
+                            self.found_standing(error::standing(&error));
+                        }
+                        // It is no longer suspended.
+                        RoomSendQueueUpdate::SentEvent { .. }
+                            if self.standing == Standing::Suspended =>
+                        {
+                            self.stands_well();
+                        }
+                        _ => {}
+                    }
+                }
+                _ = locked_check.tick(), if self.standing == Standing::Locked => {
+                    self.beside(|server| async move {
+                        if server.client.whoami().await.is_ok() {
+                            server.tell(News::Unlocked);
+                        }
+                        Ok(())
+                    });
+                }
+                () = at(sync_again) => {
+                    sync_again = None;
+                    self.sync.start().await;
+                }
+                Some(news) = self.news.recv() => self.learn_news(news).await,
+                update = updates.recv() => {
+                    match update {
+                        Ok(update) => {
+                            for (room, changes) in update.joined {
+                                if let Some(since) = self.missed.synced(&room, &changes.timeline.events) {
+                                    self.notify_missed(&room, since);
+                                }
+                                let mut replies = Vec::new();
+                                for event in changes.timeline.events {
+                                    if let Some(root) = matrix_sdk_common::serde_helpers::extract_thread_root(event.raw()) {
+                                        list.unread.watch(&self.client, &room, root).await;
+                                        replies.push(event.raw().clone());
+                                    }
+                                }
+                                if !replies.is_empty() {
+                                    self.notify_thread_replies(&room, replies);
+                                }
+                            }
+                            self.missed.save(false);
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                        Err(e) => log::warn!("thread updates: {e}"),
+                    }
+                }
+                Some(change) = list.unread.changes.next(), if !list.unread.changes.is_empty() => {
+                    if list.unread.apply(&self.client, change).await {
+                        self.send_rooms(&list);
+                    }
+                }
+                diffs = room_stream.next() => {
+                    let Some(diffs) = diffs else { break };
+                    for diff in diffs {
+                        diff.apply(&mut list.rooms);
+                    }
+                    self.known_invites.forget_left(&self.client);
+                    list.read(&self.server).await;
+                    if let Err(e) = self.settle_visit().await {
+                        log::warn!("the room the user was reading: {e:#}");
+                    }
+                    self.settle_invites().await;
+                    self.follow_server_notices(list.server_notice_rooms()).await;
+                    // New direct chat peers are asked at once; the others at
+                    // the next poll.
+                    let new_peers = list.new_peers();
+                    if !new_peers.is_empty() {
+                        people::ask(self.client.clone(), new_peers, people::Asking::First, self.found_people.0.clone());
+                    }
+                    if !self.send_rooms(&list) {
+                        break;
+                    }
+                    // A name, topic or power level of an open room may have
+                    // changed.
+                    self.send_open_details().await;
+                }
+                Ok(()) = self.allowed.changed() => {
+                    let lists = self.allowed.borrow_and_update().lists().clone();
+                    if !Arc::ptr_eq(&lists, &hiding) {
+                        policies::hide(&self.client, &lists, true);
+                        hiding = lists;
+                    }
+                    self.send_rooms(&list);
+                }
+                changed = rule_changes.recv(), if rules_open => {
+                    if let Err(tokio::sync::broadcast::error::RecvError::Closed) = changed {
+                        rules_open = false;
+                        continue;
+                    }
+                    list.read_levels(&self.server).await;
+                    self.server.send_notify_defaults().await;
+                    self.send_rooms(&list);
+                }
+                Some(updates) = identity_updates.next() => {
+                    if list.learn_trust(&updates) {
+                        self.send_rooms(&list);
+                    }
+                }
+                state = loading.next(), if !loaded => {
+                    match state {
+                        Some(RoomListLoadingState::Loaded { .. }) => {
+                            loaded = true;
+                            self.fill_search_index();
+                            if matches!(self.sync.state().get(), sync_service::State::Running) {
+                                events.send(BackendEvent::Status(String::new()));
+                            }
+                        }
+                        Some(RoomListLoadingState::NotLoaded) => {}
+                        None => loaded = true,
+                    }
+                }
+                state = sync_state.next() => {
+                    match state {
+                        Some(sync_service::State::Running) => {
+                            events.send(BackendEvent::Status(String::new()));
+                            sync_again = None;
+                            // A room stops sending once it cannot reach
+                            // the server.
+                            self.client.send_queue().set_enabled(true).await;
+                        }
+                        Some(sync_service::State::Error(e)) if error::standing(&e) == Standing::Locked => {
+                            events.send(BackendEvent::Disconnected("the account is locked".into()));
+                            self.found_standing(Standing::Locked);
+                            locked_check.reset();
+                        }
+                        Some(sync_service::State::Error(e)) => {
+                            events.send(BackendEvent::Disconnected(error::cause(&e)));
+                            sync_again = Some(Instant::now() + SYNC_AGAIN);
+                        }
+                        Some(sync_service::State::Offline) => {
+                            events.send(BackendEvent::Disconnected(
+                                "the server cannot be reached".into(),
+                            ));
+                        }
+                        Some(_) => {}
+                        None => break,
+                    }
+                }
+                change = session_changes.recv() => {
+                    match change {
+                        Ok(matrix_sdk::SessionChange::TokensRefreshed) => self.save_session(),
+                        Ok(matrix_sdk::SessionChange::UnknownToken(rejected)) => {
+                            self.shutdown().await;
+                            return Ok(Ending::Ended(again::end(&rejected)));
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => self.save_session(),
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {}
+                    }
+                }
+                Some(trust) = device_trust.next() => {
+                    self.encryption.device = crypto::device_trust(trust);
+                    events.send(EncryptionEvent::Encryption(self.encryption));
+                }
+                Some(state) = recovery_state.next() => {
+                    self.encryption.recovery = crypto::recovery_status(state);
+                    events.send(EncryptionEvent::Encryption(self.encryption));
+                }
+                Some(request) = self.incoming.recv() => self.follow(request).await,
+                Ok(()) = self.calls.rooms.changed() => self.update_subscriptions().await,
+                Some(room_id) = self.kept_changed.recv() => {
+                    if let Some(room) = self.client.get_room(&room_id) {
+                        list.read_kept(&room).await;
+                        self.follow_server_notices(list.server_notice_rooms()).await;
+                        self.send_rooms(&list);
+                    }
+                }
+                Ok(updated) = profile_updates.recv() => {
+                    let own = self.client.user_id();
+                    let wanted = updated
+                        .into_iter()
+                        .filter(|user| list.asked_people.contains(user) || own == Some(user));
+                    let found = people::synced(&self.client, wanted).await;
+                    if !found.is_empty() {
+                        let _ = self.found_people.0.send(found);
+                    }
+                }
+                news = presence_updates.recv() => {
+                    match news {
+                        Ok(news) => self.presence_synced(news, &mut list).await,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            self.presence_missed(&mut list).await;
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {}
+                    }
+                }
+                Some(found) = self.found_people.1.recv() => {
+                    let mut changed = false;
+                    for (user, found) in found {
+                        if let people::Found::Profile(profile, _) = &found {
+                            self.profiles.keep(&user, profile);
+                        }
+                        if self.client.user_id() == Some(&user) {
+                            self.learn_own(found);
+                        } else if list.asked_people.contains(&user) {
+                            changed |= list.learn(user, found);
+                        }
+                    }
+                    if changed {
+                        self.send_rooms(&list);
+                    }
+                }
+                _ = people_poll.tick() => {
+                    if in_background {
+                        poll_due = true;
+                    } else {
+                        self.ask_again(&list.asked_people);
+                    }
+                }
+                Some(diffs) = filter_updates.next() => {
+                    for diff in diffs {
+                        diff.apply(&mut space_filters);
+                    }
+                    events.send(RoomEvent::Spaces(spaces::spaces(&self.client, space_filters.iter()).await));
+                }
+                command = self.ctx.next_command() => {
+                    let Some(command) = command else { break };
+                    match command {
+                        BackendCommand::Logout => {
+                            self.logout().await;
+                            return Ok(Ending::Stopped);
+                        }
+                        // A closed account can only be signed out of.
+                        BackendCommand::Account(AccountCommand::DeleteAccount { password }) => {
+                            if self.server.deactivate(&password).await {
+                                self.logout().await;
+                                return Ok(Ending::Stopped);
+                            }
+                        }
+                        BackendCommand::Account(AccountCommand::SignOutEverywhere) => {
+                            match self.client.send(logout_all::v3::Request::new()).await {
+                                Ok(_) => {
+                                    self.logout().await;
+                                    return Ok(Ending::Stopped);
+                                }
+                                Err(e) => {
+                                    events.error(format!("Could not sign out everywhere: {}", error::plain(&e)));
+                                }
+                            }
+                        }
+                        BackendCommand::Shutdown => break,
+                        BackendCommand::SetInForeground(foreground) => {
+                            in_background = !foreground;
+                            self.in_front.send_replace(foreground);
+                            if foreground && std::mem::take(&mut poll_due) {
+                                self.ask_again(&list.asked_people);
+                            }
+                        }
+                        other => {
+                            let asks = other.asks_for_conversation();
+                            if let Err(e) = self.handle(other).await {
+                                self.failed(&e, asks);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.shutdown().await;
+        Ok(Ending::Stopped)
+    }
+
+    /// Makes `request` the current verification, replacing any earlier one.
+    async fn follow(&mut self, request: VerificationRequest) {
+        // A room's events can sync again, such as when it is subscribed to.
+        if self.verification.as_ref().is_some_and(|f| {
+            f.request.flow_id() == request.flow_id()
+                && f.request.other_user_id() == request.other_user_id()
+        }) {
+            return;
+        }
+        if let Some(old) = self.verification.take() {
+            old.task.abort();
+            if !old.request.is_done() && !old.request.is_cancelled() {
+                let old = old.request;
+                caelum_core::rt::spawn(async move {
+                    let _ = old.cancel().await;
+                });
+            }
+        }
+        let peer = if request.is_self_verification() {
+            VerificationPeer::OwnDevice
+        } else {
+            VerificationPeer::User(self.display_name(request.other_user_id()).await)
+        };
+        let other = match &peer {
+            VerificationPeer::OwnDevice => "The other device".to_owned(),
+            VerificationPeer::User(name) => name.clone(),
+        };
+        self.ctx
+            .events
+            .send(EncryptionEvent::VerificationWith(peer));
+        let task = caelum_core::rt::spawn(crypto::drive(
+            request.clone(),
+            self.ctx.events.clone(),
+            other,
+            self.ctx
+                .can_scan_qr
+                .load(std::sync::atomic::Ordering::Relaxed),
+        ));
+        self.verification = Some(Flow { request, task });
+        self.update_subscriptions().await;
+    }
+
+    /// Syncs every event of the open rooms and of those a verification or a
+    /// call runs in. The room list alone syncs only each room's latest event,
+    /// which would skip messages and verification steps that arrive together.
+    async fn update_subscriptions(&self) {
+        let mut rooms: Vec<OwnedRoomId> = self
+            .timelines
+            .keys()
+            .filter_map(|id| OwnedRoomId::try_from(id.0.as_str()).ok())
+            .collect();
+        self.open_rooms
+            .send_replace(rooms.iter().cloned().collect());
+        if let Some(room) = self.verification.as_ref().and_then(|f| f.request.room_id()) {
+            rooms.push(room.to_owned());
+        }
+        rooms.extend(self.calls.rooms.borrow().iter().cloned());
+        // What is pinned comes only with these.
+        rooms.extend(self.server_notices.rooms().cloned());
+        let rooms: Vec<&RoomId> = rooms.iter().map(|r| r.as_ref()).collect();
+        self.sync
+            .room_list_service()
+            .set_room_subscriptions(&rooms)
+            .await;
+    }
+
+    /// Follows the notices pinned in the rooms that the server writes in,
+    /// open or not.
+    async fn follow_server_notices(&mut self, from_server: Vec<Room>) {
+        if self.server_notices.follow(from_server, &self.ctx.events) {
+            self.update_subscriptions().await;
+        }
+    }
+
+    /// Sends the UI the room list. Says whether it is still there.
+    fn send_rooms(&self, list: &RoomList) -> bool {
+        let conversations = list.conversations(&self.allowed.borrow());
+        self.ctx
+            .events
+            .send(RoomEvent::ConversationsReset(conversations))
+    }
+
+    /// Tells the UI if the server is `found` not to let the account do all
+    /// it did before.
+    fn found_standing(&mut self, found: Standing) {
+        if found != Standing::Good && self.standing != found {
+            self.standing = found;
+            self.ctx.events.send(AccountEvent::Standing(found));
+        }
+    }
+
+    /// The server lets the account do all again.
+    fn stands_well(&mut self) {
+        self.standing = Standing::Good;
+        self.ctx.events.send(AccountEvent::Standing(self.standing));
+    }
+
+    /// Tells the UI that something the user asked for failed.
+    fn failed(&mut self, error: &anyhow::Error, asked_for_conversation: bool) {
+        self.found_standing(error::standing(error));
+        let why = error::explain(error);
+        match asked_for_conversation {
+            true => {
+                self.ctx.events.send(RoomEvent::NotReady(why));
+            }
+            false => {
+                self.ctx.events.error(why);
+            }
+        }
+    }
+
+    /// Takes in what came of something the user asked of the server.
+    async fn learn_news(&mut self, news: News) {
+        match news {
+            News::Failed {
+                error,
+                asked_for_conversation,
+            } => self.failed(&error, asked_for_conversation),
+            News::Joined(id) => {
+                let opens = self.open_invites.remove(&id);
+                self.entered(id, opens).await;
+            }
+            News::Knocked(id) => self.entered(id, false).await,
+            News::Left(id) => {
+                self.open_invites.remove(&id);
+                if self
+                    .thread_list
+                    .as_ref()
+                    .is_some_and(|list| list.conversation == id)
+                {
+                    self.thread_list = None;
+                }
+                self.close(&id).await;
+            }
+            News::Published(room_id, published) => {
+                self.published.insert(room_id.clone(), published);
+                if let Some(room) = self.client.get_room(&room_id) {
+                    self.send_details(&room).await;
+                }
+            }
+            News::SuggestsPresence(room_id, suggests) => {
+                let changed = match suggests {
+                    true => self.suggest_presence.insert(room_id.clone()),
+                    false => self.suggest_presence.remove(&room_id),
+                };
+                if changed && let Some(room) = self.client.get_room(&room_id) {
+                    self.send_details(&room).await;
+                }
+            }
+            News::DefaultRoomVersion(version) => {
+                if self.default_room_version.replace(version).is_none() {
+                    self.send_open_details().await;
+                }
+            }
+            News::SpaceChanged(space) => {
+                if let Err(e) = self.list_again(space).await {
+                    self.failed(&e, false);
+                }
+            }
+            News::SharedTimeZone(zone) => {
+                if let Err(e) = self.shared_time_zone(zone) {
+                    self.failed(&e, false);
+                }
+            }
+            News::Unlocked => {
+                if self.standing == Standing::Locked {
+                    self.stands_well();
+                    self.sync.start().await;
+                }
+            }
+        }
+    }
+
+    /// Goes to a room the user joined, or asked to join. It `opens` if they
+    /// had it open before.
+    async fn entered(&mut self, id: ConversationId, opens: bool) {
+        // Neither changes that the user is there, and the UI opens it next,
+        // which then says what is wrong.
+        if let Err(e) = self.settle_visit().await {
+            log::warn!("the room the user was reading: {e:#}");
+        }
+        if opens && let Err(e) = self.open(id.clone()).await {
+            log::warn!("the room the user was invited to: {e:#}");
+        }
+        self.ctx.events.send(RoomEvent::ConversationReady(id));
+    }
+
+    /// Stops showing a conversation.
+    async fn close(&mut self, id: &ConversationId) {
+        self.close_thread(id);
+        self.close_pasts(id);
+        if let Some(open) = self.timelines.remove(id) {
+            open.abort();
+            self.update_subscriptions().await;
+        }
+    }
+
+    /// Tells the UI the details of the open rooms again.
+    async fn send_open_details(&self) {
+        for id in self.timelines.keys() {
+            if let Ok(room) = self.room(id) {
+                self.send_details(&room).await;
+            }
+        }
+    }
+
+    /// A user's display name in the direct chat with them, or their ID.
+    async fn display_name(&self, user: &UserId) -> String {
+        if let Some(room) = self.client.get_dm_room(user)
+            && let Ok(Some(member)) = room.get_member_no_sync(user).await
+        {
+            return member.name().to_owned();
+        }
+        user.to_string()
+    }
+
+    /// Ends the verification in progress, telling the UI `reason`.
+    async fn cancel_verification(&mut self, reason: &str) {
+        let Some(flow) = self.verification.take() else {
+            return;
+        };
+        flow.task.abort();
+        let result = match flow.request.state() {
+            VerificationRequestState::Transitioned { verification, .. } => {
+                if let Some(sas) = verification.clone().sas() {
+                    sas.cancel().await
+                } else if let Some(qr) = verification.qr() {
+                    qr.cancel().await
+                } else {
+                    flow.request.cancel().await
+                }
+            }
+            VerificationRequestState::Done | VerificationRequestState::Cancelled(_) => Ok(()),
+            _ => flow.request.cancel().await,
+        };
+        if let Err(e) = result {
+            log::warn!("cancelling verification: {e}");
+        }
+        self.ctx
+            .events
+            .send(EncryptionEvent::Verification(VerificationStage::Cancelled(
+                reason.into(),
+            )));
+    }
+
+    /// Stores the current tokens so a restart can restore the session.
+    fn save_session(&self) {
+        let Some(session) = StoredSession::of(&self.client) else {
+            return;
+        };
+        let saved = serde_json::to_string(&session)
+            .map_err(anyhow::Error::from)
+            .and_then(|json| {
+                self.ctx
+                    .storage
+                    .set_secret(&self.ctx.account, secret_keys::MATRIX_SESSION, &json)
+            });
+        if let Err(e) = saved {
+            log::error!("saving refreshed session: {e:#}");
+        }
+    }
+
+    /// Whether the user has yet to get in: invited, or waiting for an
+    /// answer to a request to join. Such a room has no timeline.
+    fn is_invite(&self, id: &ConversationId) -> bool {
+        self.room(id)
+            .is_ok_and(|room| matches!(room.state(), RoomState::Invited | RoomState::Knocked))
+    }
+
+    /// Shows a room the user was invited to, or asked to join.
+    fn open_invite(&mut self, id: ConversationId) {
+        self.ctx.events.send(TimelineEvent::TimelineReset {
+            conversation: id.clone(),
+            messages: Vec::new(),
+        });
+        self.ctx
+            .events
+            .send(TimelineEvent::HistoryExhausted(id.clone()));
+        self.open_invites.insert(id);
+    }
+
+    /// Shows the messages of open rooms that turn out to be joined. Another
+    /// device may have done that, or this one just before: a sync answered
+    /// earlier can arrive after, and has the room count as an invitation once
+    /// more, for which nothing tells of the end. Those that this device is
+    /// joining wait for [`News::Joined`].
+    async fn settle_invites(&mut self) {
+        let joined: Vec<_> = self
+            .open_invites
+            .iter()
+            .filter(|id| {
+                self.room(id).is_ok_and(|room| {
+                    room.state() == RoomState::Joined
+                        && !self.server.joining.is_joining(room.room_id())
+                })
+            })
+            .cloned()
+            .collect();
+        for id in joined {
+            self.open_invites.remove(&id);
+            if let Err(e) = self.open(id).await {
+                log::warn!("the room the user was invited to: {e:#}");
+            }
+        }
+    }
+
+    /// Loads the picture `key` names, as `request` asks the server for it,
+    /// and answers with `Avatar`.
+    fn fetch_picture(&self, key: String, request: fn(&str) -> Option<MediaRequestParameters>) {
+        let client = self.client.clone();
+        let events = self.ctx.events.clone();
+        let fetches = self.avatar_fetches.clone();
+        caelum_core::rt::spawn(async move {
+            let _permit = fetches.acquire().await;
+            let result = match request(&key) {
+                Some(request) => media::content(&client, &request, None)
+                    .await
+                    .map(Arc::new)
+                    .map_err(|e| error::plain(&e)),
+                None => Err("not a Matrix media address".into()),
+            };
+            events.send(MediaEvent::Avatar { key, result });
+        });
+    }
+
+    fn room(&self, id: &ConversationId) -> Result<Room> {
+        let room_id = OwnedRoomId::try_from(id.0.as_str())?;
+        self.client
+            .get_room(&room_id)
+            .ok_or_else(|| anyhow!("unknown room {room_id}"))
+    }
+
+    /// What of a room's messages the user gets to see.
+    pub(crate) fn sieve(&self, room: &Room) -> sieve::Sieve {
+        sieve::Sieve::new(room, &self.retention, &self.allowed)
+    }
+
+    async fn timeline(&mut self, id: &ConversationId) -> Result<Arc<Timeline>> {
+        if !self.timelines.contains_key(id) {
+            self.open(id.clone()).await?;
+        }
+        Ok(self.timelines[id].timeline.clone())
+    }
+
+    /// Builds the room's timeline and streams it to the UI. Each batch of
+    /// diffs is applied to a local mirror and sent as a full reset: simple,
+    /// and cheap at the sizes a chat view holds, as only the items that
+    /// changed are converted.
+    async fn open(&mut self, id: ConversationId) -> Result<()> {
+        if self.timelines.contains_key(&id) {
+            return Ok(());
+        }
+        let room = self.room(&id)?;
+        let own = convert::Own::of(&room);
+        // SDK item numbers restart on each open. Give each timeline its own
+        // namespace so late media results cannot match a different item.
+        let timeline = room
+            .timeline_builder()
+            .with_focus(TimelineFocus::Live {
+                hide_threaded_events: true,
+            })
+            .with_internal_id_prefix(format!("room-{}:", matrix_sdk::ruma::TransactionId::new()));
+        let timeline = Arc::new(build(timeline).await?);
+        // Before the UI marks it read.
+        self.ctx.events.send(TimelineEvent::ReadUpTo {
+            conversation: id.clone(),
+            thread: None,
+            event_id: timeline.fully_read_event_id().map(|id| id.to_string()),
+        });
+        let (items, mut stream) = timeline.subscribe().await;
+        let (_typing_guard, mut typing) = room.subscribe_to_typing_notifications();
+        // Members whose identity changed, for a warning in the chat.
+        let mut identities = match room.subscribe_to_identity_status_changes().await {
+            Ok(stream) => box_stream(stream),
+            Err(e) => {
+                log::warn!("watching identities in {id}: {e}");
+                box_stream(futures_util::stream::pending())
+            }
+        };
+        let events = self.ctx.events.clone();
+        let conversation = id.clone();
+        let fetcher = timeline.clone();
+        let mut sieve = self.sieve(&room);
+        let mut waiting = self.uploads.waiting();
+        let mut uploaded = self.uploads.progress();
+        let mut progress = progress::Progress::new(events.clone(), id.clone());
+        let task = caelum_core::rt::spawn(async move {
+            // Dropping the guard (when the task ends) stops typing updates.
+            let _typing_guard = _typing_guard;
+            let mut items: Vector<Arc<TimelineItem>> = items;
+            let mut fetched = HashSet::new();
+            let mut changed = identity::Changed::default();
+            events.send(TimelineEvent::Typing {
+                conversation: conversation.clone(),
+                users: Vec::new(),
+            });
+            let mut shown = Shown {
+                conversation: conversation.clone(),
+                own,
+                readers: HashMap::new(),
+                converted: convert::Converted::default(),
+                calls: calls::Records::new(calls::between_two(&room).await),
+            };
+            let mut about_calls = box_stream(calls::events(&room).await);
+            name_readers(&room, &items, &shown.own.user, &mut shown.readers).await;
+            events.send(shown.reset(&items, &sieve, &waiting.borrow()));
+            fetch_replies(&fetcher, &items, &mut fetched);
+            loop {
+                tokio::select! {
+                    diffs = stream.next() => {
+                        let Some(diffs) = diffs else { break };
+                        let only_progress = progress.took(&diffs, &items);
+                        for diff in diffs {
+                            diff.apply(&mut items);
+                        }
+                        if only_progress {
+                            continue;
+                        }
+                        name_readers(&room, &items, &shown.own.user, &mut shown.readers).await;
+                        if !events.send(shown.reset(&items, &sieve, &waiting.borrow())) {
+                            break;
+                        }
+                        fetch_replies(&fetcher, &items, &mut fetched);
+                    }
+                    // Messages expired, or someone is banned.
+                    Some(()) = sieve.changed() => {
+                        if !events.send(shown.reset(&items, &sieve, &waiting.borrow())) {
+                            break;
+                        }
+                    }
+                    // A file is uploaded, or about to be.
+                    Ok(()) = waiting.changed() => {
+                        let current = waiting.borrow_and_update().clone();
+                        if !events.send(shown.reset(&items, &sieve, &current)) {
+                            break;
+                        }
+                    }
+                    Ok(()) = uploaded.changed() => {
+                        progress.follow(&uploaded.borrow_and_update(), &items);
+                    }
+                    // Something may have become of a call.
+                    Some(came) = about_calls.next() => {
+                        let mut news = false;
+                        for event in &came {
+                            news |= shown.calls.learn(event);
+                        }
+                        if news && !events.send(shown.reset(&items, &sieve, &waiting.borrow())) {
+                            break;
+                        }
+                    }
+                    users = typing.recv() => {
+                        let users = match users {
+                            Ok(users) => users,
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                        };
+                        let users = display_names(&room, users).await;
+                        events.send(TimelineEvent::Typing {
+                            conversation: conversation.clone(),
+                            users,
+                        });
+                    }
+                    Some(batch) = identities.next() => {
+                        changed.apply(batch);
+                        let changes = changed.list(&room).await;
+                        events.send(EncryptionEvent::IdentityChanges {
+                            conversation: conversation.clone(),
+                            changes,
+                        });
+                    }
+                }
+            }
+        });
+        let pinned = pins::follow_open(self.room(&id)?, self.ctx.events.clone());
+        // Its stored messages may have expired since they were last
+        // looked at.
+        self.retention_check.notify_one();
+        let members_listed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let members = mention::follow_members(
+            self.room(&id)?,
+            id.clone(),
+            self.ctx.events.clone(),
+            members_listed.clone(),
+        );
+        let via = links::servers(&self.room(&id)?).await;
+        self.timelines.insert(
+            id.clone(),
+            OpenTimeline {
+                timeline,
+                task,
+                pinned,
+                members,
+                members_listed,
+                via,
+                history: Default::default(),
+            },
+        );
+        self.update_subscriptions().await;
+        let room = self.room(&id)?;
+        self.send_details(&room).await;
+        self.ask_about(&room);
+        people::tell_kept(room.clone(), self.profiles.clone(), self.ctx.events.clone());
+        // A direct chat shows what the other person says of themselves now.
+        if let Some(user) = room
+            .direct_targets()
+            .into_iter()
+            .find_map(|target| target.into_user_id())
+            .filter(|_| room.direct_targets_length() == 1)
+        {
+            people::ask(
+                self.client.clone(),
+                vec![user],
+                people::Asking::First,
+                self.found_people.0.clone(),
+            );
+        }
+        Ok(())
+    }
+
+    async fn logout(mut self) {
+        self.lookout.stop();
+        self.finish_errands().await;
+        self.live_locations.finish().await;
+        self.calls.finish().await;
+        self.in_call.finish().await;
+        self.uploads.stop();
+        self.grant = None;
+        self.while_away.stop();
+        self.cancel_verification("Verification cancelled.").await;
+        for handler in &self.incoming_handlers {
+            self.client.remove_event_handler(handler.clone());
+        }
+        for handler in &self.kept_handlers {
+            self.client.remove_event_handler(handler.clone());
+        }
+        self.close_timelines();
+        self.stop_sync().await;
+        if let Err(e) = self.client.logout().await {
+            log::warn!("server logout failed, removing local data anyway: {e}");
+        }
+        forget(&self.ctx).await;
+    }
+
+    async fn shutdown(mut self) {
+        self.missed.save(true);
+        self.lookout.stop();
+        self.finish_errands().await;
+        self.live_locations.pause();
+        self.calls.finish().await;
+        self.in_call.finish().await;
+        self.uploads.stop();
+        self.grant = None;
+        self.while_away.stop();
+        self.stop_searching();
+        if let Some(filling) = self.index_filling.take() {
+            filling.abort();
+        }
+        #[cfg(target_family = "wasm")]
+        if let Some(keeping) = self.index_keeping.take() {
+            keeping.abort();
+        }
+        if let Some(loading) = self.history_loading.take() {
+            loading.abort();
+        }
+        if let Some(flow) = self.verification.take() {
+            flow.task.abort();
+        }
+        for handler in &self.incoming_handlers {
+            self.client.remove_event_handler(handler.clone());
+        }
+        for handler in &self.kept_handlers {
+            self.client.remove_event_handler(handler.clone());
+        }
+        self.close_timelines();
+        self.stop_sync().await;
+    }
+
+    /// Has what the user asked for done before the session ends.
+    async fn finish_errands(&mut self) {
+        self.browsing.stop();
+        self.errands.finish().await;
+        while let Ok(news) = self.news.try_recv() {
+            self.learn_news(news).await;
+        }
+    }
+
+    /// Stops syncing. The SDK tells its room list only once, which is lost
+    /// on one that has yet to start, and then waits for it for good: this
+    /// tells it again.
+    async fn stop_sync(&self) {
+        const AGAIN: Duration = Duration::from_millis(500);
+        const ATTEMPTS: u32 = 20;
+        let mut stopping = pin!(self.sync.stop());
+        for _ in 0..ATTEMPTS {
+            if caelum_core::rt::time::timeout(AGAIN, &mut stopping)
+                .await
+                .is_ok()
+            {
+                return;
+            }
+            // Fails where it has stopped by now.
+            let _ = self.sync.room_list_service().stop_sync();
+        }
+        log::warn!("the sync did not stop in time");
+    }
+
+    fn close_timelines(&mut self) {
+        for (_, open) in self.timelines.drain() {
+            open.abort();
+        }
+        self.server_notices = Default::default();
+        self.pasts.clear();
+        self.visit = None;
+        for (_, thread) in self.threads.drain() {
+            thread.task.abort();
+            thread.follow.abort();
+        }
+    }
+
+    /// The timeline a message goes to: the room's, or its open thread's.
+    async fn send_timeline(
+        &mut self,
+        conversation: &ConversationId,
+        thread: Option<String>,
+    ) -> Result<Arc<Timeline>> {
+        let timeline = match thread {
+            None => self.timeline(conversation).await?,
+            Some(root) => match self.threads.get(conversation) {
+                Some(open) if open.root == root => open.timeline.clone(),
+                _ => bail!("that thread is no longer open"),
+            },
+        };
+        self.server.joining.until_joined(timeline.room()).await;
+        Ok(timeline)
+    }
+
+    /// The timeline a notification's action works on: the conversation's,
+    /// or that of the thread `thread` starts. It is the open one if there is
+    /// one; otherwise one built for the moment, which neither opens the
+    /// conversation nor sends the UI anything, and is gone once dropped.
+    async fn notified_timeline(
+        &mut self,
+        conversation: &ConversationId,
+        thread: Option<&str>,
+    ) -> Result<Arc<Timeline>> {
+        let open = match thread {
+            None => self.timelines.get(conversation).map(|t| t.timeline.clone()),
+            Some(root) => self
+                .threads
+                .get(conversation)
+                .filter(|t| t.root == root)
+                .map(|t| t.timeline.clone()),
+        };
+        if let Some(open) = open {
+            return Ok(open);
+        }
+        let focus = match thread {
+            None => TimelineFocus::Live {
+                hide_threaded_events: true,
+            },
+            Some(root) => TimelineFocus::Thread {
+                thread_id: OwnedEventId::try_from(root)?,
+            },
+        };
+        let room = self.room(conversation)?;
+        let timeline = room.timeline_builder().with_focus(focus);
+        Ok(Arc::new(build(timeline).await?))
+    }
+
+    /// Uploads the file at `path` and sends it through the send queue, whose
+    /// local echo shows meanwhile. A large one follows its message where the
+    /// server allows that (see [`uploads`]). A large picture and a video go with a
+    /// thumbnail, which clients show in the timeline instead of downloading the
+    /// whole.
+    fn send_attachment(
+        &self,
+        timeline: Arc<Timeline>,
+        path: PathBuf,
+        mime: mime::Mime,
+        mut config: AttachmentConfig,
+        name: String,
+    ) {
+        let (events, stills) = (self.ctx.events.clone(), self.ctx.read_still.clone());
+        let (joining, uploads) = (self.server.joining.clone(), self.uploads.clone());
+        // Uploading can take a while.
+        caelum_core::rt::spawn(async move {
+            // Read here rather than by the SDK, which knows only `std::fs`: in
+            // the browser the file is in Anemo's own store.
+            let read = path.clone();
+            let bytes =
+                match caelum_core::rt::spawn_blocking(move || caelum_core::fs::read(read)).await {
+                    Ok(bytes) => bytes,
+                    Err(e) => {
+                        events.error(format!("Could not send {name}: {}", error::plain(&e)));
+                        return;
+                    }
+                };
+            if let Some(info) = &mut config.info {
+                config.thumbnail = looks(info, &path, &bytes, stills.as_ref()).await;
+            }
+            let filename = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| name.clone());
+            // Again, as reading the file took a while.
+            joining.until_joined(timeline.room()).await;
+            let place = uploads
+                .place(timeline.room(), bytes.len(), &mime, &config)
+                .await;
+            if let Some(place) = place {
+                let send = uploads.send(&timeline, place, bytes, filename, &mime, config);
+                if let Err(e) = send.await {
+                    events.error(format!("Could not send {name}: {}", error::plain(&e)));
+                }
+                return;
+            }
+            let send = timeline
+                .send_attachment(AttachmentSource::Data { bytes, filename }, mime, config)
+                .use_send_queue();
+            if let Err(e) = send.await {
+                events.error(format!("Could not send {name}: {}", error::plain(&e)));
+            }
+        });
+    }
+
+    /// Sends a copy of a message, sticker or poll to another room, as a new
+    /// one of the user's.
+    async fn forward(
+        &mut self,
+        conversation: ConversationId,
+        message_id: String,
+        to: ConversationId,
+    ) -> Result<()> {
+        let (_, event) = self.find_message(&conversation, &message_id).await?;
+        let copied = convert::forwardable(event.content())
+            .ok_or_else(|| anyhow!("that message cannot be forwarded"))?;
+        let timeline = self.notified_timeline(&to, None).await?;
+        self.server.joining.until_joined(timeline.room()).await;
+        let mut message = match copied {
+            convert::Copied::Message(message) => message,
+            convert::Copied::Sticker(sticker) => {
+                return send_copy(&timeline, (*sticker).into(), None).await;
+            }
+            convert::Copied::Poll(poll) => {
+                return send_copy(&timeline, poll::start(&poll)?.into(), None).await;
+            }
+        };
+        let mut reasons = spoiler::of_event(&event);
+        // A further file of a gallery goes on its own.
+        let (_, file) = caelum_core::file_of(&message_id);
+        if file > 0 {
+            message = gallery::file(&message, file).ok_or_else(|| anyhow!("no such file"))?;
+            reasons = reasons.into_iter().skip(file).collect();
+        }
+        // What is hidden here stays so there.
+        let mut extra = spoiler::copied(&message, reasons);
+        if timeline.room().encryption_state().is_encrypted()
+            && let MessageType::Text(text) = &message
+        {
+            extra = extra.or_else(|| preview::kept(&event, &text.body));
+        }
+        // A copy mentions nobody: the people it named were in the
+        // original's conversation.
+        let content = RoomMessageEventContentWithoutRelation::new(message)
+            .add_mentions(matrix_sdk::ruma::events::Mentions::new())
+            .with_relation(None);
+        send_copy(&timeline, content.into(), extra).await
+    }
+
+    /// A message of the room's timeline, of its open thread, of those from a
+    /// day on or of a room the user is not in, with the timeline that holds
+    /// it.
+    async fn find_message(
+        &mut self,
+        conversation: &ConversationId,
+        message_id: &str,
+    ) -> Result<(Arc<Timeline>, EventTimelineItem)> {
+        let timeline = if message_id.starts_with(THREAD_IDS) {
+            self.threads
+                .get(conversation)
+                .map(|t| t.timeline.clone())
+                .ok_or_else(|| anyhow!("that thread is no longer open"))?
+        } else if message_id.starts_with(past::PAST_IDS) {
+            self.past_timeline(conversation, message_id)?
+        } else if message_id.starts_with(visit::VISIT_IDS) {
+            self.visit_to(conversation)
+                .ok_or_else(|| anyhow!("that room is no longer open"))?
+                .timeline()?
+        } else {
+            self.timeline(conversation).await?
+        };
+        let event = find_event(&timeline, message_id).await?;
+        Ok((timeline, event))
+    }
+
+    /// Builds the timeline of the thread `root` starts and streams it to
+    /// the UI, in place of the thread open before.
+    async fn open_thread(&mut self, conversation: ConversationId, root: String) -> Result<()> {
+        if self
+            .threads
+            .get(&conversation)
+            .is_some_and(|t| t.root == root)
+        {
+            return Ok(());
+        }
+        self.close_thread(&conversation);
+        let thread_id = OwnedEventId::try_from(root.as_str())?;
+        let room = self.room(&conversation)?;
+        let own = convert::Own::of(&room);
+        let timeline = room
+            .timeline_builder()
+            .with_focus(TimelineFocus::Thread {
+                thread_id: thread_id.clone(),
+            })
+            .with_internal_id_prefix(format!(
+                "{THREAD_IDS}{}:",
+                matrix_sdk::ruma::TransactionId::new()
+            ));
+        let timeline = Arc::new(build(timeline).await?);
+        // Before the UI marks it read.
+        self.ctx.events.send(TimelineEvent::ReadUpTo {
+            conversation: conversation.clone(),
+            thread: Some(root.clone()),
+            event_id: threads::read_up_to(&room, &thread_id)
+                .await
+                .map(|id| id.to_string()),
+        });
+        let (items, mut stream) = timeline.subscribe().await;
+        let events = self.ctx.events.clone();
+        let fetcher = timeline.clone();
+        let (id, first) = (conversation.clone(), root.clone());
+        let mut sieve = self.sieve(&room);
+        let mut waiting = self.uploads.waiting();
+        let mut uploaded = self.uploads.progress();
+        let mut progress = progress::Progress::new(events.clone(), id.clone());
+        // In a room the user is not in, the SDK knows nobody's name.
+        let names = self.visit_to(&conversation).map(visit::OpenVisit::names);
+        let names = names.unwrap_or_default();
+        let mut named = names.changes();
+        let there = room.clone();
+        let visiting = self.visit_to(&conversation).is_some();
+        let task = caelum_core::rt::spawn(async move {
+            let mut items: Vector<Arc<TimelineItem>> = items;
+            let mut fetched = HashSet::new();
+            let mut converted = convert::Converted::default();
+            let user = own.user.clone();
+            let mut readers = HashMap::new();
+            let mut send = |items: &Vector<Arc<TimelineItem>>,
+                            readers: &HashMap<OwnedUserId, Reader>,
+                            sieve: &sieve::Sieve,
+                            waiting: &uploads::Waiting| {
+                let items: Vec<Arc<TimelineItem>> = items.iter().cloned().collect();
+                let mut messages = convert::messages(&items, &own, readers, &mut converted);
+                if visiting {
+                    names.look_up(&there, &messages);
+                    names.apply(&mut messages);
+                }
+                waiting.mark(&items, &mut messages);
+                sieve.keep(&mut messages);
+                events.send(TimelineEvent::ThreadReset {
+                    conversation: id.clone(),
+                    root: first.clone(),
+                    messages,
+                })
+            };
+            name_readers(&there, &items, &user, &mut readers).await;
+            send(&items, &readers, &sieve, &waiting.borrow());
+            fetch_replies(&fetcher, &items, &mut fetched);
+            loop {
+                tokio::select! {
+                    diffs = stream.next() => {
+                        let Some(diffs) = diffs else { break };
+                        let only_progress = progress.took(&diffs, &items);
+                        for diff in diffs {
+                            diff.apply(&mut items);
+                        }
+                        if only_progress {
+                            continue;
+                        }
+                        name_readers(&there, &items, &user, &mut readers).await;
+                        if !send(&items, &readers, &sieve, &waiting.borrow()) {
+                            break;
+                        }
+                        fetch_replies(&fetcher, &items, &mut fetched);
+                    }
+                    Ok(()) = named.changed() => {
+                        if !send(&items, &readers, &sieve, &waiting.borrow()) {
+                            break;
+                        }
+                    }
+                    // Messages expired, or someone is banned.
+                    Some(()) = sieve.changed() => {
+                        if !send(&items, &readers, &sieve, &waiting.borrow()) {
+                            break;
+                        }
+                    }
+                    // A file is uploaded, or about to be.
+                    Ok(()) = waiting.changed() => {
+                        let current = waiting.borrow_and_update().clone();
+                        if !send(&items, &readers, &sieve, &current) {
+                            break;
+                        }
+                    }
+                    Ok(()) = uploaded.changed() => {
+                        progress.follow(&uploaded.borrow_and_update(), &items);
+                    }
+                }
+            }
+        });
+        let follow =
+            threads::watch_followed(room, timeline.clone(), thread_id, self.ctx.events.clone());
+        self.threads.insert(
+            conversation,
+            OpenThread {
+                root,
+                follow,
+                timeline,
+                history: Default::default(),
+                task,
+            },
+        );
+        Ok(())
+    }
+
+    fn close_thread(&mut self, conversation: &ConversationId) {
+        self.pasts
+            .retain(|(id, thread), _| id != conversation || thread.is_none());
+        if let Some(thread) = self.threads.remove(conversation) {
+            thread.task.abort();
+            thread.follow.abort();
+        }
+    }
+
+    /// Notifies the user of new replies in the threads of a room, where the
+    /// server knows which they follow.
+    fn notify_thread_replies(&self, room: &RoomId, replies: Vec<Raw<AnySyncTimelineEvent>>) {
+        let Some(room) = self.client.get_room(room) else {
+            return;
+        };
+        let (notifier, notified) = (self.notifier.clone(), self.notified.clone());
+        let started_ms = self.started_ms;
+        let allowed = self.allowed.clone();
+        caelum_core::rt::spawn(async move {
+            if !notify::follows_threads(&room.client()).await {
+                return;
+            }
+            let own = room.own_user_id();
+            let replies = notify::thread_replies(&room, &replies, own, started_ms, &allowed);
+            for (id, reply) in replies.await {
+                if notified.first_time(&id) {
+                    notifier.send(&room.client(), reply);
+                }
+            }
+        });
+    }
+
+    /// Notifies what came to a room since `since_ms`, before this session.
+    fn notify_missed(&self, room: &RoomId, since_ms: i64) {
+        if let Some(room) = self.client.get_room(room) {
+            caelum_core::rt::spawn(missed::notify_missed(
+                room,
+                since_ms,
+                self.notified.clone(),
+                self.notifier.clone(),
+                self.allowed.clone(),
+            ));
+        }
+    }
+
+    /// Tells the UI the account's own picture.
+    fn send_own_avatar(&self) {
+        let client = self.client.clone();
+        let events = self.ctx.events.clone();
+        caelum_core::rt::spawn(async move {
+            match client.account().get_avatar_url().await {
+                Ok(url) => {
+                    events.send(AccountEvent::OwnAvatar(url.map(|u| u.to_string())));
+                }
+                Err(e) => log::debug!("own avatar: {e}"),
+            }
+            match client.account().get_display_name().await {
+                Ok(name) => {
+                    events.send(AccountEvent::OwnName(name));
+                }
+                Err(e) => log::debug!("own name: {e}"),
+            }
+        });
+    }
+}
+
+/// Ends the encryption sync's long poll by sending this device an empty
+/// message, so the SDK sends what it queued.
+async fn wake_encryption_sync(client: &Client) {
+    use matrix_sdk::ruma::api::client::to_device::send_event_to_device::v3::Request;
+    use matrix_sdk::ruma::{TransactionId, serde::Raw, to_device::DeviceIdOrAllDevices};
+    let (Some(user), Some(device)) = (client.user_id(), client.device_id()) else {
+        return;
+    };
+    let Ok(content) = Raw::new(&serde_json::json!({})) else {
+        return;
+    };
+    let mut messages = std::collections::BTreeMap::new();
+    messages.insert(
+        user.to_owned(),
+        [(
+            DeviceIdOrAllDevices::DeviceId(device.to_owned()),
+            content.cast_unchecked(),
+        )]
+        .into(),
+    );
+    let request = Request::new_raw("im.caelum.wake".into(), TransactionId::new(), messages);
+    if let Err(e) = client.send(request).await {
+        log::warn!("waking the encryption sync: {e}");
+    }
+}
+
+/// A user-facing explanation of a failed recovery step.
+fn recovery_error(error: &RecoveryError) -> String {
+    match error {
+        RecoveryError::SecretStorage(SecretStorageError::SecretStorageKey(_)) => {
+            "That recovery key or passphrase is not correct.".into()
+        }
+        RecoveryError::BackupExistsOnServer => "This account already has a key backup that \
+            this device cannot open. Enter its recovery key instead, or reset your encryption \
+            if you lost it."
+            .into(),
+        other => other.to_string(),
+    }
+}
+
+/// Only one history request may run for a timeline at a time.
+fn request_history(
+    jobs: &mut caelum_core::rt::JoinSet<()>,
+    timeline: Arc<Timeline>,
+    events: EventSink,
+    conversation: ConversationId,
+    thread: Option<String>,
+) {
+    while jobs.try_join_next().is_some() {}
+    // The UI can request another page as soon as it receives the event,
+    // even before the task that sent it has returned.
+    jobs.abort_all();
+    jobs.spawn(async move {
+        let result = load_page(&timeline, true).await;
+        let event = match result {
+            Ok(true) => match thread {
+                Some(root) => {
+                    BackendEvent::Timeline(TimelineEvent::ThreadExhausted { conversation, root })
+                }
+                None => BackendEvent::Timeline(TimelineEvent::HistoryExhausted(conversation)),
+            },
+            result => BackendEvent::Timeline(TimelineEvent::HistoryPageFinished {
+                conversation,
+                thread,
+                error: result
+                    .err()
+                    .map(|e| format!("Loading history failed: {}", error::plain(&e))),
+            }),
+        };
+        events.send(event);
+    });
+}
+
+/// Loads a page of older messages, or of newer ones where the timeline does
+/// not go to the newest. Skips pages containing only hidden state events.
+/// Returns whether there are no more.
+async fn load_page(timeline: &Timeline, older: bool) -> Result<bool> {
+    let before = message_count(timeline).await;
+    for _ in 0..MAX_EMPTY_PAGES {
+        let ended = match older {
+            true => timeline.paginate_backwards(BACK_PAGINATION).await,
+            false => timeline.paginate_forwards(BACK_PAGINATION).await,
+        };
+        if ended.into_anyhow()? {
+            return Ok(true);
+        }
+        if message_count(timeline).await > before {
+            break;
+        }
+    }
+    Ok(false)
+}
+
+async fn message_count(timeline: &Timeline) -> usize {
+    let own = convert::Own::of(timeline.room());
+    timeline
+        .items()
+        .await
+        .iter()
+        .filter_map(|item| convert::message(item, &own))
+        // A page of people who come and go shows next to nothing.
+        .filter(|message| message.kind != caelum_core::MessageKind::Change)
+        .count()
+}
+
+impl Session {
+    /// How to download a message's attachment, or a thumbnail of it, and
+    /// whether that is the whole file.
+    async fn media_request(
+        &mut self,
+        conversation: &ConversationId,
+        message_id: &str,
+        thumbnail: bool,
+    ) -> Result<(MediaRequestParameters, bool)> {
+        let (_, event) = self.find_message(conversation, message_id).await?;
+        let msg_like = event
+            .content()
+            .as_msglike()
+            .ok_or_else(|| anyhow!("that message has no attachment"))?;
+        match &msg_like.kind {
+            matrix_sdk_ui::timeline::MsgLikeKind::Sticker(sticker) => {
+                Ok(convert::sticker_request(sticker, thumbnail))
+            }
+            matrix_sdk_ui::timeline::MsgLikeKind::Message(message) => {
+                let (_, file) = caelum_core::file_of(message_id);
+                gallery::file(message.msgtype(), file)
+                    .and_then(|file| convert::media_request(&file, thumbnail))
+                    .ok_or_else(|| anyhow!("that message has no attachment"))
+            }
+            _ => Err(anyhow!("that message has no attachment")),
+        }
+    }
+}
+
+/// Sends a message as [`Timeline::send`] and [`Timeline::send_reply`] do,
+/// with fields in its content that ruma does not have.
+async fn send_with_extra(
+    timeline: &Timeline,
+    content: RoomMessageEventContentWithoutRelation,
+    in_reply_to: Option<OwnedEventId>,
+    extra: Option<serde_json::Map<String, serde_json::Value>>,
+) -> Result<()> {
+    let content = match in_reply_to {
+        None => content.with_relation(None),
+        Some(event_id) => answer(timeline, content, event_id).await?,
+    };
+    send_event(timeline, content.into(), extra).await
+}
+
+/// `content` as the answer to the message `event_id`, in the thread of
+/// `timeline` if it is one's.
+async fn answer(
+    timeline: &Timeline,
+    content: RoomMessageEventContentWithoutRelation,
+    event_id: OwnedEventId,
+) -> Result<RoomMessageEventContent> {
+    let enforce_thread = match timeline.is_threaded() {
+        true => EnforceThread::Threaded(ReplyWithinThread::Yes),
+        false => EnforceThread::MaybeThreaded,
+    };
+    let reply = Reply {
+        event_id,
+        enforce_thread,
+        add_mentions: AddMentions::Yes,
+    };
+    let room = timeline.room();
+    room.make_reply_event(content, reply).await.into_anyhow()
+}
+
+/// Sends an event by a timeline, with fields that ruma does not have.
+///
+/// What the SDK needs for this takes 12 KB. Awaited in place, that is part of
+/// every function that leads here, once for each way it does, and in debug
+/// builds these took most of a thread's 2 MB of stack. So it goes on the heap,
+/// as in [`build`].
+async fn send_event(
+    timeline: &Timeline,
+    content: AnyMessageLikeEventContent,
+    extra: Option<serde_json::Map<String, serde_json::Value>>,
+) -> Result<()> {
+    let sending = Box::pin(timeline.send_with_extra_content(content, extra));
+    sending.await.into_anyhow()?;
+    Ok(())
+}
+
+/// Sends what a message, sticker or poll was copied to, to the room of
+/// `timeline`.
+async fn send_copy(
+    timeline: &Timeline,
+    content: AnyMessageLikeEventContent,
+    extra: Option<serde_json::Map<String, serde_json::Value>>,
+) -> Result<()> {
+    send_event(timeline, content, extra)
+        .await
+        .context("forwarding the message")
+}
+
+/// Builds a timeline, on the heap for the reason [`send_event`] gives.
+async fn build(timeline: TimelineBuilder) -> Result<Timeline> {
+    Box::pin(timeline.build()).await.into_anyhow()
+}
+
+/// The largest thumbnail sent with a picture, in pixels each way.
+const THUMBNAIL_SIZE: u32 = 800;
+
+/// Adds to what a message says of a file what others show before they have
+/// it, and gives its thumbnail: for a picture by its `bytes`, for a video by
+/// what `stills` makes of the file at `path`.
+async fn looks(
+    info: &mut AttachmentInfo,
+    path: &std::path::Path,
+    bytes: &[u8],
+    stills: Option<&caelum_core::StillReader>,
+) -> Option<Thumbnail> {
+    match info {
+        AttachmentInfo::Image(info) => Looks::of(bytes).await.put_in(info),
+        AttachmentInfo::Video(info) => {
+            let still = caelum_core::media::still(stills?, path, THUMBNAIL_SIZE).await?;
+            let (width, height) = still.size;
+            info.width = Some(width.into());
+            info.height = Some(height.into());
+            info.duration = still.duration_ms.map(Duration::from_millis);
+            let made = caelum_core::rt::spawn_blocking(move || {
+                caelum_image::still(still.picture_size, still.bgra, THUMBNAIL_SIZE)
+            });
+            let made = made
+                .await
+                .inspect_err(|e| log::warn!("no thumbnail: {e:#}"));
+            let (thumbnail, blurhash) = made.ok()?;
+            info.blurhash = blurhash;
+            sent_thumbnail(thumbnail)
+        }
+        _ => None,
+    }
+}
+
+fn sent_thumbnail(made: caelum_image::Thumbnail) -> Option<Thumbnail> {
+    Some(Thumbnail {
+        size: UInt::try_from(made.data.len()).ok()?,
+        data: made.data,
+        content_type: made.mime.parse().ok()?,
+        width: made.width.into(),
+        height: made.height.into(),
+    })
+}
+
+/// What goes with a picture for others to show before they have it.
+struct Looks {
+    /// For one larger than [`THUMBNAIL_SIZE`].
+    thumbnail: Option<Thumbnail>,
+    /// Its colours, which show before even the thumbnail is there
+    /// (MSC2448).
+    blurhash: Option<String>,
+    /// Whether it moves, which a thumbnail does not show (MSC4230).
+    animated: Option<bool>,
+}
+
+impl Looks {
+    /// A picture that cannot be read is sent without them.
+    async fn of(bytes: &[u8]) -> Self {
+        #[cfg(not(target_family = "wasm"))]
+        let looks = {
+            let bytes = bytes.to_vec();
+            caelum_core::rt::spawn_blocking(move || Self::read(&bytes)).await
+        };
+        #[cfg(target_family = "wasm")]
+        let looks = Self::read(bytes);
+        looks
+    }
+
+    /// Puts what belongs there in `info`, and gives the thumbnail.
+    fn put_in(self, info: &mut BaseImageInfo) -> Option<Thumbnail> {
+        info.blurhash = self.blurhash;
+        info.is_animated = self.animated;
+        self.thumbnail
+    }
+
+    fn read(bytes: &[u8]) -> Self {
+        let (made, blurhash) = caelum_image::likeness(bytes, THUMBNAIL_SIZE).unwrap_or_else(|e| {
+            log::warn!("no thumbnail: {e:#}");
+            (None, None)
+        });
+        Self {
+            thumbnail: made.and_then(sent_thumbnail),
+            blurhash,
+            animated: caelum_image::animated(bytes),
+        }
+    }
+}
+
+/// Marks a timeline from [`Session::notified_timeline`] read. One
+/// built for the moment starts with what the event cache holds, which may be
+/// nothing yet: then it fetches the latest messages first, as a receipt
+/// needs one to go on, and a reply in a thread one to answer.
+async fn mark_notified_read(timeline: &Timeline, receipt: ReceiptType) -> Result<()> {
+    if timeline.latest_event_id().await.is_none() {
+        timeline
+            .paginate_backwards(NOTIFIED_PAGE)
+            .await
+            .into_anyhow()?;
+    }
+    read_all(timeline, receipt).await
+}
+
+/// Marks all of a timeline read, and the room up to there where it is the
+/// room's: other clients draw their line above what is new from that.
+async fn read_all(timeline: &Timeline, receipt: ReceiptType) -> Result<()> {
+    timeline.mark_as_read(receipt).await.into_anyhow()?;
+    if !timeline.is_threaded() {
+        let marker = timeline.mark_as_read(ReceiptType::FullyRead).await;
+        marker.into_anyhow().context("the marker of what is read")?;
+    }
+    Ok(())
+}
+
+/// The event behind a message id the UI holds, or that of one of its files.
+async fn find_event(timeline: &Timeline, message_id: &str) -> Result<EventTimelineItem> {
+    let (message_id, _) = caelum_core::file_of(message_id);
+    timeline
+        .items()
+        .await
+        .iter()
+        .find(|item| item.unique_id().0 == message_id)
+        .and_then(|item| item.as_event().cloned())
+        .ok_or_else(|| anyhow!("that message is no longer in the timeline"))
+}
+
+/// Loads the originals of replies whose original is not in the timeline,
+/// once per reply. The timeline updates when one arrives.
+fn fetch_replies(
+    timeline: &Arc<Timeline>,
+    items: &Vector<Arc<TimelineItem>>,
+    fetched: &mut HashSet<matrix_sdk::ruma::OwnedEventId>,
+) {
+    let items: Vec<Arc<TimelineItem>> = items.iter().cloned().collect();
+    for event_id in convert::missing_replies(&items) {
+        if fetched.insert(event_id.clone()) {
+            let timeline = timeline.clone();
+            caelum_core::rt::spawn(async move {
+                if let Err(e) = timeline.fetch_details_for_event(&event_id).await {
+                    log::debug!("loading the original of reply {event_id}: {e}");
+                }
+            });
+        }
+    }
+}
+
+async fn display_names(room: &Room, users: Vec<OwnedUserId>) -> Vec<String> {
+    let mut names = Vec::with_capacity(users.len());
+    for user in users {
+        let name = match room.get_member_no_sync(&user).await {
+            Ok(Some(member)) => member.name().to_owned(),
+            _ => user.to_string(),
+        };
+        names.push(name);
+    }
+    names
+}
+
+/// Looks up the room members with a read receipt or a reaction in `items`
+/// that `readers` does not name yet. Someone the store does not know is kept by
+/// their address, so they are not looked up again with each update.
+async fn name_readers(
+    room: &matrix_sdk::Room,
+    items: &Vector<Arc<TimelineItem>>,
+    own: &UserId,
+    readers: &mut HashMap<OwnedUserId, Reader>,
+) {
+    let items: Vec<Arc<TimelineItem>> = items.iter().cloned().collect();
+    for user in convert::unnamed_readers(&items, own, readers) {
+        let member = room.get_member_no_sync(&user).await.ok().flatten();
+        let reader = match member {
+            Some(member) => Reader {
+                id: user.to_string(),
+                name: member.name().to_owned(),
+                avatar: member.avatar_url().map(ToString::to_string),
+            },
+            None => convert::nobody(&user),
+        };
+        readers.insert(user, reader);
+    }
+}
+
+/// What an open timeline is shown with.
+struct Shown {
+    conversation: ConversationId,
+    own: convert::Own,
+    /// Who read up to where, by their names in the room.
+    readers: HashMap<OwnedUserId, Reader>,
+    converted: convert::Converted,
+    /// What became of calls does not show by itself, so the timeline does
+    /// not have it.
+    calls: calls::Records,
+}
+
+impl Shown {
+    fn reset(
+        &mut self,
+        items: &Vector<Arc<TimelineItem>>,
+        sieve: &sieve::Sieve,
+        waiting: &uploads::Waiting,
+    ) -> TimelineEvent {
+        let items: Vec<Arc<TimelineItem>> = items.iter().cloned().collect();
+        let mut messages = convert::messages(&items, &self.own, &self.readers, &mut self.converted);
+        self.calls.tell(&mut messages, caelum_core::now_ms());
+        waiting.mark(&items, &mut messages);
+        sieve.keep(&mut messages);
+        TimelineEvent::TimelineReset {
+            conversation: self.conversation.clone(),
+            messages,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rooms_that_can_not_send_wait_longer_each_time() {
+        let mut again = SendAgain::default();
+        let mut now = Instant::now();
+        let mut waits = Vec::new();
+        for _ in 0..7 {
+            again.failed(now);
+            // Another room fails too.
+            again.failed(now);
+            let at = again.at.take().unwrap();
+            waits.push((at - now).as_secs());
+            now = at;
+        }
+        assert_eq!(waits, [2, 4, 8, 16, 32, 60, 60]);
+        // It went well for a while.
+        now += Duration::from_secs(61);
+        again.failed(now);
+        assert_eq!(again.at.unwrap() - now, SEND_AGAIN.0);
+    }
+
+    #[test]
+    fn stored_sessions_of_both_kinds_load() {
+        // As saved before browser sign-in existed.
+        let password = r#"{"user_id":"@a:example.org","device_id":"DEV","access_token":"at","refresh_token":"rt"}"#;
+        let StoredSession::Matrix(session) = serde_json::from_str(password).unwrap() else {
+            panic!("a password session loads as one");
+        };
+        assert_eq!(session.meta.device_id.as_str(), "DEV");
+
+        let oauth = r#"{"client_id":"01CLIENT","user_id":"@a:example.org","device_id":"DEV","access_token":"at","refresh_token":"rt"}"#;
+        let loaded: StoredSession = serde_json::from_str(oauth).unwrap();
+        assert_eq!(loaded.user_id().as_str(), "@a:example.org");
+        let StoredSession::OAuth(session) = loaded else {
+            panic!("an OAuth session loads as one");
+        };
+        assert_eq!(session.client_id.as_str(), "01CLIENT");
+        assert_eq!(session.user.tokens.refresh_token.as_deref(), Some("rt"));
+        // And saves the same way.
+        let saved = serde_json::to_value(StoredSession::OAuth(session)).unwrap();
+        assert_eq!(
+            saved,
+            serde_json::from_str::<serde_json::Value>(oauth).unwrap()
+        );
+    }
+
+    fn request(user: &str, server: &str) -> LoginRequest {
+        LoginRequest {
+            protocol: Protocol::Matrix,
+            user: user.into(),
+            server: server.into(),
+            password: String::new(),
+            browser: false,
+            code: false,
+            qr: false,
+            register: false,
+            token: None,
+            email: None,
+            reset: None,
+        }
+    }
+
+    #[test]
+    fn server_comes_from_field_or_mxid() {
+        assert_eq!(
+            request_server(&request("alice", "example.org")).unwrap(),
+            "example.org"
+        );
+        assert_eq!(
+            request_server(&request("@bob:matrix.org", "")).unwrap(),
+            "matrix.org"
+        );
+        assert!(request_server(&request("carol", "")).is_err());
+    }
+}

@@ -1,0 +1,979 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
+
+//! What the UI asks backends to do.
+
+use crate::call::{CallDescription, CallId, CallKind, IceCandidate};
+use crate::model::*;
+
+/// Something the UI asks a backend to do.
+#[derive(Debug, Clone)]
+pub enum BackendCommand {
+    /// Opening, reading and filing conversations.
+    Conversation(ConversationCommand),
+    /// Sending messages, and acting on ones there are.
+    Message(MessageCommand),
+    /// Threads of replies to a message.
+    Thread(ThreadCommand),
+    /// Loading attachments, pictures and what links point at.
+    Media(MediaCommand),
+    /// Finding, making and managing group conversations.
+    Room(RoomCommand),
+    /// End-to-end encryption: turning it on, trust, verification and recovery.
+    Encryption(EncryptionCommand),
+    /// The user's account, its sessions and the people it knows.
+    Account(AccountCommand),
+    /// Voice and video calls.
+    Call(CallCommand),
+    /// Log out on the server and delete local data and secrets.
+    Logout,
+    /// Stop the task but keep the session for the next start.
+    Shutdown,
+    /// The app came to the front, or went to the background (on desktop,
+    /// its window lost focus). Meanwhile the server may hold back what is
+    /// not urgent, such as presence and typing; messages still come at
+    /// once.
+    SetInForeground(bool),
+    /// Have the server wake this device through this push endpoint when something notifies, or stop with `None`.
+    SetPush(Option<PushEndpoint>),
+    /// A push for this account arrived with this content while the app ran
+    /// in the background: notify what it is about.
+    Pushed(Vec<u8>),
+    /// The digits the device that scanned this one's sign-in code shows,
+    /// answering `SignInQr::EnterDigits`. Means nothing once signed in.
+    SignInDigits(u8),
+    /// Sign in as the device the account has here, after the server ended
+    /// its session but kept the device (`SessionEnd::DeviceKept`), or as a
+    /// new one after a backup was restored (`SessionEnd::NotSignedInYet`).
+    SignInAgain(LoginRequest),
+    /// Stop signing in again. The account waits as it did before.
+    CancelSignIn,
+}
+
+impl BackendCommand {
+    /// Whether it asks for a conversation that is new to the user, which
+    /// `RoomEvent::ConversationReady` or `NotReady` answers.
+    pub fn asks_for_conversation(&self) -> bool {
+        matches!(
+            self,
+            Self::Room(
+                RoomCommand::Join { .. }
+                    | RoomCommand::CreateRoom { .. }
+                    | RoomCommand::CreateSpace { .. }
+                    | RoomCommand::CreatePolicyList { .. }
+            ) | Self::Account(AccountCommand::AddContact(_))
+        )
+    }
+}
+
+crate::backend::groups!(BackendCommand {
+    Conversation(ConversationCommand),
+    Message(MessageCommand),
+    Thread(ThreadCommand),
+    Media(MediaCommand),
+    Room(RoomCommand),
+    Encryption(EncryptionCommand),
+    Account(AccountCommand),
+    Call(CallCommand),
+});
+
+/// Voice and video calls. The backend answers what it can with
+/// [`crate::CallEvent`]s, and says with `Ended` that a call is over, unless
+/// the UI ended it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CallCommand {
+    /// Call the people of a conversation, or join the call that goes on
+    /// there.
+    Start {
+        call: CallId,
+        conversation: ConversationId,
+        video: bool,
+        kind: CallKind,
+    },
+    /// Take an incoming call.
+    Accept(CallId),
+    Decline(CallId),
+    /// What this side offers, or answers to the other's offer.
+    Describe {
+        call: CallId,
+        description: CallDescription,
+    },
+    /// More addresses of this device.
+    Candidates {
+        call: CallId,
+        candidates: Vec<IceCandidate>,
+        /// There are no more.
+        last: bool,
+    },
+    /// Whether there is sound to hear and the camera is on now, and whether
+    /// the user shares a screen.
+    SetSending {
+        call: CallId,
+        sound: bool,
+        pictures: bool,
+        screen: bool,
+    },
+    /// Leave a call, or stop calling. `failed` says that no connection came
+    /// about, or that it broke.
+    HangUp {
+        call: CallId,
+        failed: bool,
+    },
+}
+
+/// Opening, reading and filing conversations.
+#[derive(Debug, Clone)]
+pub enum ConversationCommand {
+    /// Start live updates of a conversation's timeline.
+    OpenConversation(ConversationId),
+    /// Stop live updates; the backend may free resources.
+    CloseConversation(ConversationId),
+    LoadOlder(ConversationId),
+    /// Mark the conversation read, and its open thread if there is one.
+    MarkRead(ConversationId),
+    /// Mark what a notification was about read from the notification
+    /// itself: the conversation, or the thread `thread` starts, whether or
+    /// not it is open.
+    MarkNotificationRead {
+        conversation: ConversationId,
+        thread: Option<String>,
+    },
+    /// Answer a notification from the notification itself: send `body` to
+    /// the conversation, or in the thread `thread` starts, whether or not it
+    /// is open, and mark what it answers read.
+    ReplyToNotification {
+        conversation: ConversationId,
+        thread: Option<String>,
+        body: String,
+    },
+    /// Tell the conversation the user started or stopped typing.
+    SetTyping {
+        conversation: ConversationId,
+        typing: bool,
+    },
+    /// Messages in a conversation that contain `query`, ignoring case;
+    /// answered by `SearchResults`.
+    Search {
+        conversation: ConversationId,
+        query: String,
+    },
+    /// Go on with a search through older history than the device holds, back
+    /// to the start, until enough is found; answered by `SearchedFurther`s.
+    /// Another search ends it.
+    SearchFurther {
+        conversation: ConversationId,
+        query: String,
+        /// The ids of the messages already found.
+        known: Vec<String>,
+    },
+    /// Stop a `SearchFurther`.
+    StopSearch(ConversationId),
+    /// Look for the message a link is to, by its event ID (Matrix); answered
+    /// by `MessageFound`.
+    FindMessage {
+        conversation: ConversationId,
+        message: String,
+    },
+    /// Show the messages of a conversation, or of its open thread, from a
+    /// time on, in place of its newest, which its timeline still gets;
+    /// answered by `PastReset`s or `PastFailed`. Only where
+    /// [`Capabilities::finds_dates`](crate::Capabilities::finds_dates).
+    OpenPast {
+        conversation: ConversationId,
+        thread: Option<String>,
+        from_ms: i64,
+    },
+    /// Load more of the messages `OpenPast` showed, older or newer ones;
+    /// answered by `PastPage`.
+    LoadPast {
+        conversation: ConversationId,
+        thread: Option<String>,
+        older: bool,
+    },
+    /// Back to the newest messages.
+    ClosePast {
+        conversation: ConversationId,
+        thread: Option<String>,
+    },
+    /// Choose what in a conversation notifies the user.
+    SetNotify {
+        conversation: ConversationId,
+        level: NotifyLevel,
+    },
+    /// Mark a conversation unread to come back to it, or clear the mark.
+    SetMarkedUnread {
+        conversation: ConversationId,
+        unread: bool,
+    },
+    /// Choose whether pictures show by themselves in a conversation, or let
+    /// the account's `MediaPreviews` decide again.
+    SetShowPictures {
+        conversation: ConversationId,
+        show: Option<ShowPictures>,
+    },
+    /// Put a conversation in a group, or take it out.
+    SetTag {
+        conversation: ConversationId,
+        tag: ConversationTag,
+        on: bool,
+    },
+    /// Leave a group conversation. The server need not keep it for the user
+    /// (where
+    /// [`Capabilities::forgets_left_rooms`](crate::Capabilities::forgets_left_rooms)).
+    LeaveConversation {
+        conversation: ConversationId,
+        /// What those who stay are told.
+        reason: Option<String>,
+    },
+    /// Join a conversation the user was invited to, or decline.
+    AnswerInvite {
+        conversation: ConversationId,
+        accept: bool,
+    },
+}
+
+/// Sending messages, and acting on ones there are.
+#[derive(Debug, Clone)]
+pub enum MessageCommand {
+    SendText {
+        conversation: ConversationId,
+        body: String,
+        /// Id of the message this one replies to.
+        reply_to: Option<String>,
+        /// Members the text mentions by name, to notify them
+        /// (`m.mentions`).
+        mentions: Vec<Member>,
+        /// The open thread to send it in: its first message's id.
+        thread: Option<String>,
+        /// The link in it whose preview goes along, as fetched for the draft
+        /// ([`PreviewSource::Draft`]). The message waits a few seconds for
+        /// one that is still being fetched, then goes without.
+        preview: Option<String>,
+    },
+    /// Ask what an edited message said before, by its event ID; answered by
+    /// `Revisions`. Only where
+    /// [`Capabilities::edit_history`](crate::Capabilities::edit_history).
+    ListRevisions {
+        conversation: ConversationId,
+        event_id: String,
+    },
+    /// Upload a file and send it as a message.
+    SendFile {
+        conversation: ConversationId,
+        path: std::path::PathBuf,
+        /// Text that belongs to the file, or nothing.
+        caption: String,
+        /// Those who get it see it only once they ask to (where
+        /// [`Capabilities::hides_files`](crate::Capabilities::hides_files)),
+        /// and why: empty without a reason.
+        spoiler: Option<String>,
+        /// As for `SendText`: about the caption.
+        reply_to: Option<String>,
+        mentions: Vec<Member>,
+        /// As for `SendText`.
+        thread: Option<String>,
+    },
+    /// Upload files and send them as one message (where
+    /// [`Capabilities::galleries`](crate::Capabilities::galleries)). The rest
+    /// is as for `SendFile`, for all of them.
+    SendFiles {
+        conversation: ConversationId,
+        paths: Vec<std::path::PathBuf>,
+        caption: String,
+        spoiler: Option<String>,
+        reply_to: Option<String>,
+        mentions: Vec<Member>,
+        thread: Option<String>,
+    },
+    /// Upload a recorded voice message and send it, with how long it lasts
+    /// and its waveform (values up to [`WAVEFORM_MAX`]).
+    SendVoice {
+        conversation: ConversationId,
+        path: std::path::PathBuf,
+        duration_ms: u64,
+        waveform: Vec<u16>,
+        /// As for `SendText`.
+        thread: Option<String>,
+    },
+    /// Send a sticker from one of the conversation's image packs.
+    SendSticker {
+        conversation: ConversationId,
+        /// The pack's id and the sticker's shortcode in it.
+        pack: String,
+        shortcode: String,
+        reply_to: Option<String>,
+        /// As for `SendText`.
+        thread: Option<String>,
+    },
+    /// Add the user's reaction `key` to a message, or remove it if present.
+    ToggleReaction {
+        conversation: ConversationId,
+        message_id: String,
+        key: String,
+    },
+    /// Replace the text of an own message.
+    EditMessage {
+        conversation: ConversationId,
+        message_id: String,
+        body: String,
+    },
+    /// Delete a message for everyone: an own one, or someone else's where
+    /// `RoomSettings::can_delete_others` lets the user, which everyone in
+    /// the room can be told the reason of.
+    DeleteMessage {
+        conversation: ConversationId,
+        message_id: String,
+        reason: Option<String>,
+    },
+    /// Try again to send a message that failed (where
+    /// [`Features::resends`](crate::Features::resends)).
+    ResendMessage {
+        conversation: ConversationId,
+        message_id: String,
+    },
+    /// Send a copy of a message, its text or its attachment, to another
+    /// conversation of the same account. It goes as the user's own new
+    /// message, without the reply, thread or mentions of the original.
+    Forward {
+        conversation: ConversationId,
+        message_id: String,
+        to: ConversationId,
+    },
+    /// Start a poll (Matrix, MSC3381).
+    CreatePoll {
+        conversation: ConversationId,
+        poll: NewPoll,
+        /// As for `SendText`.
+        thread: Option<String>,
+    },
+    /// Change a poll the user started, which nobody voted in yet (Matrix).
+    EditPoll {
+        conversation: ConversationId,
+        message_id: String,
+        poll: NewPoll,
+    },
+    /// Have the server send a text at a later time (Matrix, MSC4140), where
+    /// `TimelineEvent::Scheduled` came; answered by
+    /// `TimelineEvent::ScheduleAnswer`. The rest is as for `SendText`.
+    ScheduleText {
+        conversation: ConversationId,
+        body: String,
+        reply_to: Option<String>,
+        mentions: Vec<Member>,
+        thread: Option<String>,
+        /// When, in milliseconds since the epoch.
+        at_ms: i64,
+    },
+    /// Send a scheduled message now, by its [id](crate::ScheduledMessage).
+    SendScheduled(String),
+    /// Do not send a scheduled message.
+    CancelScheduled(String),
+    /// Share a place.
+    SendLocation {
+        conversation: ConversationId,
+        location: crate::Location,
+        /// It is where the user is now, not some other place.
+        own: bool,
+        /// As for `SendText`.
+        thread: Option<String>,
+    },
+    /// Share where the user is, as they move, for so long (Matrix). It goes
+    /// on over a restart of the app.
+    StartLiveLocation {
+        conversation: ConversationId,
+        duration_ms: u64,
+    },
+    /// Stop that early.
+    StopLiveLocation(ConversationId),
+    /// Vote in a poll, replacing the user's earlier vote (Matrix).
+    VotePoll {
+        conversation: ConversationId,
+        message_id: String,
+        /// The ids of the answers chosen.
+        answers: Vec<String>,
+    },
+    /// End a poll the user started (Matrix).
+    EndPoll {
+        conversation: ConversationId,
+        message_id: String,
+    },
+}
+
+/// Threads of replies to a message.
+#[derive(Debug, Clone)]
+pub enum ThreadCommand {
+    /// Start or paginate the thread list of the open room.
+    ListThreads {
+        conversation: ConversationId,
+        more: bool,
+    },
+    CloseThreadList(ConversationId),
+    /// Show the thread a message starts, or would start, answered by
+    /// `ThreadReset`. A conversation has one thread open at a time;
+    /// commands about one of its messages also find them there.
+    OpenThread {
+        conversation: ConversationId,
+        /// The event ID of the thread root, even outside the loaded
+        /// timeline.
+        root: String,
+    },
+    CloseThread(ConversationId),
+    /// Get notified of replies in the open thread, or no longer; answered
+    /// by `ThreadFollowed`.
+    FollowThread {
+        conversation: ConversationId,
+        root: String,
+        follow: bool,
+    },
+    /// Load earlier replies of the open thread, answered by
+    /// `ThreadExhausted` once its first message is there.
+    LoadOlderInThread(ConversationId),
+}
+
+/// Loading attachments, pictures and what links point at.
+#[derive(Debug, Clone)]
+pub enum MediaCommand {
+    /// Load a message's attachment, answered by `Media`. With `thumbnail`,
+    /// a smaller version will do if the protocol offers one.
+    FetchMedia {
+        conversation: ConversationId,
+        message_id: String,
+        thumbnail: bool,
+    },
+    /// Download a message's attachment to a file. With `early`, its start
+    /// is wanted before the rest is here, and `Arriving` hands it over if
+    /// it can be used unchecked.
+    SaveMedia {
+        conversation: ConversationId,
+        message_id: String,
+        path: std::path::PathBuf,
+        early: bool,
+    },
+    /// Load a picture: a conversation's, a sender's or the account's own,
+    /// by its key; answered by `Avatar`.
+    FetchAvatar(String),
+    /// Download the whole of such a picture to a file; answered as
+    /// `SaveMedia`.
+    SaveAvatar {
+        key: String,
+        path: std::path::PathBuf,
+    },
+    /// Load a custom emoji or sticker by its key, whole rather than cropped
+    /// to a square; answered by `Avatar`.
+    FetchImage(String),
+    /// Load a picture among a message's text by its key, larger than those;
+    /// answered by `Avatar`.
+    FetchPicture(String),
+    /// What a link in a message of the conversation points at, answered
+    /// by `LinkPreview`. Without `asked`, the backend answers `AskFirst`
+    /// where fetching it would tell someone not trusted about the user. With
+    /// `gifs`, a link to a GIF or WebP picture loads as a file sent there
+    /// would all the same.
+    FetchLinkPreview {
+        conversation: ConversationId,
+        url: String,
+        source: PreviewSource,
+        asked: bool,
+        gifs: bool,
+    },
+    /// The custom emoji and stickers that can be used in a conversation;
+    /// answered by `ImagePacks`.
+    ListImagePacks(ConversationId),
+    /// Make a pack of these pictures; answered by `ImagePacks`, as are the
+    /// next one. The pack belongs to the conversation.
+    CreatePack {
+        conversation: ConversationId,
+        name: String,
+        pictures: Vec<std::path::PathBuf>,
+    },
+    /// Change a pack of the conversation, by its id.
+    ChangePack {
+        conversation: ConversationId,
+        pack: String,
+        change: PackChange,
+    },
+}
+
+/// Finding, making and managing group conversations.
+#[derive(Debug, Clone)]
+pub enum RoomCommand {
+    /// Join a room, by its id or alias.
+    Join {
+        target: String,
+        /// Servers to reach it through (Matrix).
+        via: Vec<String>,
+        /// What its members are told if it takes requests to join (Matrix).
+        reason: Option<String>,
+    },
+    /// What there is to know about a room before joining it, by its id or
+    /// alias; answered by `RoomPreview`. Only where
+    /// [`Capabilities::room_previews`](crate::Capabilities::room_previews).
+    PreviewRoom {
+        target: String,
+        /// Servers to reach it through.
+        via: Vec<String>,
+    },
+    /// Show the messages of a room, as `RoomPreview` gave it, that anyone may
+    /// read, without joining it; answered by `ConversationReady`, with the
+    /// room as one the user [visits](crate::Conversation::visit). It ends when
+    /// the conversation closes.
+    Visit(Box<RoomPreview>),
+    /// Create a group chat and invite people to it; answered by
+    /// `ConversationReady` once it is set up. A `private` one is for its
+    /// members only, and encrypted.
+    CreateRoom {
+        name: String,
+        private: bool,
+        invite: Vec<String>,
+        /// The space to list it in, whose members may join a private one
+        /// without an invitation (Matrix).
+        space: Option<ConversationId>,
+    },
+    /// Create a space, a group of rooms, and invite people to it; answered
+    /// by `ConversationReady` (Matrix). Anyone who knows its address may
+    /// join one that is not `private`.
+    CreateSpace {
+        name: String,
+        private: bool,
+        invite: Vec<String>,
+        /// The space to list it in, whose members may join a private one
+        /// without an invitation.
+        space: Option<ConversationId>,
+    },
+    /// List a room the user joined in a space, or take a room out of it
+    /// (Matrix).
+    SetInSpace {
+        space: ConversationId,
+        room: ConversationId,
+        listed: bool,
+    },
+    /// Move a room in a space's list to right after another, or to its
+    /// start, for all who see the space (Matrix).
+    MoveInSpace {
+        space: ConversationId,
+        room: ConversationId,
+        after: Option<ConversationId>,
+    },
+    /// Move one of the user's own top-level spaces to right after another,
+    /// or to the start, on all their devices (Matrix). The new order comes
+    /// with [`RoomEvent::Spaces`](crate::RoomEvent::Spaces).
+    MoveSpace {
+        space: ConversationId,
+        after: Option<ConversationId>,
+    },
+    /// Suggest one of a space's rooms to its members, or no longer
+    /// (Matrix).
+    SetSuggested {
+        space: ConversationId,
+        room: ConversationId,
+        suggested: bool,
+    },
+    /// List the rooms of a space the user joined, or load more of them;
+    /// answered by `SpaceRooms`. `Join` joins one (Matrix).
+    ListSpaceRooms { space: ConversationId, more: bool },
+    /// List the rooms in a server's public directory, or load more of
+    /// them; answered by `PublicRooms`. `Join` joins one.
+    ListPublicRooms {
+        server: Option<String>,
+        query: String,
+        /// Which of them, where the server has more than its own.
+        network: DirectoryNetwork,
+        more: bool,
+    },
+    /// Members of a group conversation whose name or address contains
+    /// `query`, ignoring case, to mention one; answered by `MemberMatches`.
+    FindMembers {
+        conversation: ConversationId,
+        query: String,
+    },
+    /// Everyone in a group conversation, for its details; answered by
+    /// `Members`.
+    ListMembers(ConversationId),
+    /// Invite someone to a group conversation, by address.
+    Invite {
+        conversation: ConversationId,
+        address: String,
+        /// What they are told along with it.
+        reason: Option<String>,
+    },
+    /// Rename a room.
+    Rename {
+        conversation: ConversationId,
+        name: String,
+    },
+    /// Set a room's topic; empty clears it.
+    SetTopic {
+        conversation: ConversationId,
+        topic: String,
+    },
+    /// Set a room's picture from an image file, or remove it with `None`.
+    SetRoomAvatar {
+        conversation: ConversationId,
+        path: Option<std::path::PathBuf>,
+    },
+    /// A room's settings that come as a form; answered by
+    /// `SettingsForm`. Only where the room's details say `can_configure`.
+    FetchSettingsForm(ConversationId),
+    /// Change some of those settings, given by name with their values: a
+    /// switch takes `1` or `0`. Answered by `SettingsSaved`.
+    SaveSettingsForm {
+        conversation: ConversationId,
+        changes: Vec<(String, Vec<String>)>,
+    },
+    /// Create a room with a [list](crate::PolicyList) of people, servers and
+    /// rooms to keep away from, which only the user writes to, and follow it;
+    /// answered by `ConversationReady` (Matrix).
+    CreatePolicyList { name: String },
+    /// Everything the list in a room bans; answered by `PolicyRules`
+    /// (Matrix).
+    FetchPolicyRules(ConversationId),
+    /// Add a rule to the list in a room, or give the one about the same a new
+    /// reason; answered by `PolicyRules`, with all of them (Matrix).
+    AddPolicyRule {
+        conversation: ConversationId,
+        rule: crate::PolicyRule,
+    },
+    /// Take back the rules about someone or something, as `PolicyRules` gave
+    /// it; answered the same way.
+    RemovePolicyRule {
+        conversation: ConversationId,
+        entity: String,
+    },
+    /// Pin a message in its room, or unpin it (Matrix event ID).
+    SetPinned {
+        conversation: ConversationId,
+        event_id: String,
+        pinned: bool,
+    },
+    /// Remove someone from a room. They may join again.
+    Kick {
+        conversation: ConversationId,
+        user: String,
+        reason: Option<String>,
+    },
+    /// Remove someone from a room and keep them out.
+    Ban {
+        conversation: ConversationId,
+        user: String,
+        reason: Option<String>,
+    },
+    Unban {
+        conversation: ConversationId,
+        user: String,
+    },
+    /// Give someone a power level in a room.
+    SetPowerLevel {
+        conversation: ConversationId,
+        user: String,
+        level: i64,
+    },
+    SetJoinRule {
+        conversation: ConversationId,
+        rule: JoinRule,
+        /// The spaces whose members may join, for the rules that go by
+        /// them.
+        spaces: Vec<ConversationId>,
+    },
+    SetHistoryVisibility {
+        conversation: ConversationId,
+        visibility: HistoryVisibility,
+    },
+    /// List a room in the homeserver's public directory, or take it out.
+    SetPublished {
+        conversation: ConversationId,
+        published: bool,
+    },
+    /// Make an address for a room, such as `#room:example.org`. The first
+    /// becomes its main address.
+    AddAlias {
+        conversation: ConversationId,
+        alias: String,
+    },
+    RemoveAlias {
+        conversation: ConversationId,
+        alias: String,
+    },
+    /// Make one of a room's addresses its main one.
+    SetMainAlias {
+        conversation: ConversationId,
+        alias: String,
+    },
+    /// Have servers delete a room's messages once they are this many
+    /// milliseconds old, or keep them for as long as they like (Matrix).
+    SetMessageLifetime {
+        conversation: ConversationId,
+        max_ms: Option<u64>,
+    },
+    /// Have a server check what people send in a room before the others get
+    /// it, or none.
+    SetPolicyServer {
+        conversation: ConversationId,
+        server: Option<String>,
+    },
+    /// Replace a room with a new one on the server's preferred room
+    /// version; answered by `ConversationReady` for the new room.
+    UpgradeRoom(ConversationId),
+    /// Go to the room that replaced this one, joining it if need be;
+    /// answered by `ConversationReady`.
+    OpenSuccessor(ConversationId),
+}
+
+/// End-to-end encryption: turning it on, trust, verification and recovery.
+#[derive(Debug, Clone)]
+pub enum EncryptionCommand {
+    /// Turn on end-to-end encryption of a room, for good.
+    EnableEncryption(ConversationId),
+    /// Verify another person by comparing emojis, from a direct chat with
+    /// them (Matrix user ID).
+    VerifyUser(String),
+    /// Accept that a person verified earlier changed their identity, and
+    /// treat them as unverified (Matrix user ID).
+    WithdrawVerification(String),
+    /// Accept that a person's identity changed, when they were not
+    /// verified (Matrix user ID).
+    AcceptIdentity(String),
+    /// Unlock secret storage with a recovery key or passphrase, which also
+    /// verifies this device (Matrix).
+    Recover(String),
+    /// Set up recovery; answered by `RecoveryKey` or `RecoveryFailed`. The
+    /// passphrase, if any, unlocks what the key does (Matrix).
+    EnableRecovery { passphrase: Option<String> },
+    /// Make a new recovery key for a lost one; answered by `RecoveryKey`,
+    /// `ResetNeeds` (then send this again, with the password if asked) or
+    /// `RecoveryFailed`. On a verified device only the key changes; on an
+    /// unverified one the user's whole encryption identity is reset, and
+    /// messages only the old one could read are lost. The passphrase is as
+    /// for `EnableRecovery`, and counts when the reset starts (Matrix).
+    ResetRecovery {
+        password: Option<String>,
+        passphrase: Option<String>,
+    },
+    /// Have the server hold a locked device that takes the keys of messages
+    /// while the user is signed out everywhere, so that a device can read them
+    /// later (Matrix). Takes the recovery key or passphrase; answered by
+    /// `KeysWhileAway`.
+    TakeKeysWhileAway { recovery_key: String },
+    /// Remove that device, for good; answered by `KeysWhileAway`.
+    StopKeysWhileAway,
+    /// Save the keys of every encrypted message this device can read to a
+    /// file that a passphrase protects; answered by `KeysExported` (where
+    /// [`Capabilities::key_files`](crate::Capabilities::key_files)).
+    ExportKeys {
+        path: std::path::PathBuf,
+        passphrase: String,
+    },
+    /// Read such a file; answered by `KeysImported`.
+    ImportKeys {
+        path: std::path::PathBuf,
+        passphrase: String,
+    },
+    /// Ask the user's other devices to verify this one (Matrix).
+    StartVerification,
+    /// Accept an incoming verification request (Matrix).
+    AcceptVerification,
+    /// The user compared the emojis, or checked the other device after it
+    /// scanned the QR code: `true` if they match (Matrix).
+    ConfirmVerification(bool),
+    /// Compare emojis instead of scanning the QR code (Matrix).
+    VerifyWithEmojis,
+    /// The QR code the other side of the verification shows, as this
+    /// device's camera read it (Matrix).
+    ScannedQr(Vec<u8>),
+    /// Show or go by a sign-in code, check the digits, or continue after
+    /// browser consent.
+    GrantLogin(GrantAction),
+    /// Decline or abandon the current verification (Matrix).
+    CancelVerification,
+}
+
+/// The user's account, its sessions and the people it knows.
+#[derive(Debug, Clone)]
+pub enum AccountCommand {
+    /// Start a direct chat with a user, reusing one there is.
+    AddContact(String),
+    /// Look people up in the user directory; answered by `UserMatches`.
+    SearchUsers(String),
+    /// The rooms the user shares with a person (Matrix user ID); answered
+    /// by `MutualRooms`.
+    ListMutualRooms(String),
+    /// How available a person is (Matrix user ID), and what they say they are
+    /// up to; answered by `PersonPresence`.
+    LookUpPresence(String),
+    /// What the user is told as an administrator of the server about someone
+    /// else's account on it (Matrix); answered by `ServerAccount`, if there
+    /// is anything.
+    LookUpServerAccount(String),
+    /// Suspend someone's account on the user's server, or lift that
+    /// (Matrix); answered likewise.
+    SetSuspended {
+        user: String,
+        suspended: bool,
+    },
+    /// Lock someone's account on the user's server, or unlock it (Matrix);
+    /// answered likewise.
+    SetLocked {
+        user: String,
+        locked: bool,
+    },
+    /// Stop or start seeing someone's messages and invitations.
+    SetIgnored {
+        user: String,
+        ignored: bool,
+    },
+    /// Tell the server's administrators about a message, room or user.
+    Report {
+        target: ReportTarget,
+        reason: String,
+    },
+    /// Change the name the account shows to others; answered by `OwnName`.
+    SetDisplayName(String),
+    /// Set the account's picture from an image file, or remove it with
+    /// `None`; answered by `OwnAvatar`.
+    SetOwnAvatar(Option<std::path::PathBuf>),
+    /// Set the user's availability and status message.
+    SetPresence(OwnPresence),
+    /// Show this device's time zone in the user's profile, or none (Matrix);
+    /// answered by `TimeZone`.
+    ShareTimeZone(bool),
+    /// Change what the user's profile says about them (Matrix); answered by
+    /// `About`.
+    SetAbout(crate::About),
+    /// Say in the user's profile when they are in a call on this device, or
+    /// not (Matrix); answered by `SharesCalls`.
+    ShareCalls(bool),
+    /// Let people see how available the user is, or not, or leave them to
+    /// what else the user chose (Matrix); answered by `PresenceSharing`.
+    SharePresence {
+        with: PresenceAudience,
+        share: Option<bool>,
+    },
+    /// The user picked an emoji, which their other devices offer among the
+    /// recent ones too (where
+    /// [`Capabilities::shares_recent_emoji`](crate::Capabilities::shares_recent_emoji));
+    /// answered by `RecentEmoji`.
+    UsedEmoji(String),
+    /// Keep read receipts to the user's own devices, or show them to all.
+    SetPrivateReceipts(bool),
+    /// Load the whole history of all rooms in the background to search it,
+    /// or only the last months (where [`Capabilities::loads_history`](crate::Capabilities::loads_history));
+    /// answered by `LoadsHistory`.
+    SetLoadsHistory(bool),
+    /// Send the keys of encrypted messages only to devices their owners
+    /// verified, or to all (where
+    /// [`Capabilities::device_exclusion`](crate::Capabilities::device_exclusion));
+    /// answered by `VerifiedOnly`.
+    SetVerifiedOnly(bool),
+    /// Refuse the invitations of everyone, or take them again; answered by
+    /// `InviteRules`.
+    RefuseAllInvites(bool),
+    /// Block the invitations of a person or a server, always take them, or
+    /// treat them as all others; answered by `InviteRules`.
+    FilterInvites {
+        from: String,
+        filter: Option<InviteFilter>,
+    },
+    /// Follow a [list](crate::PolicyList) of people, servers and rooms to
+    /// keep away from, by the address of its room, which the user joins; or
+    /// no longer follow it. Answered by `PolicyLists`.
+    FollowPolicyList {
+        list: String,
+        follow: bool,
+    },
+    /// Whether to tell of those that the followed lists ban in rooms the user
+    /// may ban them from; answered by `ListedPeople`.
+    TellOfListedPeople(bool),
+    /// Ban people from the rooms named with them, for the reason their list
+    /// gives, once the user confirmed it.
+    BanListedPeople(Vec<ListedPerson>),
+    /// No longer tell of someone, by address, whom a list bans.
+    SpareListedPerson(String),
+    /// Tell of those again whom the user decided to leave alone.
+    ForgetSparedPeople,
+    /// Choose which pictures show before the user asks for them; answered by
+    /// `MediaPreviews`.
+    SetMediaPreviews(MediaPreviews),
+    /// Set what notifies the user in conversations without a level of
+    /// their own: those of two people if `direct`, else larger rooms. The
+    /// level is every message or mentions only; answered by
+    /// `NotifyDefaults`.
+    SetNotifyDefault {
+        direct: bool,
+        level: NotifyLevel,
+    },
+    /// Have a word notify the user, or no longer; answered by
+    /// `NotifyDefaults`.
+    SetKeyword {
+        keyword: String,
+        on: bool,
+    },
+    /// Set how something notifies the user; answered by `NotifyDefaults`.
+    SetAlert {
+        about: crate::NotifyAbout,
+        alert: crate::Alert,
+    },
+    /// Set what of someone's messages notifies the user where a
+    /// conversation has no level of its own: every message, mentions only,
+    /// or as for everyone (`Default`); answered by `NotifyDefaults`.
+    SetPersonLevel {
+        user: String,
+        level: NotifyLevel,
+    },
+    /// Turn a rule that another app made on or off, or remove it with
+    /// `None`; answered by `NotifyDefaults`.
+    ChangeRule {
+        id: String,
+        on: Option<bool>,
+    },
+    /// Have nothing notify the user, or what the settings say again;
+    /// answered by `NotifyDefaults`.
+    SetAllNotificationsOff(bool),
+    /// Share this account's preference across its devices.
+    SetPauseMobile(bool),
+    /// Recent input in the desktop app, in Unix milliseconds.
+    DesktopActivity(i64),
+    /// Ask whom to turn to about the account's server; answered by `Support`
+    /// if it says anything (where
+    /// [`Capabilities::support_contacts`](crate::Capabilities::support_contacts)).
+    FindSupport,
+    /// List the addresses linked to the account; answered by `Addresses`
+    /// (where [`Capabilities::linked_addresses`](crate::Capabilities::linked_addresses),
+    /// as are the next four).
+    ListAddresses,
+    /// Link an address to the account; answered by `AddressStep`.
+    AddAddress(LinkedAddress),
+    /// The user confirmed the message sent to the address, with the code in
+    /// it if it asks for one.
+    ConfirmAddress {
+        code: Option<String>,
+        password: String,
+    },
+    /// Give up linking an address.
+    CancelAddress,
+    RemoveAddress(LinkedAddress),
+    /// List the account's sessions; answered by `Devices`.
+    ListDevices,
+    RenameDevice {
+        device: String,
+        name: String,
+    },
+    /// Sign other sessions out; may be answered by `SignOutNeeds`, then
+    /// `Devices`.
+    SignOutDevices {
+        devices: Vec<String>,
+        password: Option<String>,
+    },
+    /// End all sessions of the account, this one too, which then logs out.
+    SignOutEverywhere,
+    /// Change the account's password; answered by `PasswordChanged`, or
+    /// by `OpenPage` for an account managed on its server's page.
+    ChangePassword {
+        current: String,
+        new: String,
+    },
+    /// Close the account on its server for good, which then logs out;
+    /// answered by `DeleteFailed` if it could not, or by `OpenPage` for an
+    /// account managed on its server's page.
+    DeleteAccount {
+        password: String,
+    },
+}

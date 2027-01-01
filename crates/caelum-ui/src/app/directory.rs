@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
+
+//! A homeserver's public rooms, on a page: its room directory, to find
+//! rooms by name or topic, on the account's server or another, and join.
+
+use gpui::{
+    Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
+};
+
+use caelum_core::{DirectoryNetwork, Network};
+
+use super::page::{RoomsPage, member_count};
+use super::{CaelumApp, choice_chip};
+use crate::icons::{Icon, icon};
+use crate::layout::chip_row;
+use crate::motion::HoverFadeExt as _;
+use crate::state::{Account, Directory};
+use crate::theme::{Palette, Type as _};
+use crate::widgets::{ButtonKind, Face, avatar_or_image, button, target_size, text_field};
+use crate::zoom::px;
+
+impl CaelumApp {
+    /// Opens the directory of the account's own server.
+    pub(super) fn open_directory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_add_box(cx);
+        self.leave_timeline(window, cx);
+        self.open = Default::default();
+        let server = self
+            .chat
+            .read(cx)
+            .active()
+            .map(|a| a.server().to_owned())
+            .unwrap_or_default();
+        for input in [&self.rooms.directory_query, &self.rooms.directory_server] {
+            input.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        self.rooms.directory_server.update(cx, |input, cx| {
+            input.set_placeholder(server.clone(), window, cx);
+        });
+        self.rooms
+            .directory_query
+            .update(cx, |input, cx| input.focus(window, cx));
+        self.chat.update(cx, |chat, cx| {
+            chat.browse_directory(None, String::new(), Default::default(), cx)
+        });
+    }
+
+    pub(super) fn directory_page(
+        &self,
+        account: &Account,
+        directory: &Directory,
+        palette: &Palette,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> RoomsPage {
+        let hover = palette.accent;
+        let previews = account.protocol.capabilities().room_previews;
+        let rows = directory
+            .rooms
+            .iter()
+            .enumerate()
+            .map(|(ix, room)| {
+                let id = room.id.clone();
+                // Its address joins through any server that knows it; its
+                // ID through the directory's server.
+                let target = room.alias.clone().unwrap_or_else(|| room.id.0.clone());
+                // Joined since the directory was listed counts too.
+                let joined = room.joined
+                    || account
+                        .conversations
+                        .get(&room.id)
+                        .is_some_and(|c| c.invite.is_none() && c.visit.is_none());
+                let detail = [
+                    room.alias.clone(),
+                    (room.members > 0).then(|| member_count(room.members).to_string()),
+                    room.topic.clone(),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" · ");
+                div()
+                    .id(("directory-room", ix))
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_4()
+                    .py_2()
+                    // One height, with a button to join or without.
+                    .min_h(target_size(36.) + px(17.))
+                    .border_b_1()
+                    .border_color(palette.border)
+                    .hover_fade(
+                        gpui::transparent_black(),
+                        if joined || previews {
+                            hover
+                        } else {
+                            gpui::transparent_black()
+                        },
+                    )
+                    .when(joined, |d| {
+                        let id = id.clone();
+                        d.cursor_pointer().on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.open_conversation(id.clone(), cx)
+                            }),
+                        )
+                    })
+                    .when(!joined && previews, |d| {
+                        let target = target.clone();
+                        d.cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let target = target.clone();
+                                this.chat.update(cx, |chat, cx| chat.look_at(target, cx));
+                            }))
+                    })
+                    .child(avatar_or_image(
+                        account.avatar_image(room.avatar.as_deref()),
+                        Face::Room(&room.id.0),
+                        &room.name,
+                        36.,
+                        palette,
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .t_name()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .child(room.name.clone()),
+                                    )
+                                    .when(room.space, |d| {
+                                        d.child(icon(Icon::Layers, 12., palette.muted_foreground))
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .t_small()
+                                    .text_color(palette.muted_foreground)
+                                    .child(detail),
+                            ),
+                    )
+                    .child(if joined {
+                        div()
+                            .flex_none()
+                            .t_meta()
+                            .text_color(palette.muted_foreground)
+                            .child("Joined")
+                            .into_any_element()
+                    } else {
+                        button(
+                            gpui::ElementId::Name(format!("directory-join-{}", room.id).into()),
+                            "Join",
+                            ButtonKind::Secondary,
+                            palette,
+                            cx.listener(move |this, _, _, cx| {
+                                let target = target.clone();
+                                this.chat.update(cx, |chat, _| chat.join(target));
+                            }),
+                        )
+                        .flex_none()
+                        .into_any_element()
+                    })
+                    .into_any_element()
+            })
+            .collect::<Vec<_>>();
+        let whose = directory
+            .server
+            .clone()
+            .unwrap_or_else(|| account.server().to_owned());
+        let field = |id: &'static str, label: String, input| {
+            div()
+                .flex_1()
+                .min_w(px(200.))
+                .child(text_field(id, label, input, palette, window, cx))
+        };
+        // The networks of the account's own server, to choose from.
+        let networks: &[Network] = match directory.server {
+            Some(_) => &[],
+            None => &account.networks,
+        };
+        let network = match &directory.network {
+            DirectoryNetwork::Bridged(id) => networks.iter().find(|network| network.id == *id),
+            _ => None,
+        };
+        let example = network.and_then(|network| network.example.as_deref());
+        let choices = (!networks.is_empty()).then(|| {
+            let bridged = networks.iter().map(|network| {
+                let id = DirectoryNetwork::Bridged(network.id.clone());
+                (network.name.clone(), id)
+            });
+            let choices = [("This server’s".to_owned(), DirectoryNetwork::Own)]
+                .into_iter()
+                .chain(bridged)
+                .chain([("All".to_owned(), DirectoryNetwork::All)]);
+            chip_row()
+                .w_full()
+                .children(choices.enumerate().map(|(ix, (name, network))| {
+                    let on = directory.network == network;
+                    choice_chip(format!("directory-network-{ix}"), name, None, on, palette)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.choose_network(network.clone(), cx);
+                        }))
+                }))
+        });
+        // Side by side where there is room for it.
+        let top = div()
+            .flex()
+            .flex_wrap()
+            .items_end()
+            .gap_2()
+            .px_4()
+            .py_4()
+            .border_b_1()
+            .border_color(palette.border)
+            .child(field(
+                "directory-query",
+                match example {
+                    Some(example) => format!("Name or topic, or a whole name such as {example}"),
+                    None => "Name or topic".into(),
+                },
+                &self.rooms.directory_query,
+            ))
+            .child(field(
+                "directory-server",
+                "Server".into(),
+                &self.rooms.directory_server,
+            ))
+            .child(
+                button(
+                    "directory-search",
+                    "Search",
+                    ButtonKind::Primary,
+                    palette,
+                    cx.listener(|this, _, _, cx| this.search_directory(cx)),
+                )
+                .flex_none(),
+            )
+            .children(choices);
+        RoomsPage {
+            title: match network {
+                Some(network) => format!("Public rooms of {} on {whose}", network.name),
+                None => format!("Public rooms on {whose}"),
+            },
+            actions: Vec::new(),
+            top,
+            rows,
+            loading: directory.loading,
+            error: directory.error.clone(),
+            nothing: match (directory.query.is_empty(), network, example) {
+                (true, Some(network), Some(example)) => format!(
+                    "This server lists no public rooms of {} yet. Search for the whole name of \
+                     one, such as {example}, to join it.",
+                    network.name
+                ),
+                (true, ..) => "This server lists no public rooms.".to_owned(),
+                (false, ..) => "No public room matches.".to_owned(),
+            },
+            more: directory.more,
+        }
+    }
+}

@@ -1,0 +1,126 @@
+{
+  "gpui-mobile": {
+    "git": "https://github.com/itsbalamurali/gpui-mobile",
+    "rev": "247d46235e3f5b09db8ef69c216d5ce3b354ce4e",
+    "omit": [
+      "*.md",
+      ".*",
+      "example",
+      "screenshots",
+      "src/ios",
+      "src/components",
+      "src/packages/*"
+    ],
+    "keep": [
+      "src/packages/mod.rs",
+      "src/packages/clipboard"
+    ],
+    "test": {
+      "args": ["--no-default-features", "--features", "clipboard"]
+    }
+  },
+  "gpui_platform_apple": {
+    "version": "0.3.0",
+    "sha256": "40c66e5c761edd470af0006b280667165bc660767e4baf1f426eed6315ee7c52",
+    "omit": [
+      ".cargo_vcs_info.json",
+      "Cargo.toml.orig",
+      "Cargo.lock"
+    ],
+    "test": {
+      "skip": "they need macOS, and fonts that the release leaves out"
+    }
+  },
+  "gpui_platform_web": {
+    "version": "0.3.0",
+    "sha256": "2d7d976cfb355527f06b3b5733649b0f0403dbf4187b8fb4c28bd2ce835cf5fa",
+    "omit": [
+      ".cargo_vcs_info.json",
+      "Cargo.toml.orig",
+      "Cargo.lock"
+    ],
+    "test": {
+      "needs": {"gpui": "=0.3.0", "gpui_util": "=0.3.0"}
+    }
+  },
+  "gpui_platform_windows": {
+    "version": "0.3.0",
+    "sha256": "95287a8a84146797f782a341fabb59650cb433cb24c5b02711406c3a5b30b700",
+    "omit": [
+      ".cargo_vcs_info.json",
+      "Cargo.toml.orig",
+      "Cargo.lock"
+    ],
+    "test": {
+      "skip": "they need Windows"
+    }
+  },
+  "gpui_renderer_wgpu": {
+    "version": "0.3.0",
+    "sha256": "4e18c61ed6fc8c58788a14d847138a601f80e35298c7a51c03e5063624ab1a60",
+    "omit": [
+      ".cargo_vcs_info.json",
+      "Cargo.toml.orig",
+      "Cargo.lock"
+    ],
+    "test": {
+      "skip": "they read fonts that the release leaves out"
+    }
+  },
+  "matrix-sdk": {
+    "version": "0.21.0",
+    "sha256": "48b2589a660de0aa75c36938000b19f598491ffe29ed42c7de90855f06691c81",
+    "omit": [
+      ".cargo",
+      ".cargo_vcs_info.json",
+      "Cargo.toml.orig",
+      "Cargo.lock",
+      "CHANGELOG.md",
+      "tests"
+    ],
+    "test": {
+      "args": ["--features", "bundled-sqlite,testing"]
+    }
+  },
+  "matrix-sdk-common": {
+    "version": "0.21.0",
+    "sha256": "c115a4fed5b3942b16f54588c5d377e1cf7ab87f65e6504b962d512f30968ebb",
+    "omit": [
+      ".cargo_vcs_info.json",
+      "Cargo.toml.orig",
+      "Cargo.lock",
+      "CHANGELOG.md",
+      "changelog.d"
+    ],
+    "test": {
+      "needs": {"matrix-sdk-test-macros": "0.21.0"}
+    }
+  },
+  "matrix-sdk-ui": {
+    "version": "0.21.0",
+    "sha256": "16fd6421459b4fb86a563f15075ad6bccb76404c7588b4240e0bb39ea731efac",
+    "omit": [
+      ".cargo_vcs_info.json",
+      "Cargo.toml.orig",
+      "Cargo.lock",
+      "CHANGELOG.md",
+      "changelog.d",
+      "proptest-regressions",
+      "tests"
+    ],
+    "test": {
+      "args": ["--features", "matrix-sdk/bundled-sqlite"]
+    }
+  },
+  "ndk-context": {
+    "version": "0.1.1",
+    "sha256": "27b02d87554356db9e9a873add8782d4ea6e3e58ea071a9adb9a2e8ddb884a8b",
+    "omit": [
+      ".cargo_vcs_info.json",
+      "Cargo.toml.orig",
+      "Cargo.lock",
+      "CHANGELOG.md",
+      "README.md"
+    ]
+  }
+}

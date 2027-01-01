@@ -1,0 +1,68 @@
+name: Bug report
+description: Something in Anemo does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please look through the [known limitations](https://github.com/caelum-im/anemo/blob/main/README.md#known-limitations) first.
+
+        Report vulnerabilities [in private](https://github.com/caelum-im/anemo/security/advisories/new) instead.
+
+        Issues are public. Leave passwords, tokens, keys and private messages out of the text, logs and screenshots.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      multiple: true
+      options:
+        - Linux
+        - macOS
+        - Windows
+        - Android
+        - Web
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The version is under **About** in the settings. If you built the app yourself, add the commit. If you used the canary site, say so and when.
+      placeholder: 0.1.0, built from 31882c6
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: The version of your system, and the desktop, phone or browser where you use the app.
+      placeholder: Fedora 45 with KDE on Wayland; Pixel 9 with Android 16; Firefox 146 on Windows 11
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What went wrong, and what you expected instead. Screenshots help if it is something you can see.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What you did before it happened. If it happens only sometimes, say how often.
+      placeholder: |
+        1. Open a conversation
+        2. …
+    validations:
+      required: true
+  - type: input
+    id: server
+    attributes:
+      label: Server and other apps
+      description: If it has to do with messages, calls, encryption or signing in, the software your server runs and the app the other person uses.
+      placeholder: Synapse, and Element X on the other side
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: On desktop, start the app from a terminal with `RUST_LOG=info` set. On Android, run `adb logcat -s anemo`. In the browser, open the developer console. Read them through before you paste them, as they may name accounts and servers.
+      render: text

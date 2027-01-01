@@ -1,0 +1,273 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
+
+//! Shared media limits and facts about a local file the user picked to send.
+
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context as _, Result};
+
+use crate::model::{AccountId, AttachmentKind, ConversationId};
+
+/// Prefer thumbnails for larger files during automatic preview loading.
+pub const PREVIEW_LIMIT: u64 = 15_000_000;
+
+/// The folder of the app's storage with the files downloaded to play or open.
+pub const CACHE: &str = "media";
+
+/// What the names of the files in [`CACHE`] that belong to a message start
+/// with. `message` is what it goes by for as long as it is there.
+pub fn cached_as(account: &AccountId, conversation: &ConversationId, message: &str) -> String {
+    let mut hasher = DefaultHasher::new();
+    (account, conversation, message).hash(&mut hasher);
+    format!("{:016x}-", hasher.finish())
+}
+
+/// Deletes the files in [`CACHE`] that belong to a message, in the storage at
+/// `root`.
+pub fn forget_cached(
+    root: &Path,
+    account: &AccountId,
+    conversation: &ConversationId,
+    message: &str,
+) {
+    let name = cached_as(account, conversation, message);
+    let Ok(entries) = crate::fs::read_dir(root.join(CACHE)) else {
+        return;
+    };
+    for entry in entries {
+        let file = entry.path.file_name().and_then(|file| file.to_str());
+        if file.is_some_and(|file| file.starts_with(&name))
+            && let Err(e) = crate::fs::remove_file(&entry.path)
+        {
+            log::warn!("media cache: {e}");
+        }
+    }
+}
+
+/// Commit a download only after the entire file has been written. A sibling
+/// temporary file also makes saving a local upload over its source safe.
+pub async fn save_attachment(
+    path: &Path,
+    write: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()> + crate::rt::MaybeSend + 'static,
+) -> Result<()> {
+    let path = path.to_owned();
+    crate::rt::spawn_blocking(move || {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let dir = path.parent().unwrap_or_else(|| Path::new("."));
+            let mut file = tempfile::NamedTempFile::new_in(dir)?;
+            write(file.as_file_mut())?;
+            file.persist(path)?;
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let mut bytes = Vec::new();
+            write(&mut bytes)?;
+            crate::fs::write_atomic(&path, &bytes)?;
+        }
+        anyhow::Ok(())
+    })
+    .await
+}
+
+/// A file about to be uploaded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalFile {
+    pub path: PathBuf,
+    pub name: String,
+    /// Guessed from the file name; `application/octet-stream` if unknown.
+    pub mime: String,
+    pub size: u64,
+    pub kind: AttachmentKind,
+    /// Width and height in pixels, read from an image's header.
+    pub dimensions: Option<(u32, u32)>,
+}
+
+impl LocalFile {
+    pub fn read(path: &Path) -> Result<Self> {
+        let size =
+            crate::fs::len(path).with_context(|| format!("cannot read {}", path.display()))?;
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "file".to_owned());
+        let mime = mime_guess::from_path(path)
+            .first_raw()
+            .unwrap_or("application/octet-stream")
+            .to_owned();
+        let kind = AttachmentKind::from_mime(&mime);
+        let dimensions = (kind == AttachmentKind::Image)
+            .then(|| image_size(path))
+            .flatten()
+            .and_then(|s| Some((u32::try_from(s.width).ok()?, u32::try_from(s.height).ok()?)));
+        Ok(Self {
+            path: path.to_owned(),
+            name,
+            mime,
+            size,
+            kind,
+            dimensions,
+        })
+    }
+}
+
+/// An image's size from its header.
+fn image_size(path: &Path) -> Option<imagesize::ImageSize> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        imagesize::size(path).ok()
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        imagesize::blob_size(&crate::fs::read(path).ok()?).ok()
+    }
+}
+
+/// What a video looks like before it plays.
+pub struct Still {
+    /// The video's width and height in pixels.
+    pub size: (u32, u32),
+    pub duration_ms: Option<u64>,
+    /// The width and height of the picture it starts with, which may be
+    /// smaller.
+    pub picture_size: (u32, u32),
+    /// Four bytes for each of its pixels: blue, green, red and alpha.
+    pub bgra: Vec<u8>,
+}
+
+/// Reads a video file, once called, for a picture of at most this many
+/// pixels either way. It closes without a word where the platform cannot
+/// play the video.
+#[cfg(not(target_family = "wasm"))]
+pub type StillReader = Arc<dyn Fn(PathBuf, u32) -> async_channel::Receiver<Still> + Send + Sync>;
+/// Reads a video file, once called, for a picture of at most this many
+/// pixels either way. It closes without a word where the platform cannot
+/// play the video.
+#[cfg(target_family = "wasm")]
+pub type StillReader = Arc<dyn Fn(PathBuf, u32) -> async_channel::Receiver<Still>>;
+
+/// How long a video waits to be sent for what it looks like.
+const STILL_PATIENCE: Duration = Duration::from_secs(10);
+
+/// What the video at `path` looks like, if `reader` finds out in time.
+pub async fn still(reader: &StillReader, path: &Path, max: u32) -> Option<Still> {
+    let read = reader(path.to_owned(), max);
+    let still = crate::rt::time::timeout(STILL_PATIENCE, read.recv()).await;
+    let still = still.ok().and_then(Result::ok);
+    if still.is_none() {
+        log::info!("no picture of a video");
+    }
+    still
+}
+
+/// Whether a file is a GIF or a WebP picture, by how it starts.
+pub fn is_gif_or_webp(file: &[u8]) -> bool {
+    file.starts_with(b"GIF8")
+        || file.starts_with(b"RIFF") && file.get(8..12).is_some_and(|kind| kind == b"WEBP")
+}
+
+/// The MIME type a file name suggests, if any.
+pub fn guess_mime(name: &str) -> Option<String> {
+    mime_guess::from_path(name).first_raw().map(str::to_owned)
+}
+
+/// The usual file extension for a MIME type, parameters aside, if any.
+pub fn extension_for(mime: &str) -> Option<&'static str> {
+    let essence = mime.split(';').next().unwrap_or(mime).trim();
+    // mime_guess lists `oga` first, which few players know.
+    match essence {
+        "audio/ogg" => return Some("ogg"),
+        "audio/mp4" => return Some("m4a"),
+        "audio/mpeg" => return Some("mp3"),
+        "video/mp4" => return Some("mp4"),
+        "image/jpeg" => return Some("jpg"),
+        _ => {}
+    }
+    mime_guess::get_mime_extensions_str(essence)?
+        .first()
+        .copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::format_size;
+
+    #[tokio::test]
+    async fn failed_save_preserves_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("download");
+        std::fs::write(&path, b"original").unwrap();
+        let result = save_attachment(&path, |f| {
+            f.write_all(b"partial")?;
+            Err(std::io::Error::other("write failed"))
+        })
+        .await;
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+        assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+    }
+
+    #[test]
+    fn reads_an_image_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dot.png");
+        // A 1×1 PNG.
+        let png: &[u8] = &[
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0, 0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99,
+            0x3d, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+        ];
+        std::fs::write(&path, png).unwrap();
+        let file = LocalFile::read(&path).unwrap();
+        assert_eq!(file.name, "dot.png");
+        assert_eq!(file.mime, "image/png");
+        assert_eq!(file.kind, AttachmentKind::Image);
+        assert_eq!(file.dimensions, Some((1, 1)));
+        assert_eq!(file.size, png.len() as u64);
+    }
+
+    #[test]
+    fn waveforms_keep_the_loudest_of_each_stretch() {
+        use crate::model::{WAVEFORM_MAX, waveform};
+        let levels = [0.1, 0.5, 0.2, 1.0, 0.0, 0.25];
+        assert_eq!(waveform(&levels, 3), vec![512, 1024, 256]);
+        // Fewer levels than bars stretch over them.
+        assert_eq!(
+            waveform(&[0.5, 2.0], 4),
+            vec![512, 512, WAVEFORM_MAX, WAVEFORM_MAX]
+        );
+        assert_eq!(waveform(&[0.5, 0.25, 1.0], 64).len(), 64);
+        assert!(waveform(&[], 10).is_empty());
+    }
+
+    #[test]
+    fn extensions_come_from_the_type() {
+        assert_eq!(extension_for("audio/ogg; codecs=opus"), Some("ogg"));
+        assert_eq!(extension_for("video/webm"), Some("webm"));
+        assert_eq!(extension_for("image/png"), Some("png"));
+        assert_eq!(extension_for("application/x-unknown-thing"), None);
+    }
+
+    #[test]
+    fn durations_read_as_clock_times() {
+        use crate::model::format_duration;
+        assert_eq!(format_duration(7_400), "0:07");
+        assert_eq!(format_duration(205_000), "3:25");
+        assert_eq!(format_duration(3_723_000), "1:02:03");
+    }
+
+    #[test]
+    fn sizes_read_naturally() {
+        assert_eq!(format_size(512), "512 B");
+        assert_eq!(format_size(1_500), "1.5 KB");
+        assert_eq!(format_size(2_400_000), "2.4 MB");
+        assert_eq!(format_size(73_000_000), "73 MB");
+    }
+}
