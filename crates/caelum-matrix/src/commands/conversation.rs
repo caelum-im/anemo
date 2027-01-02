@@ -177,8 +177,7 @@ impl Session {
                 from,
                 to,
             } => self.errand(move |server| async move {
-                let (from, to) = (from.as_deref(), to.as_deref());
-                server.move_to_group(&conversation, from, to).await
+                server.move_to_group(conversation, from, to).await
             }),
         }
         Ok(())

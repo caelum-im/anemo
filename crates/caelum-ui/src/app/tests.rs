@@ -9060,7 +9060,7 @@ fn folders_are_chosen_in_the_info_and_told_to_the_server(cx: &mut TestAppContext
     app.update_in(&mut cx, |app, window, cx| {
         app.open_side(SideTab::Info, window, cx)
     });
-    let told = || -> Vec<(Option<String>, Option<String>)> {
+    let told = || -> Vec<(Vec<String>, Option<String>)> {
         let commands = conversation_commands(&rx).into_iter();
         let moves = commands.filter_map(|command| match command {
             ConversationCommand::MoveToGroup {
@@ -9075,27 +9075,30 @@ fn folders_are_chosen_in_the_info_and_told_to_the_server(cx: &mut TestAppContext
         });
         moves.collect()
     };
-    let to = |name: &str| (None, Some(name.to_owned()));
-    let from = |name: &str| (Some(name.to_owned()), None);
-    let between = |old: &str, new: &str| (Some(old.to_owned()), Some(new.to_owned()));
+    let moved = |from: &[&str], to: Option<&str>| {
+        let from: Vec<_> = from.iter().map(|name| (*name).to_owned()).collect();
+        (from, to.map(str::to_owned))
+    };
 
     press(&mut cx, "info-folder-new");
     name_folder(&app, &mut cx, "Work");
-    assert_eq!(told(), [to("Work")]);
+    assert_eq!(told(), [moved(&[], Some("Work"))]);
     press(&mut cx, "info-folder-0");
-    assert_eq!(told(), [from("Work")], "pressed again, it is out");
+    assert_eq!(told(), [moved(&["Work"], None)], "pressed again, it is out");
     press(&mut cx, "info-folder-0");
     press(&mut cx, "info-folder-new");
     name_folder(&app, &mut cx, "Home");
-    assert_eq!(told(), [to("Work"), between("Work", "Home")]);
+    let steps = [moved(&[], Some("Work")), moved(&["Work"], Some("Home"))];
+    assert_eq!(told(), steps);
     let home = chat.update(&mut cx, |chat, cx| {
         let home = chat.folder_of(&a).expect("in the new one");
         chat.rename_folder(&id, home, "House".into(), cx);
         home
     });
-    assert_eq!(told(), [between("Home", "House")]);
+    // The server has yet to say that it is out of the others.
+    assert_eq!(told(), [moved(&["Work", "Home"], Some("House"))]);
     chat.update(&mut cx, |chat, cx| chat.delete_folder(home, false, cx));
-    assert_eq!(told(), [from("House")]);
+    assert_eq!(told(), [moved(&["Work", "Home", "House"], None)]);
 
     // As another device filed it.
     let mut filed = chat.read_with(&cx, |chat, _| {
@@ -9113,6 +9116,48 @@ fn folders_are_chosen_in_the_info_and_told_to_the_server(cx: &mut TestAppContext
         ["Work open", "Friends open", &a.0, b]
     );
     assert!(told().is_empty(), "the server knows");
+}
+
+/// The server takes no folder for an invitation, and may refuse one for a
+/// room.
+#[gpui::test]
+fn a_folder_waits_until_the_user_joins_and_goes_if_it_is_refused(cx: &mut TestAppContext) {
+    let (mut cx, _app, chat, rx, _dir, id) = chat_fixture(cx);
+    let a = ConversationId("!a:example.org".into());
+    let apply = |event, cx: &mut VisualTestContext| {
+        chat.update(cx, |chat, cx| {
+            chat.apply_test_event(id.clone(), BackendEvent::Room(event), cx)
+        });
+        let commands = conversation_commands(&rx).into_iter();
+        let moves = commands.filter_map(|command| match command {
+            ConversationCommand::MoveToGroup { from, to, .. } => Some((from, to)),
+            _ => None,
+        });
+        moves.collect::<Vec<_>>()
+    };
+    let mut room = Conversation::new(&*a.0, "A", ConversationKind::Group);
+    room.invite = Some(caelum_core::Invite {
+        inviter: None,
+        inviter_address: None,
+        reason: None,
+    });
+    apply(RoomEvent::ConversationUpserted(room.clone()), &mut cx);
+    chat.update(&mut cx, |chat, cx| {
+        chat.create_folder(&id, "Work".into(), Some(&a), cx)
+    });
+    assert!(conversation_commands(&rx).is_empty());
+    room.invite = None;
+    let joined = RoomEvent::ConversationUpserted(room);
+    let moves = apply(joined.clone(), &mut cx);
+    assert_eq!(moves, [(Vec::new(), Some("Work".into()))]);
+    assert!(apply(joined, &mut cx).is_empty(), "once");
+
+    let refused = RoomEvent::MoveRefused {
+        conversation: a.clone(),
+        to: Some("Work".into()),
+    };
+    apply(refused, &mut cx);
+    assert_eq!(chat.read_with(&cx, |chat, _| chat.folder_of(&a)), None);
 }
 
 #[gpui::test]
@@ -9186,7 +9231,7 @@ fn a_folders_menu_is_for_all_in_it(cx: &mut TestAppContext) {
     assert!(matches!(
         &conversation_commands(&rx)[..],
         [
-            ConversationCommand::MoveToGroup { from: None, to: Some(_), .. },
+            ConversationCommand::MoveToGroup { to: Some(_), .. },
             ConversationCommand::SetNotify { conversation, level: NotifyLevel::Off },
         ] if *conversation == a
     ));

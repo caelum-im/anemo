@@ -1492,14 +1492,14 @@ async fn rooms_are_filed_marked_unread_and_pinned() {
     };
     anemo.handle.send(tag(ConversationTag::Favourite, true));
     expect_listed(&anemo, "a favourite", &room, Some(&|c| c.favourite)).await;
-    let file = |from: Option<&str>, to: Option<&str>| {
+    let file = |from: &[&str], to: Option<&str>| {
         anemo.handle.send(ConversationCommand::MoveToGroup {
             conversation: room.clone(),
-            from: from.map(Into::into),
+            from: from.iter().map(|name| (*name).to_owned()).collect(),
             to: to.map(Into::into),
         })
     };
-    file(None, Some("Work"));
+    file(&[], Some("Work"));
     expect_listed(
         &anemo,
         "in Work",
@@ -1508,14 +1508,24 @@ async fn rooms_are_filed_marked_unread_and_pinned() {
     )
     .await;
     // No tag may be longer than 255 bytes: it stays where it was.
-    file(Some("Work"), Some(&"x".repeat(300)));
+    let long = "x".repeat(300);
+    file(&["Work"], Some(&long));
+    anemo
+        .expect("that it was refused", |e| match e {
+            BackendEvent::Room(RoomEvent::MoveRefused { conversation, to }) => {
+                assert_eq!((conversation, to.as_ref()), (&room, Some(&long)));
+                Some(())
+            }
+            _ => None,
+        })
+        .await;
     anemo
         .expect("the tag to be turned down", |e| match e {
             BackendEvent::Error(reason) => reason.contains("255 bytes").then_some(()),
             _ => None,
         })
         .await;
-    file(None, Some("Home"));
+    file(&[], Some("Home"));
     expect_listed(
         &anemo,
         "still in Work",
@@ -1523,7 +1533,8 @@ async fn rooms_are_filed_marked_unread_and_pinned() {
         Some(&|c| c.tags == ["Home", "Work"]),
     )
     .await;
-    file(Some("Home"), None);
+    // Out of both, and of one that the server does not know.
+    file(&["Nowhere", "Home", "Work"], None);
     // Low priority and favourite exclude each other.
     anemo.handle.send(tag(ConversationTag::LowPriority, true));
     expect_listed(
@@ -1533,8 +1544,7 @@ async fn rooms_are_filed_marked_unread_and_pinned() {
         Some(&|c| c.low_priority && !c.favourite),
     )
     .await;
-    file(Some("Work"), None);
-    expect_listed(&anemo, "out of Work", &room, Some(&|c| c.tags.is_empty())).await;
+    expect_listed(&anemo, "out of both", &room, Some(&|c| c.tags.is_empty())).await;
 
     anemo.handle.send(ConversationCommand::SetMarkedUnread {
         conversation: room.clone(),

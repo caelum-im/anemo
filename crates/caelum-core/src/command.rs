@@ -223,11 +223,13 @@ pub enum ConversationCommand {
         tag: ConversationTag,
         on: bool,
     },
-    /// Put a conversation in the user's own group called `to` instead of the
-    /// one called `from`. If it cannot go in the one, it stays in the other.
+    /// Put a conversation in the user's own group called `to` instead of
+    /// those called `from`, which it may be in. If it cannot go in the one,
+    /// it stays in the others, and
+    /// [`MoveRefused`](crate::RoomEvent::MoveRefused) says so.
     MoveToGroup {
         conversation: ConversationId,
-        from: Option<String>,
+        from: Vec<String>,
         to: Option<String>,
     },
     /// Leave a group conversation. The server need not keep it for the user

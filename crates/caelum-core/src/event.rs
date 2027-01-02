@@ -319,6 +319,12 @@ pub enum RoomEvent {
     /// command that
     /// [asks for one](crate::BackendCommand::asks_for_conversation).
     NotReady(String),
+    /// A conversation could not go in the user's group called `to`, or out
+    /// of all of them, as `MoveToGroup` asked: it is where it was.
+    MoveRefused {
+        conversation: ConversationId,
+        to: Option<String>,
+    },
     /// The open conversation's details: topic, and what the user may
     /// change.
     Details(Box<ConversationDetails>),

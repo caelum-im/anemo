@@ -6,7 +6,7 @@
 //! which folder a conversation goes in, as one of the user's groups (a
 //! Matrix `u.` tag), for their other devices to put it in the same one.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use caelum_core::{AccountId, Conversation, ConversationCommand, ConversationId, NotifyLevel};
@@ -80,6 +80,9 @@ struct Arranged {
     /// The groups each conversation was in when the server last said, to
     /// tell what changed since.
     groups: HashMap<ConversationId, Vec<String>>,
+    /// Invitations that the user moved, which the server can only be told of
+    /// once they have joined.
+    waiting: HashSet<ConversationId>,
     /// The conversations that the user moved here a moment ago.
     #[serde(skip)]
     moves: HashMap<ConversationId, Moves>,
@@ -88,11 +91,12 @@ struct Arranged {
 /// How the user moved a conversation on this device, which the server tells
 /// of step by step, and later.
 struct Moves {
-    /// The groups it came from, was in on its way, and is in now.
-    names: Vec<String>,
-    /// The one it is in now.
-    to: Option<String>,
+    /// The group it came from, those it was in on its way, and the one it is
+    /// in now.
+    path: Vec<Option<String>>,
     at: Instant,
+    /// The last step was a new name for its folder.
+    renamed: bool,
 }
 
 impl Moves {
@@ -106,13 +110,28 @@ impl Moves {
         self.at.elapsed() < Self::LAST
             && groups
                 .iter()
-                .all(|group| seen.contains(group) || self.names.contains(group))
+                .all(|group| seen.contains(group) || self.was_in(group))
+    }
+
+    fn was_in(&self, group: &String) -> bool {
+        self.path.iter().flatten().any(|name| name == group)
+    }
+
+    /// The groups the server may still have it in, which is to be in `to`.
+    fn left_for(&self, to: Option<&str>) -> Vec<String> {
+        let mut left: Vec<String> = Vec::new();
+        for name in self.path.iter().flatten() {
+            if Some(name.as_str()) != to && !left.contains(name) {
+                left.push(name.clone());
+            }
+        }
+        left
     }
 
     /// Whether `groups` is what they end in.
     fn end_in(&self, groups: &[String]) -> bool {
-        let of_these = groups.iter().filter(|group| self.names.contains(group));
-        of_these.eq(&self.to)
+        let of_these = groups.iter().filter(|group| self.was_in(group));
+        of_these.eq(self.path.last().into_iter().flatten())
     }
 }
 
@@ -152,16 +171,75 @@ impl Arranged {
     }
 
     /// Notes that the user moved a conversation here between these groups.
-    fn moved(&mut self, chat: ConversationId, from: Option<&str>, to: Option<&str>) {
+    /// Returns those that the server may have it in, other than the new one.
+    fn moved(&mut self, chat: ConversationId, from: Option<&str>, to: Option<&str>) -> Vec<String> {
+        // Only a new name takes the folder that it was in away.
+        let renamed = to.is_some()
+            && from.is_some_and(|from| self.folders.iter().all(|folder| folder.name != from));
         let moves = self.moves.entry(chat).or_insert_with(|| Moves {
-            names: Vec::new(),
-            to: None,
+            path: Vec::new(),
             at: Instant::now(),
+            renamed,
         });
-        let names = [from, to].into_iter().flatten().map(str::to_owned);
-        moves.names.extend(names);
-        moves.to = to.map(str::to_owned);
+        for step in [from, to] {
+            let step = step.map(str::to_owned);
+            if moves.path.last() != Some(&step) {
+                moves.path.push(step);
+            }
+        }
         moves.at = Instant::now();
+        moves.renamed = renamed;
+        moves.left_for(to)
+    }
+
+    /// Puts a conversation back that the server did not let into the group
+    /// called `to`, or out of all. It stays where it is if the user has moved
+    /// it on since.
+    fn refused(&mut self, chat: &ConversationId, to: Option<&str>) {
+        let (mut back, mut renamed) = (None, false);
+        if let Some(moves) = self.moves.get_mut(chat) {
+            // The first is where it came from.
+            let mut steps = moves.path.iter().skip(1);
+            let Some(step) = steps.position(|step| step.as_deref() == to) else {
+                return;
+            };
+            moves.path.remove(step + 1);
+            if step + 1 < moves.path.len() {
+                return;
+            }
+            back.clone_from(&moves.path[step]);
+            renamed = moves.renamed;
+            if moves.path.iter().all(|step| *step == back) {
+                self.moves.remove(chat);
+            }
+        } else if self.holding(chat).map(|f| f.name.as_str()) == to {
+            let groups = self.groups.get(chat);
+            back = groups.and_then(|groups| groups.first().cloned());
+        } else {
+            return;
+        }
+        let held = self.folders.iter().position(|f| f.chats.contains(chat));
+        let folder = back.map(|name| {
+            if let Some(known) = self.folders.iter().find(|f| f.name == name) {
+                return known.id;
+            }
+            let id = self.create(name, true);
+            // The one it had before, in its place.
+            if let Some(held) = held.filter(|_| renamed) {
+                let mut old = self.folders.pop().expect("it was just made");
+                old.collapsed = self.folders[held].collapsed;
+                old.notify = self.folders[held].notify;
+                old.found = self.folders[held].found;
+                self.folders.insert(held, old);
+            }
+            id
+        });
+        let held = self.holding(chat).map(|f| f.id);
+        self.put(chat, folder);
+        if renamed {
+            self.folders
+                .retain(|f| Some(f.id) != held || !f.chats.is_empty());
+        }
     }
 
     /// Moves a conversation as another device did, which the `groups` show
@@ -346,22 +424,42 @@ impl ChatState {
         from: Option<&str>,
         to: Option<&str>,
     ) {
-        let mut arranged = self.folders.accounts.get_mut(account);
+        let arranged = self.folders.accounts.get_mut(account);
         let account = self.accounts.iter().find(|a| &a.id == account);
-        let Some(account) = account.filter(|_| from != to) else {
+        let Some((account, arranged)) = account.zip(arranged).filter(|_| from != to) else {
             return;
         };
-        let known = chats.iter().filter_map(|id| account.conversations.get(id));
-        for conversation in known.filter(|c| c.joined()) {
-            if let Some(arranged) = &mut arranged {
-                arranged.moved(conversation.id.clone(), from, to);
+        let mut waits = false;
+        for conversation in chats.iter().filter_map(|id| account.conversations.get(id)) {
+            let id = conversation.id.clone();
+            if !conversation.joined() {
+                waits |= match to {
+                    Some(_) => arranged.waiting.insert(id),
+                    None => arranged.waiting.remove(&id),
+                };
+                continue;
             }
             account.send(ConversationCommand::MoveToGroup {
-                conversation: conversation.id.clone(),
-                from: from.map(str::to_owned),
+                from: arranged.moved(id.clone(), from, to),
                 to: to.map(str::to_owned),
+                conversation: id,
             });
         }
+        if waits {
+            self.folders.save();
+        }
+    }
+
+    /// Puts a conversation back where it was, as the server did not take it
+    /// to where the user moved it.
+    pub(super) fn move_refused(
+        &mut self,
+        account: &AccountId,
+        chat: &ConversationId,
+        to: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        self.arrange_in(account, |arranged| arranged.refused(chat, to), cx);
     }
 
     /// Moves conversations of an account as its other devices did, or `only`
@@ -387,12 +485,32 @@ impl ChatState {
             .filter(|c| c.joined() && c.tags != seen(&c.id))
             .map(|c| (c.id.clone(), c.tags.clone()))
             .collect();
-        if changed.is_empty() {
+        let joined: Vec<_> = conversations
+            .iter()
+            .filter(|c| c.joined() && arranged.is_some_and(|a| a.waiting.contains(&c.id)))
+            .collect();
+        if changed.is_empty() && joined.is_empty() {
             return;
         }
         let arranged = self.folders.accounts.entry(id.clone()).or_default();
         for (chat, groups) in changed {
             arranged.follow(chat, groups);
+        }
+        for conversation in joined {
+            let chat = &conversation.id;
+            arranged.waiting.remove(chat);
+            let Some(to) = arranged.holding(chat).map(|f| f.name.clone()) else {
+                continue;
+            };
+            // It has one already if the user was there before.
+            let from = conversation.tags.first().map(String::as_str);
+            if from != Some(&to) {
+                account.send(ConversationCommand::MoveToGroup {
+                    conversation: chat.clone(),
+                    from: arranged.moved(chat.clone(), from, Some(&to)),
+                    to: Some(to),
+                });
+            }
         }
         self.folders.save();
     }
@@ -679,10 +797,70 @@ mod tests {
         arranged.put(&chat(), Some(b));
         arranged.moved(chat(), Some("D"), Some("B"));
         let moves = arranged.moves.get_mut(&chat()).unwrap();
+        assert_eq!(moves.left_for(None), ["D", "B"]);
         moves.at = moves.at.checked_sub(Moves::LAST).unwrap();
         assert_eq!(
             follow(&mut arranged, &[&["B", "D"], &["D"]]),
             [inside("B"), inside("D")]
         );
+    }
+
+    #[test]
+    fn what_the_server_refuses_goes_back() {
+        let mut arranged = Arranged::default();
+        follow(&mut arranged, &[&["A"]]);
+        let [b, c] = ["B", "C"].map(|name| arranged.create(name.into(), false));
+        let go = |from: &str, to: Option<(&str, FolderId)>, arranged: &mut Arranged| {
+            arranged.put(&chat(), to.map(|to| to.1));
+            arranged.moved(chat(), Some(from), to.map(|to| to.0))
+        };
+        let refuse = |to: Option<&str>, arranged: &mut Arranged| {
+            arranged.refused(&chat(), to);
+            arranged.holding(&chat()).map(|f| f.name.clone())
+        };
+        assert_eq!(go("A", Some(("B", b)), &mut arranged), ["A"]);
+        assert_eq!(refuse(Some("B"), &mut arranged), inside("A"));
+        // The user moved on meanwhile: the server may have it in either.
+        go("A", Some(("B", b)), &mut arranged);
+        assert_eq!(go("B", Some(("C", c)), &mut arranged), ["A", "B"]);
+        assert_eq!(refuse(Some("B"), &mut arranged), inside("C"));
+        assert_eq!(refuse(Some("C"), &mut arranged), inside("A"));
+        // Only the last step failed.
+        go("A", Some(("B", b)), &mut arranged);
+        go("B", Some(("C", c)), &mut arranged);
+        assert_eq!(refuse(Some("C"), &mut arranged), inside("B"));
+        assert_eq!(
+            follow(&mut arranged, &[&["A", "B"], &["B"]]),
+            ["B"; 2].map(inside)
+        );
+        // Out of all folders, and after so long that nothing is known of it.
+        go("B", None, &mut arranged);
+        assert_eq!(refuse(None, &mut arranged), inside("B"));
+        arranged.put(&chat(), Some(c));
+        assert_eq!(refuse(Some("C"), &mut arranged), inside("B"));
+        // Another device moved it since.
+        assert_eq!(refuse(Some("C"), &mut arranged), inside("B"));
+    }
+
+    #[test]
+    fn a_folder_has_its_name_again_that_the_server_refused() {
+        let mut arranged = Arranged::default();
+        let both = [chat(), ConversationId("!b:example.org".into())];
+        let old = arranged.create("Old".into(), false);
+        arranged.create("Other".into(), false);
+        for chat in &both {
+            arranged.put(chat, Some(old));
+        }
+        let folder = arranged.folder_mut(old).unwrap();
+        (folder.name, folder.collapsed) = ("New".into(), true);
+        for chat in &both {
+            arranged.moved(chat.clone(), Some("Old"), Some("New"));
+        }
+        arranged.refused(&both[0], Some("New"));
+        assert_eq!(names(&arranged), ["Old", "New", "Other"]);
+        arranged.refused(&both[1], Some("New"));
+        assert_eq!(names(&arranged), ["Old", "Other"]);
+        let folder = &arranged.folders[0];
+        assert_eq!((&folder.chats[..], folder.collapsed), (&both[..], true));
     }
 }

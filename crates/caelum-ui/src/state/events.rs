@@ -426,6 +426,9 @@ impl ChatState {
                 cx.emit(ChatEvent::ConversationReady(id));
             }
             RoomEvent::NotReady(why) => cx.emit(ChatEvent::NotReady(id, why)),
+            RoomEvent::MoveRefused { conversation, to } => {
+                self.move_refused(&id, &conversation, to.as_deref(), cx)
+            }
             RoomEvent::ConversationUpserted(mut conversation) => {
                 if is_active && active_conversation.as_ref() == Some(&conversation.id) {
                     conversation.unread = conversation.thread_unread.values().sum();

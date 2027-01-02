@@ -608,36 +608,53 @@ impl Server {
         .context("changing how the room is filed")
     }
 
-    /// Takes a room from one of the user's groups to another. It goes in the
-    /// new one first, and stays in the old one if that fails: in neither, the
+    /// Takes a room from some of the user's groups to another. It goes in the
+    /// new one first, and stays in the old ones if that fails: in none, the
     /// user's other devices would no longer know where it belongs.
     pub(crate) async fn move_to_group(
         &self,
-        conversation: &ConversationId,
-        from: Option<&str>,
-        to: Option<&str>,
+        conversation: ConversationId,
+        from: Vec<String>,
+        to: Option<String>,
     ) -> Result<()> {
-        let tag = |name: &str| -> Result<TagName> {
-            let name = name.trim();
-            if name.is_empty() {
-                bail!("give the folder a name");
-            }
-            let tag: UserTagName = format!("u.{name}")
-                .parse()
-                .map_err(|_| anyhow!("{name:?} cannot name a folder"))?;
-            Ok(TagName::User(tag))
+        let mut moved = match &to {
+            Some(to) => self.set_group(&conversation, to, true).await,
+            None => Ok(()),
         };
+        // In the new one and an old one, it is where the user put it.
+        let mut refused = moved.is_err();
+        if !refused {
+            for from in &from {
+                let left = self.set_group(&conversation, from, false).await;
+                moved = moved.and(left);
+            }
+            refused = moved.is_err() && to.is_none();
+        }
+        if refused {
+            self.events
+                .send(RoomEvent::MoveRefused { conversation, to });
+        }
+        moved
+    }
+
+    /// Puts a room in the user's group called `name`, or takes it out.
+    async fn set_group(&self, conversation: &ConversationId, name: &str, on: bool) -> Result<()> {
+        let name = name.trim();
+        if name.is_empty() {
+            bail!("give the folder a name");
+        }
+        let tag: UserTagName = format!("u.{name}")
+            .parse()
+            .map_err(|_| anyhow!("{name:?} cannot name a folder"))?;
         let room = self.room(conversation)?;
-        let changing = "changing how the room is filed";
-        if let Some(to) = to {
-            let added = room.set_tag(tag(to)?, TagInfo::new()).await;
-            added.into_anyhow().context(changing)?;
-        }
-        if let Some(from) = from {
-            let removed = room.remove_tag(tag(from)?).await;
-            removed.into_anyhow().context(changing)?;
-        }
-        Ok(())
+        let tag = TagName::User(tag);
+        let changed = match on {
+            true => room.set_tag(tag, TagInfo::new()).await.map(drop),
+            false => room.remove_tag(tag).await.map(drop),
+        };
+        changed
+            .into_anyhow()
+            .context("changing how the room is filed")
     }
 
     pub(crate) async fn set_pinned(
