@@ -29,7 +29,7 @@ use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{
     OwnedRoomId, OwnedServerName, RoomId, RoomOrAliasId, SpaceChildOrder, UserId, uint,
 };
-use matrix_sdk::{Client, Room, RoomState};
+use matrix_sdk::{Client, Error, HttpError, Room, RoomState};
 use matrix_sdk_ui::spaces::room_list::SpaceRoomListPaginationState;
 use matrix_sdk_ui::spaces::{SpaceFilter, SpaceRoom, SpaceService};
 use tokio::sync::broadcast::error::RecvError;
@@ -326,25 +326,30 @@ impl Server {
         &self,
         target: &RoomOrAliasId,
         via: &[OwnedServerName],
+        entering: &mut Entering,
     ) -> matrix_sdk::Result<Room> {
         let id = match <&RoomId>::try_from(target) {
             Ok(id) => id.to_owned(),
             Err(alias) => self.client.resolve_room_alias(alias).await?.room_id,
         };
+        entering.track(&id);
         let asking = self.client.join_room_by_id_or_alias(target, via);
         let known = self.client.get_room(&id);
         if known.is_some_and(|room| room.state() == RoomState::Invited) {
             // The SDK has more to do with an invitation after the answer.
             return asking.await;
         }
-        let synced = async {
-            let room = synced_in(&self.client, &id).await;
-            rt::time::sleep(ANSWER).await;
-            room
+        tokio::pin!(asking);
+        let room = tokio::select! {
+            room = synced_in(&self.client, &id) => room,
+            asked = &mut asking => return asked,
         };
-        tokio::select! {
-            asked = asking => asked,
-            room = synced => Ok(room),
+        // Give the SDK time to finish the join, but a lost answer can't undo
+        // the membership we already saw in sync.
+        match rt::time::timeout(ANSWER, asking).await {
+            Ok(Err(Error::Http(error))) if matches!(*error, HttpError::Reqwest(_)) => Ok(room),
+            Ok(asked) => asked,
+            Err(_) => Ok(room),
         }
     }
 
@@ -354,11 +359,11 @@ impl Server {
         target: String,
         via: Vec<OwnedServerName>,
         reason: Option<String>,
-        entering: Entering,
+        mut entering: Entering,
     ) -> Result<()> {
         let target = <&RoomOrAliasId>::try_from(target.trim())
             .map_err(|_| anyhow!("not a room ID or alias: {target}"))?;
-        let room = match self.ask_to_join(target, &via).await {
+        let room = match self.ask_to_join(target, &via, &mut entering).await {
             Ok(room) => {
                 forget_not_encrypted(&room).await;
                 drop(entering);
