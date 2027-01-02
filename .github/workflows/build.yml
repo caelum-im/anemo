@@ -77,7 +77,9 @@ jobs:
           else
             scripts/build-macos.sh --debug
           fi
-          tar -czf "dist/$APP-macos-$(uname -m).tar.gz" -C "target/$PROFILE" "${APP^}.app"
+          # For the bundle's name. The Bash of macOS is 3.2, without ${APP^}.
+          source scripts/app.sh
+          tar -czf "dist/$APP-macos-$(uname -m).tar.gz" -C "target/$PROFILE" "$name.app"
 
       - name: Build for Windows
         if: inputs.platform == 'windows' || inputs.platform == 'windows-arm64'
