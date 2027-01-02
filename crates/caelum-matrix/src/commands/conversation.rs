@@ -247,7 +247,9 @@ impl Session {
         let reach = reach.unwrap_or_else(|| *self.index_reach.borrow());
         let texts = self.texts.clone();
         self.searching = Some(caelum_core::rt::spawn(async move {
-            let send = |messages, done, error| {
+            let send = |mut messages: Vec<caelum_core::Message>, done, error| {
+                // What it leaves out may have changed during the search.
+                sieve.keep(&mut messages);
                 events.send(TimelineEvent::SearchResults {
                     conversation: conversation.clone(),
                     query: query.clone(),
