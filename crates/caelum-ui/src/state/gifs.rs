@@ -90,12 +90,14 @@ impl ChatState {
     }
 
     /// What a saved GIF is loaded by, with the account it was saved with, or
-    /// the open one if that is gone: another's server need not know of it.
+    /// the open one if that is gone or signed out: another's server need not
+    /// know of it.
     fn gif_source<'g>(&self, gif: &'g SavedGif) -> Option<(&Account, &'g String)> {
         let Place::Link(link) = &gif.at else {
             return None;
         };
         let own = gif.account.as_ref().and_then(|id| self.account(id));
+        let own = own.filter(|account| account.ended.is_none());
         Some((own.or_else(|| self.active())?, link))
     }
 
@@ -229,18 +231,24 @@ impl ChatState {
     /// Sends a saved GIF to the open conversation: a link to a page as a
     /// text, one to a file on the server as that file, without uploading it
     /// again. One on this device goes as any file: from a copy among the
-    /// media, so that it can be removed while it is on its way.
-    pub fn send_gif(&mut self, gif: &SavedGif, reply_to: Option<String>, cx: &mut Context<Self>) {
+    /// media, so that it can be removed while it is on its way. Gives whether
+    /// it goes, and says why if not.
+    pub fn send_gif(
+        &mut self,
+        gif: &SavedGif,
+        reply_to: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         // Nobody else would see it either.
         if let Some(Avatar::Failed) = self.gif_picture(gif) {
             self.error = Some("Could not load the GIF, so it was not sent.".to_owned());
             cx.notify();
-            return;
+            return false;
         }
         let file = match &gif.at {
             Place::Link(url) if is_web(url) => {
                 self.send_text(url.clone(), reply_to, Vec::new(), None);
-                return;
+                return true;
             }
             Place::Link(link) => {
                 let (link, thread) = (link.clone(), self.thread_root());
@@ -250,17 +258,21 @@ impl ChatState {
                     reply_to,
                     thread,
                 });
-                return;
+                return true;
             }
             Place::File(file) => file,
         };
         let from = self.storage.root().join(FOLDER).join(file);
         let copy = self.media_dir().join(file);
         match copy_file(&from, &copy) {
-            Ok(()) => self.send_file(copy, String::new(), None, reply_to, Vec::new()),
+            Ok(()) => {
+                self.send_file(copy, String::new(), None, reply_to, Vec::new());
+                true
+            }
             Err(e) => {
                 self.error = Some(format!("Could not send the GIF: {e}"));
                 cx.notify();
+                false
             }
         }
     }

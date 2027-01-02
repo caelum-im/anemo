@@ -89,12 +89,16 @@ impl CaelumApp {
     /// to, as a sticker does.
     fn pick_gif(&mut self, gif: &SavedGif, cx: &mut Context<Self>) {
         self.open.emoji = None;
-        let reply_to = match self.open.editing {
-            Some(_) => None,
-            None => self.writing.along.replying_to.take().map(|(id, _)| id),
-        };
-        self.chat
+        let replying_to = self.writing.along.replying_to.as_ref();
+        let replying_to = replying_to.filter(|_| self.open.editing.is_none());
+        let reply_to = replying_to.map(|(id, _)| id.clone());
+        let answers = reply_to.is_some();
+        let sent = self
+            .chat
             .update(cx, |chat, cx| chat.send_gif(gif, reply_to, cx));
+        if sent && answers {
+            self.writing.along.replying_to = None;
+        }
         self.forget_gif_pictures(cx);
         self.messages.jump_to_end();
         cx.notify();
@@ -223,6 +227,11 @@ impl CaelumApp {
     /// Switches between emoji and saved GIFs.
     pub(super) fn toggle_gifs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.picker.gifs = !self.picker.gifs;
+        if self.picker.gifs {
+            // One that came, or failed to, after the picker closed the last
+            // time is asked for anew.
+            self.chat.update(cx, |chat, _| chat.forget_gif_pictures());
+        }
         self.picker.stickers = false;
         self.picker.editor = None;
         self.show_picker_page(window, cx);

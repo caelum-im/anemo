@@ -126,8 +126,8 @@ Android and the web, written in Rust with [GPUI](https://www.gpui.rs/),
   **GIF links** in **Settings → Privacy and security**. **Save GIF** in the menu
   of a moving picture, or the star over it when it shows large, keeps the link to
   it on this device rather than its file, and the saved ones are in the emoji
-  picker, to send with a tap and without another upload. They show for as long
-  as the server they are on has them. Backups leave them out.
+  picker, to send with a tap and without another upload. Others see them for as
+  long as the server they are on has them. Backups leave them out.
 - Notifications for new messages in chats you are not looking at, with the
   sender, their picture and the start of the
   message. Clicking one opens the chat, and reading the chat, here or on

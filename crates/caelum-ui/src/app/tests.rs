@@ -8731,12 +8731,27 @@ fn an_uploaded_gif_is_saved_as_a_link(cx: &mut TestAppContext) {
     };
     assert!(!account(&cx), "its picture is let go of");
 
-    // One that the server no longer has is not sent.
+    // One that does not load is not sent, and what it would have answered
+    // waits for what is sent instead.
     open(&mut cx);
     apply(loaded(Err("gone".into())), &mut cx);
+    app.update_in(&mut cx, |app, window, cx| {
+        app.reply_to(&message, window, cx)
+    });
     press(&mut cx, "gif-0-0");
     assert_eq!(sent(), None);
     assert!(chat.read_with(&cx, |chat, _| chat.error.is_some()));
+    assert!(app.read_with(&cx, |app, _| app.writing.along.replying_to.is_some()));
+
+    // A failure that comes after the picker closed does not last.
+    apply(loaded(Err("gone".into())), &mut cx);
+    open(&mut cx);
+    let asked = std::iter::from_fn(|| rx.try_recv().ok())
+        .filter(|c| matches!(c, BackendCommand::Media(MediaCommand::FetchGif(_))));
+    assert_eq!(asked.count(), 1);
+    press(&mut cx, "gif-0-0");
+    assert_eq!(sent().as_deref(), Some("the link"));
+    assert!(app.read_with(&cx, |app, _| app.writing.along.replying_to.is_none()));
 
     app.update(&mut cx, |app, cx| app.toggle_gif(&message, cx));
     assert_eq!(chat.read_with(&cx, |chat, _| chat.saved_gifs().len()), 0);
