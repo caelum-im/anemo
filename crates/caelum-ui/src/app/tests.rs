@@ -9827,7 +9827,12 @@ fn the_edges_of_the_panes_can_be_dragged(cx: &mut TestAppContext) {
     // A small window has room for the messages all the same.
     let list = edge("list-edge", &mut cx);
     drag_across(&mut cx, list, 160.);
-    assert_eq!(widths(&mut cx).0, 400.);
+    let side = edge("side-edge", &mut cx);
+    drag_across(&mut cx, side, -40.);
+    assert_eq!(widths(&mut cx), (400., 300.));
+    cx.simulate_resize(gpui::size(gpui::px(1100.), gpui::px(600.)));
+    let (list, side) = widths(&mut cx);
+    assert_eq!(1100. - 72. - list - side, 360., "beside both of them");
     cx.simulate_resize(gpui::size(gpui::px(760.), gpui::px(600.)));
     assert_eq!(widths(&mut cx).0, 328.);
 }

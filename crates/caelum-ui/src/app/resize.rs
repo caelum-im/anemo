@@ -51,9 +51,16 @@ fn fitted(pane: PaneWidth, chose: Option<f32>, room: f32) -> f32 {
 impl CaelumApp {
     /// How wide the conversation list beside a conversation is.
     pub(super) fn list_width(&self, window: &Window, cx: &gpui::App) -> f32 {
-        let chose = self.chat.read(cx).pane_width(PaneWidth::List);
-        let room = zoom::viewport_width(window) - RAIL_WIDTH - TIMELINE;
-        fitted(PaneWidth::List, chose, room)
+        let width = zoom::viewport_width(window);
+        let chose = |pane| self.chat.read(cx).pane_width(pane);
+        // The panel beside the conversation gives way first, but not below
+        // what it is at first.
+        let side = self.side_shown(width, cx).map_or(0., |_| {
+            let (.., usual) = PaneWidth::Side.limits();
+            fitted(PaneWidth::Side, chose(PaneWidth::Side), usual)
+        });
+        let room = width - RAIL_WIDTH - side - TIMELINE;
+        fitted(PaneWidth::List, chose(PaneWidth::List), room)
     }
 
     /// How wide the panel beside a conversation is, whichever tab it shows.
