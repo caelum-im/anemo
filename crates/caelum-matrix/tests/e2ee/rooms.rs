@@ -1535,16 +1535,16 @@ async fn rooms_are_filed_marked_unread_and_pinned() {
     .await;
     // Out of both, and of one that the server does not know.
     file(&["Nowhere", "Home", "Work"], None);
-    // Low priority and favourite exclude each other.
+    // Low priority and favourite exclude each other. One update may tell of
+    // all of this.
     anemo.handle.send(tag(ConversationTag::LowPriority, true));
     expect_listed(
         &anemo,
-        "low priority",
+        "low priority, and out of both",
         &room,
-        Some(&|c| c.low_priority && !c.favourite),
+        Some(&|c| c.low_priority && !c.favourite && c.tags.is_empty()),
     )
     .await;
-    expect_listed(&anemo, "out of both", &room, Some(&|c| c.tags.is_empty())).await;
 
     anemo.handle.send(ConversationCommand::SetMarkedUnread {
         conversation: room.clone(),
