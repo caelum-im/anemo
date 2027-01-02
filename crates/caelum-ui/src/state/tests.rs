@@ -1422,10 +1422,7 @@ fn the_list_puts_favourites_first_and_low_priority_last_and_filters(cx: &mut Tes
             vec![
                 room("!low:x", |c| c.low_priority = true),
                 room("!plain:x", |_| {}),
-                room("!fav:x", |c| {
-                    c.favourite = true;
-                    c.tags = vec!["Work".into()];
-                }),
+                room("!fav:x", |c| c.favourite = true),
                 room("!unread:x", |c| c.marked_unread = true),
             ],
             cx,
@@ -1438,11 +1435,8 @@ fn the_list_puts_favourites_first_and_low_priority_last_and_filters(cx: &mut Tes
         assert_eq!(all.len(), 4);
         chat.set_list_filter(ListFilter::Unread, cx);
         assert_eq!(ids(chat), ["!unread:x"]);
-        chat.set_list_filter(ListFilter::Tag("Work".into()), cx);
-        assert_eq!(ids(chat), ["!fav:x"]);
         chat.set_list_filter(ListFilter::LowPriority, cx);
         assert_eq!(ids(chat), ["!low:x"]);
-        assert_eq!(chat.tags(), ["Work"]);
     });
 }
 

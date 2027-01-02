@@ -414,6 +414,7 @@ impl ChatState {
                     self.dismiss_notification(&id, &conversation, thread, cx);
                 }
                 self.follow_hidden(&id, changes.unwrap_or_default(), cx);
+                self.follow_groups(&id, None);
                 self.reopen_active_chats(&id);
                 self.joined_from_outside(&id, outside);
                 self.open_ready_conversation(cx);
@@ -433,11 +434,13 @@ impl ChatState {
                 let read = read_since(account, std::slice::from_ref(&conversation));
                 let changes = counts.then(|| changes(account, std::slice::from_ref(&conversation)));
                 account.request_avatars(conversation.avatar.as_ref());
+                let upserted = conversation.id.clone();
                 account.conversations.upsert(conversation);
                 for (conversation, thread) in read {
                     self.dismiss_notification(&id, &conversation, thread, cx);
                 }
                 self.follow_hidden(&id, changes.unwrap_or_default(), cx);
+                self.follow_groups(&id, Some(&upserted));
                 self.reopen_active_chats(&id);
                 self.joined_from_outside(&id, outside);
                 self.open_ready_conversation(cx);

@@ -2,7 +2,7 @@
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
 //! Managing a Matrix room from its details: how the user files it
-//! (favourite, low priority, their own groups, marked unread), its pinned
+//! (favourite, low priority, marked unread, in a folder), its pinned
 //! messages, what moderators do to members, its addresses, who may join
 //! and read it, encryption and upgrades. Also the banners a replaced room
 //! and pinned messages put over the timeline, and the report dialog.
@@ -22,6 +22,7 @@ use gpui::{
 };
 use gpui_base::input::{InputEvent, InputState};
 
+use super::add::AddBox;
 use super::spaces::SpaceChange;
 use super::{CaelumApp, action_chip, choice_chip};
 use crate::icons::{Icon, icon};
@@ -94,7 +95,6 @@ pub(super) struct RoomUi {
     /// Whom or what a list is to ban, which also finds rules, and why.
     pub rule_entity: Entity<InputState>,
     pub rule_reason: Entity<InputState>,
-    pub tag: Entity<InputState>,
     /// What the dialog that asks for a reason is about, while shown.
     pub why: Option<Why>,
     pub why_reason: Entity<InputState>,
@@ -130,7 +130,6 @@ impl RoomUi {
         let policy_server = new("policy.example.org", window, cx);
         let rule_entity = new("@spammer:example.org", window, cx);
         let rule_reason = new("Optional", window, cx);
-        let tag = new("Work, Family…", window, cx);
         let why_reason = new("What is wrong", window, cx);
         let invite_reason = new("Optional", window, cx);
         let leave_reason = new("Optional", window, cx);
@@ -143,7 +142,6 @@ impl RoomUi {
         for input in [
             &reason,
             &rule_reason,
-            &tag,
             &why_reason,
             &invite_reason,
             &leave_reason,
@@ -171,7 +169,6 @@ impl RoomUi {
             policy_server,
             rule_entity,
             rule_reason,
-            tag,
             why: None,
             why_reason,
             invite_reason,
@@ -217,15 +214,6 @@ impl RoomUi {
                 |this, _, event: &InputEvent, window, cx| {
                     if let InputEvent::PressEnter { .. } = event {
                         this.use_policy_server(window, cx);
-                    }
-                },
-            ),
-            cx.subscribe_in(
-                &self.tag,
-                window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if let InputEvent::PressEnter { .. } = event {
-                        this.add_tag(window, cx);
                     }
                 },
             ),
@@ -444,25 +432,6 @@ impl CaelumApp {
         )
     }
 
-    /// Puts the open room in the group the tag field names.
-    fn add_tag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let name = self.rooms.tag.read(cx).value().trim().to_owned();
-        if name.is_empty() {
-            return;
-        }
-        self.chat.update(cx, |chat, _| {
-            chat.send_open(|conversation| caelum_core::ConversationCommand::SetTag {
-                conversation,
-                tag: ConversationTag::User(name),
-                on: true,
-            })
-        });
-        self.rooms
-            .tag
-            .update(cx, |input, cx| input.set_value("", window, cx));
-        cx.notify();
-    }
-
     /// Opens the dialog to report `target`, which `what` names.
     pub(super) fn start_report(
         &mut self,
@@ -566,20 +535,17 @@ impl CaelumApp {
     }
 
     /// The section that files the conversation: favourite, low priority and
-    /// marked unread, as far as the protocol `can`, and where it can be
-    /// `grouped`, the user's own groups.
+    /// marked unread, as far as the protocol `can`, and the user's folders.
     pub(super) fn render_organize(
         &self,
         can: caelum_core::Capabilities,
-        grouped: bool,
         conversation: &Conversation,
         palette: &Palette,
-        window: &Window,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let toggle = |id: &'static str, glyph: Icon, label: &'static str, on: bool| {
+        let toggle = |id: String, glyph: Icon, label: String, on: bool| {
             action_chip(
-                id.into(),
+                id,
                 label,
                 Some(icon(
                     glyph,
@@ -601,115 +567,89 @@ impl CaelumApp {
         let low = conversation.low_priority;
         let marked = conversation.marked_unread;
         let chips = div().flex().flex_wrap().gap_2().child(
-            toggle("info-favourite", Icon::Star, "Favorite", favourite).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.command(cx, |conversation| {
-                        caelum_core::ConversationCommand::SetTag {
-                            conversation,
-                            tag: ConversationTag::Favourite,
-                            on: !favourite,
-                        }
-                    })
-                },
-            )),
+            toggle(
+                "info-favourite".into(),
+                Icon::Star,
+                "Favorite".into(),
+                favourite,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.command(cx, |conversation| {
+                    caelum_core::ConversationCommand::SetTag {
+                        conversation,
+                        tag: ConversationTag::Favourite,
+                        on: !favourite,
+                    }
+                })
+            })),
         );
         let marks = [
-            toggle("info-low", Icon::ChevronsDown, "Low priority", low).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.command(cx, |conversation| {
-                        caelum_core::ConversationCommand::SetTag {
-                            conversation,
-                            tag: ConversationTag::LowPriority,
-                            on: !low,
-                        }
-                    })
-                },
-            )),
-            toggle("info-unread", Icon::CircleDot, "Marked unread", marked).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.command(cx, |conversation| {
-                        caelum_core::ConversationCommand::SetMarkedUnread {
-                            conversation,
-                            unread: !marked,
-                        }
-                    })
-                },
-            )),
+            toggle(
+                "info-low".into(),
+                Icon::ChevronsDown,
+                "Low priority".into(),
+                low,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.command(cx, |conversation| {
+                    caelum_core::ConversationCommand::SetTag {
+                        conversation,
+                        tag: ConversationTag::LowPriority,
+                        on: !low,
+                    }
+                })
+            })),
+            toggle(
+                "info-unread".into(),
+                Icon::CircleDot,
+                "Marked unread".into(),
+                marked,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.command(cx, |conversation| {
+                    caelum_core::ConversationCommand::SetMarkedUnread {
+                        conversation,
+                        unread: !marked,
+                    }
+                })
+            })),
         ];
         let chips = chips.children(marks.into_iter().filter(|_| can.organize));
-        // The room's groups, and the user's other groups to add it to.
-        let own = &conversation.tags;
-        let others: Vec<String> = self
-            .chat
-            .read(cx)
-            .tags()
-            .into_iter()
-            .filter(|t| !own.contains(t))
-            .collect();
-        let any_group = !own.is_empty() || !others.is_empty();
-        let groups = chip_row()
-            .children(own.iter().map(|tag| {
-                let name = tag.clone();
-                action_chip(
-                    format!("info-tag-{tag}"),
-                    tag.clone(),
-                    Some(icon(Icon::X, 12., palette.muted_foreground)),
-                    palette,
-                )
-                .border_1()
-                .border_color(palette.border)
-                .accessibility_label(format!("Take it out of {tag}"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let tag = ConversationTag::User(name.clone());
-                    this.command(cx, |conversation| {
-                        caelum_core::ConversationCommand::SetTag {
-                            conversation,
-                            tag,
-                            on: false,
-                        }
-                    })
-                }))
+        // Choosing the folder it is in takes it out again.
+        let chat = self.chat.read(cx);
+        let current = chat.folder_of(&conversation.id);
+        let folders = chat.folders().iter().map(|folder| {
+            let (id, inside) = (folder.id, current == Some(folder.id));
+            let row = conversation.id.clone();
+            toggle(
+                format!("info-folder-{id}"),
+                Icon::Folder,
+                folder.name.clone(),
+                inside,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let to = (!inside).then_some(id);
+                this.chat
+                    .update(cx, |chat, cx| chat.move_to_folder(&row, to, cx));
             }))
-            .children(others.into_iter().map(|tag| {
-                let name = tag.clone();
-                action_chip(
-                    format!("info-add-tag-{tag}"),
-                    tag.clone(),
-                    Some(icon(Icon::Plus, 12., palette.muted_foreground)),
-                    palette,
-                )
-                .text_color(palette.muted_foreground)
-                .border_1()
-                .border_color(palette.border)
-                .accessibility_label(format!("Put it in {tag}"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let tag = ConversationTag::User(name.clone());
-                    this.command(cx, |conversation| {
-                        caelum_core::ConversationCommand::SetTag {
-                            conversation,
-                            tag,
-                            on: true,
-                        }
-                    })
-                }))
-            }));
+        });
+        let row = conversation.id.clone();
+        let new = toggle(
+            "info-folder-new".into(),
+            Icon::FolderPlus,
+            t("folder-new").into(),
+            false,
+        )
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.add.chat = Some(row.clone());
+            this.open_add_box(AddBox::Folder, window, cx);
+        }));
         div()
             .flex()
             .flex_col()
             .gap_3()
             .when(can.favourites, |d| d.child(chips))
-            .when(grouped, |d| {
-                d.when(any_group, |d| d.child(groups)).child(field_row(
-                    "info-tag",
-                    "New group",
-                    &self.rooms.tag,
-                    "Add",
-                    palette,
-                    window,
-                    cx,
-                    |this, window, cx| this.add_tag(window, cx),
-                ))
-            })
+            .child(chip_row().children(folders).child(new))
     }
 
     /// The room's pinned messages, to show one or unpin it.
@@ -1805,9 +1745,8 @@ pub(super) fn confirm_box(
 const FILTER: f32 = 26.;
 
 impl CaelumApp {
-    /// Chips over an account's list that show only some of it: unread, one
-    /// of the user's groups, low priority. Favourites have a section of the
-    /// list instead.
+    /// Chips over an account's list that show only some of it: unread, or low
+    /// priority. Favourites and folders have sections of the list instead.
     pub(super) fn render_list_filter(
         &self,
         account: &crate::state::Account,
@@ -1819,16 +1758,11 @@ impl CaelumApp {
         if account.conversations.items().is_empty() {
             return None;
         }
-        let tags = self.chat.read(cx).tags();
         let any_low = account.conversations.items().iter().any(|c| c.low_priority);
         let mut filters = vec![
             (ListFilter::All, t("list-all").to_owned()),
             (ListFilter::Unread, t("list-only-unread").to_owned()),
         ];
-        filters.extend(
-            tags.into_iter()
-                .map(|tag| (ListFilter::Tag(tag.clone()), tag)),
-        );
         if any_low || *chosen == ListFilter::LowPriority {
             filters.push((ListFilter::LowPriority, "Low priority".to_owned()));
         }

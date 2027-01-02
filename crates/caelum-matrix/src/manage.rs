@@ -606,11 +606,11 @@ impl Server {
             ConversationTag::User(name) => {
                 let name = name.trim();
                 if name.is_empty() {
-                    bail!("give the group a name");
+                    bail!("give the folder a name");
                 }
                 let tag: UserTagName = format!("u.{name}")
                     .parse()
-                    .map_err(|_| anyhow!("{name:?} cannot name a group"))?;
+                    .map_err(|_| anyhow!("{name:?} cannot name a folder"))?;
                 let tag = TagName::User(tag);
                 if on {
                     room.set_tag(tag, TagInfo::new()).await.map(drop)
@@ -620,7 +620,7 @@ impl Server {
             }
         }
         .into_anyhow()
-        .context("changing the room's groups")
+        .context("changing how the room is filed")
     }
 
     pub(crate) async fn set_pinned(

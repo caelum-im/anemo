@@ -339,16 +339,9 @@ impl CaelumApp {
                 .child(self.picture_choices(conversation, palette, cx))
         });
         let sharing = self.render_presence_sharing(info, cx);
-        let grouped = can.groups_rooms;
-        let organize = ((grouped || can.favourites) && conversation.joined()).then(|| {
-            info.section("Organize".into()).child(self.render_organize(
-                can,
-                grouped,
-                conversation,
-                palette,
-                window,
-                cx,
-            ))
+        let organize = conversation.joined().then(|| {
+            let organize = self.render_organize(can, conversation, palette, cx);
+            info.section("Organize".into()).child(organize)
         });
         let pinned = room
             .and_then(|r| self.render_pinned(r, palette, cx))

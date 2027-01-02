@@ -2,13 +2,16 @@
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
 //! How the user arranged their conversations: the folders they put them in,
-//! and those they closed. Neither network has a place for it, so it is kept
-//! on this device.
+//! and those they closed. It is kept on this device, and the server is told
+//! which folder a conversation goes in, as one of the user's groups (a
+//! Matrix `u.` tag), for their other devices to put it in the same one.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use caelum_core::{AccountId, Conversation, ConversationCommand, ConversationId, NotifyLevel};
+use caelum_core::{
+    AccountId, Conversation, ConversationCommand, ConversationId, ConversationTag, NotifyLevel,
+};
 use gpui::Context;
 use serde::{Deserialize, Serialize};
 
@@ -41,6 +44,10 @@ pub struct Folder {
     /// them.
     #[serde(default)]
     pub notify: Option<NotifyLevel>,
+    /// It is here because the server had a group of its name, not because
+    /// the user made it on this device.
+    #[serde(default)]
+    found: bool,
 }
 
 /// What there was in a conversation as the user closed it.
@@ -71,6 +78,9 @@ struct Arranged {
     folders: Vec<Folder>,
     /// The conversations the list leaves out.
     closed: HashMap<ConversationId, Closed>,
+    /// The groups each conversation was in when the server last said, to
+    /// tell what changed since.
+    groups: HashMap<ConversationId, Vec<String>>,
 }
 
 impl Arranged {
@@ -85,6 +95,62 @@ impl Arranged {
         }
         if let Some(folder) = folder.and_then(|id| self.folder_mut(id)) {
             folder.chats.push(chat.clone());
+        }
+    }
+
+    /// The folder a conversation is in.
+    fn holding(&self, chat: &ConversationId) -> Option<&Folder> {
+        self.folders.iter().find(|f| f.chats.contains(chat))
+    }
+
+    /// Makes an empty folder, `found` on the server or made by the user.
+    fn create(&mut self, name: String, found: bool) -> FolderId {
+        let last = self.folders.iter().map(|f| f.id.0).max();
+        let id = FolderId(last.map_or(0, |last| last + 1));
+        self.folders.push(Folder {
+            id,
+            name,
+            chats: Vec::new(),
+            collapsed: false,
+            notify: None,
+            found,
+        });
+        id
+    }
+
+    /// Moves a conversation as another device did, which the `groups` show
+    /// that the server has it in now. It stays where it is while that is one
+    /// of them, and where only this device put it.
+    fn follow(&mut self, chat: ConversationId, groups: Vec<String>) {
+        let seen = self.groups.remove(&chat).unwrap_or_default();
+        let held = self.holding(&chat);
+        let held = held.map(|f| (f.id, f.name.clone(), f.found));
+        let to = match &held {
+            Some((_, name, _)) if seen.is_empty() || groups.contains(name) => None,
+            Some((_, name, _)) => {
+                let new = groups.iter().find(|g| !seen.contains(g));
+                let left = seen.contains(name).then(|| groups.first()).flatten();
+                match new.or(left) {
+                    Some(group) => Some(Some(group)),
+                    None => seen.contains(name).then_some(None),
+                }
+            }
+            None => groups.iter().find(|g| !seen.contains(g)).map(Some),
+        };
+        if let Some(to) = to {
+            let to = to.map(|name| {
+                let known = self.folders.iter().find(|f| &f.name == name);
+                let known = known.map(|f| f.id);
+                known.unwrap_or_else(|| self.create(name.clone(), true))
+            });
+            self.put(&chat, to);
+            // Renamed or deleted there.
+            if let Some((id, _, true)) = held {
+                self.folders.retain(|f| f.id != id || !f.chats.is_empty());
+            }
+        }
+        if !groups.is_empty() {
+            self.groups.insert(chat, groups);
         }
     }
 }
@@ -169,8 +235,7 @@ impl ChatState {
 
     /// The folder one of the active account's conversations is in.
     pub fn folder_of(&self, chat: &ConversationId) -> Option<FolderId> {
-        let mut folders = self.folders().iter();
-        folders.find(|f| f.chats.contains(chat)).map(|f| f.id)
+        self.arranged()?.holding(chat).map(|f| f.id)
     }
 
     /// What notifies the user of everything in a folder, if they chose it
@@ -193,24 +258,86 @@ impl ChatState {
         chat: Option<&ConversationId>,
         cx: &mut Context<Self>,
     ) {
+        let from = chat.and_then(|chat| self.folder_name_of(account, chat));
         self.arrange_in(
             account,
             |arranged| {
-                let last = arranged.folders.iter().map(|f| f.id.0).max();
-                let id = FolderId(last.map_or(0, |last| last + 1));
-                arranged.folders.push(Folder {
-                    id,
-                    name,
-                    chats: Vec::new(),
-                    collapsed: false,
-                    notify: None,
-                });
+                let id = arranged.create(name.clone(), false);
                 if let Some(chat) = chat {
                     arranged.put(chat, Some(id));
                 }
             },
             cx,
         );
+        if let Some(chat) = chat {
+            let chats = std::slice::from_ref(chat);
+            self.regroup(account, chats, from.as_deref(), Some(&name));
+        }
+    }
+
+    fn folder_name_of(&self, account: &AccountId, chat: &ConversationId) -> Option<String> {
+        let holding = self.folders.accounts.get(account)?.holding(chat)?;
+        Some(holding.name.clone())
+    }
+
+    /// Tells the server that conversations went from the folder called
+    /// `from` to the one called `to`, for the user's other devices.
+    fn regroup(
+        &self,
+        account: &AccountId,
+        chats: &[ConversationId],
+        from: Option<&str>,
+        to: Option<&str>,
+    ) {
+        let Some(account) = self.account(account).filter(|_| from != to) else {
+            return;
+        };
+        let known = chats.iter().filter_map(|id| account.conversations.get(id));
+        for conversation in known.filter(|c| c.joined()) {
+            // In the new one first, so that it is never in none.
+            for (name, on) in [(to, true), (from, false)] {
+                if let Some(name) = name {
+                    account.send(ConversationCommand::SetTag {
+                        conversation: conversation.id.clone(),
+                        tag: ConversationTag::User(name.to_owned()),
+                        on,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Moves conversations of an account as its other devices did, or `only`
+    /// one of them.
+    pub(super) fn follow_groups(&mut self, id: &AccountId, only: Option<&ConversationId>) {
+        let Some(account) = self.accounts.iter().find(|a| &a.id == id) else {
+            return;
+        };
+        let arranged = self.folders.accounts.get(id);
+        let seen = |chat: &ConversationId| {
+            let seen = arranged.and_then(|a| a.groups.get(chat));
+            seen.map_or(&[][..], Vec::as_slice)
+        };
+        let conversations = match only {
+            Some(only) => account
+                .conversations
+                .get(only)
+                .map_or(&[][..], |c| std::slice::from_ref(c)),
+            None => account.conversations.items(),
+        };
+        let changed: Vec<_> = conversations
+            .iter()
+            .filter(|c| c.joined() && c.tags != seen(&c.id))
+            .map(|c| (c.id.clone(), c.tags.clone()))
+            .collect();
+        if changed.is_empty() {
+            return;
+        }
+        let arranged = self.folders.accounts.entry(id.clone()).or_default();
+        for (chat, groups) in changed {
+            arranged.follow(chat, groups);
+        }
+        self.folders.save();
     }
 
     fn change_folder(
@@ -229,8 +356,14 @@ impl ChatState {
         name: String,
         cx: &mut Context<Self>,
     ) {
-        let rename = |folder: &mut Folder| folder.name = name;
-        self.arrange_in(account, |a| a.folder_mut(id).map(rename), cx);
+        let rename = |folder: &mut Folder| {
+            let old = std::mem::replace(&mut folder.name, name.clone());
+            (old, folder.chats.clone())
+        };
+        let renamed = self.arrange_in(account, |a| a.folder_mut(id).map(rename), cx);
+        if let Some((old, chats)) = renamed.flatten() {
+            self.regroup(account, &chats, Some(&old), Some(&name));
+        }
     }
 
     /// Shows what is in a folder, or its name only.
@@ -246,10 +379,17 @@ impl ChatState {
         folder: Option<FolderId>,
         cx: &mut Context<Self>,
     ) {
+        let Some(account) = self.active_account.clone() else {
+            return;
+        };
         if self.folder_of(chat) == folder {
             return;
         }
+        let from = self.folder_name_of(&account, chat);
         self.arrange(|arranged| arranged.put(chat, folder), cx);
+        let to = self.folder_name_of(&account, chat);
+        let chats = std::slice::from_ref(chat);
+        self.regroup(&account, chats, from.as_deref(), to.as_deref());
         let level = folder
             .and_then(|id| self.folder(id)?.notify)
             // It asks for nothing that the conversation could be missing.
@@ -285,13 +425,15 @@ impl ChatState {
     /// Removes a folder. What is in it goes back to the rest of the list, or
     /// is closed with `close`.
     pub fn delete_folder(&mut self, id: FolderId, close: bool, cx: &mut Context<Self>) {
-        let Some(chats) = self.folder(id).map(|f| f.chats.clone()) else {
+        let folder = self.folder(id).map(|f| (f.name.clone(), f.chats.clone()));
+        let Some(((name, chats), account)) = folder.zip(self.active_account.clone()) else {
             return;
         };
         if close {
             self.close_chats(&chats, cx);
         }
         self.arrange(|arranged| arranged.folders.retain(|f| f.id != id), cx);
+        self.regroup(&account, &chats, Some(&name), None);
     }
 
     /// Leaves conversations out of the list until something happens in them
@@ -367,5 +509,74 @@ impl ChatState {
         if changed {
             self.folders.save();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chat() -> ConversationId {
+        ConversationId("!a:example.org".into())
+    }
+
+    /// Has the server say which groups the conversation is in, time after
+    /// time, and returns the folder it is in after each.
+    fn follow(arranged: &mut Arranged, said: &[&[&str]]) -> Vec<Option<String>> {
+        let said = said.iter().map(|groups| {
+            arranged.follow(chat(), groups.iter().map(|g| (*g).to_owned()).collect());
+            arranged.holding(&chat()).map(|f| f.name.clone())
+        });
+        said.collect()
+    }
+
+    fn names(arranged: &Arranged) -> Vec<&str> {
+        arranged.folders.iter().map(|f| f.name.as_str()).collect()
+    }
+
+    fn inside(name: &str) -> Option<String> {
+        Some(name.to_owned())
+    }
+
+    #[test]
+    fn a_conversation_follows_where_other_devices_put_it() {
+        let mut arranged = Arranged::default();
+        let went = follow(
+            &mut arranged,
+            &[&["Work"], &["Home", "Work"], &["Home"], &[]],
+        );
+        assert_eq!(went, [inside("Work"), inside("Work"), inside("Home"), None]);
+        assert!(names(&arranged).is_empty(), "nothing is left in them");
+
+        // A folder made here stays, empty or not.
+        arranged.create("Work".into(), false);
+        assert_eq!(
+            follow(&mut arranged, &[&["Work"], &[]]),
+            [inside("Work"), None]
+        );
+        assert_eq!(names(&arranged), ["Work"]);
+    }
+
+    #[test]
+    fn a_folder_of_this_device_only_keeps_what_is_in_it() {
+        let mut arranged = Arranged::default();
+        let own = arranged.create("Mine".into(), false);
+        arranged.put(&chat(), Some(own));
+        assert_eq!(follow(&mut arranged, &[&["Work"]]), [inside("Mine")]);
+        // Nor does one come back that the user took out of it.
+        arranged.put(&chat(), None);
+        assert_eq!(follow(&mut arranged, &[&["Work"]]), [None]);
+        assert_eq!(names(&arranged), ["Mine"]);
+    }
+
+    #[test]
+    fn what_the_server_repeats_late_ends_where_the_user_put_it() {
+        let mut arranged = Arranged::default();
+        follow(&mut arranged, &[&["A"]]);
+        let [b, c] = ["B", "C"].map(|name| arranged.create(name.into(), false));
+        arranged.put(&chat(), Some(b));
+        arranged.put(&chat(), Some(c));
+        let late: [&[&str]; 4] = [&["A", "B"], &["B"], &["B", "C"], &["C"]];
+        assert_eq!(follow(&mut arranged, &late).pop().unwrap(), inside("C"));
     }
 }

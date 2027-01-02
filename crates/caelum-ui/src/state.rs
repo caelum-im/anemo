@@ -54,8 +54,6 @@ pub enum ListFilter {
     All,
     /// Those with unread messages, or marked unread.
     Unread,
-    /// One of the user's own groups.
-    Tag(String),
     LowPriority,
 }
 
@@ -460,7 +458,6 @@ impl ChatState {
                 && match &filter {
                     ListFilter::All => true,
                     ListFilter::Unread => c.looks_unread() || c.invite.is_some(),
-                    ListFilter::Tag(tag) => c.tags.contains(tag),
                     ListFilter::LowPriority => c.low_priority,
                 }
         };
@@ -488,23 +485,6 @@ impl ChatState {
     pub fn set_list_filter(&mut self, filter: ListFilter, cx: &mut Context<Self>) {
         self.list_filter = filter;
         cx.notify();
-    }
-
-    /// The user's own groups, from all the active account's conversations.
-    pub fn tags(&self) -> Vec<String> {
-        let mut tags: Vec<String> = self
-            .active()
-            .map(|a| {
-                a.conversations
-                    .items()
-                    .iter()
-                    .flat_map(|c| c.tags.iter().cloned())
-                    .collect()
-            })
-            .unwrap_or_default();
-        tags.sort();
-        tags.dedup();
-        tags
     }
 
     /// Shows only the conversations of `space`, or all with `None`.

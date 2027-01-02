@@ -44,7 +44,6 @@ impl Protocol {
                 forwards_stickers: true,
                 favourites: true,
                 organize: true,
-                groups_rooms: true,
                 room_settings: true,
                 room_reports: true,
                 display_name: true,
@@ -106,9 +105,6 @@ pub struct Capabilities {
     pub favourites: bool,
     /// Conversations can be low priority or marked unread.
     pub organize: bool,
-    /// The user's own groups can hold any conversation, rather than only
-    /// contacts.
-    pub groups_rooms: bool,
     /// Rooms have access, history, address and version settings.
     pub room_settings: bool,
     /// Rooms can be reported, not only people.
@@ -203,7 +199,6 @@ impl Capabilities {
         forwards_stickers: false,
         favourites: false,
         organize: false,
-        groups_rooms: false,
         room_settings: false,
         room_reports: false,
         display_name: false,
@@ -361,7 +356,8 @@ pub struct Conversation {
     /// The user marked it low priority (Matrix `m.lowpriority` tag):
     /// listed last.
     pub low_priority: bool,
-    /// The user's own groups it is in (Matrix `u.*` tags), by name.
+    /// The user's own groups the server has it in (Matrix `u.*` tags), by
+    /// name: the folders their devices put it in.
     pub tags: Vec<String>,
     /// The user marked it unread to come back to it, whatever its unread
     /// count says (Matrix `m.marked_unread`).

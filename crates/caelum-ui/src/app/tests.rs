@@ -8953,6 +8953,69 @@ fn chats_are_put_in_folders_from_their_menu_or_by_dragging(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn folders_are_chosen_in_the_info_and_told_to_the_server(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1400.)));
+    let a = ConversationId("!a:example.org".into());
+    chat.update(&mut cx, |chat, cx| chat.open_conversation(a.clone(), cx));
+    app.update_in(&mut cx, |app, window, cx| {
+        app.open_side(SideTab::Info, window, cx)
+    });
+    let told = || -> Vec<(String, bool)> {
+        let commands = conversation_commands(&rx).into_iter();
+        let tags = commands.filter_map(|command| match command {
+            ConversationCommand::SetTag {
+                conversation,
+                tag: caelum_core::ConversationTag::User(name),
+                on,
+            } => {
+                assert_eq!(conversation.0, "!a:example.org");
+                Some((name, on))
+            }
+            _ => None,
+        });
+        tags.collect()
+    };
+    let yes = |name: &str| (name.to_owned(), true);
+    let no = |name: &str| (name.to_owned(), false);
+
+    press(&mut cx, "info-folder-new");
+    name_folder(&app, &mut cx, "Work");
+    assert_eq!(told(), [yes("Work")]);
+    press(&mut cx, "info-folder-0");
+    assert_eq!(told(), [no("Work")], "pressed again, it is out");
+    press(&mut cx, "info-folder-0");
+    press(&mut cx, "info-folder-new");
+    name_folder(&app, &mut cx, "Home");
+    assert_eq!(told(), [yes("Work"), yes("Home"), no("Work")]);
+    let home = chat.update(&mut cx, |chat, cx| {
+        let home = chat.folder_of(&a).expect("in the new one");
+        chat.rename_folder(&id, home, "House".into(), cx);
+        home
+    });
+    assert_eq!(told(), [yes("House"), no("Home")]);
+    chat.update(&mut cx, |chat, cx| chat.delete_folder(home, false, cx));
+    assert_eq!(told(), [no("House")]);
+
+    // As another device filed it.
+    let mut filed = chat.read_with(&cx, |chat, _| {
+        let account = chat.active().unwrap();
+        account.conversations.get(&a).unwrap().clone()
+    });
+    filed.tags = vec!["Friends".into()];
+    chat.update(&mut cx, |chat, cx| {
+        let event = RoomEvent::ConversationUpserted(filed);
+        chat.apply_test_event(id.clone(), BackendEvent::Room(event), cx);
+    });
+    let b = "!b:example.org";
+    assert_eq!(
+        list_rows(&app, &mut cx),
+        ["Work open", "Friends open", &a.0, b]
+    );
+    assert!(told().is_empty(), "the server knows");
+}
+
+#[gpui::test]
 fn a_folders_menu_is_for_all_in_it(cx: &mut TestAppContext) {
     use caelum_core::NotifyLevel;
     let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
@@ -9022,8 +9085,10 @@ fn a_folders_menu_is_for_all_in_it(cx: &mut TestAppContext) {
     });
     assert!(matches!(
         &conversation_commands(&rx)[..],
-        [ConversationCommand::SetNotify { conversation, level: NotifyLevel::Off }]
-            if *conversation == a
+        [
+            ConversationCommand::SetTag { on: true, .. },
+            ConversationCommand::SetNotify { conversation, level: NotifyLevel::Off },
+        ] if *conversation == a
     ));
 
     open(&mut cx);

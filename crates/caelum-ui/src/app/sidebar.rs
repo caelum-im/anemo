@@ -269,7 +269,6 @@ impl CaelumApp {
                 && match filter {
                     ListFilter::All => true,
                     ListFilter::Unread => c.looks_unread() || c.invite.is_some(),
-                    ListFilter::Tag(tag) => c.tags.contains(tag),
                     ListFilter::LowPriority => c.low_priority,
                 }
         };
@@ -793,11 +792,6 @@ impl CaelumApp {
                     Icon::ChevronsDown,
                     t("list-low-empty").to_owned(),
                     t("list-low-empty-about").to_owned(),
-                ),
-                ListFilter::Tag(tag) => (
-                    Icon::Tag,
-                    format!("Nothing in {tag}"),
-                    "Put conversations in this group from their info.".to_owned(),
                 ),
                 ListFilter::All => (Icon::MessageCircle, String::new(), String::new()),
             };
