@@ -603,24 +603,41 @@ impl Server {
         match tag {
             ConversationTag::Favourite => room.set_is_favourite(on, None).await,
             ConversationTag::LowPriority => room.set_is_low_priority(on, None).await,
-            ConversationTag::User(name) => {
-                let name = name.trim();
-                if name.is_empty() {
-                    bail!("give the folder a name");
-                }
-                let tag: UserTagName = format!("u.{name}")
-                    .parse()
-                    .map_err(|_| anyhow!("{name:?} cannot name a folder"))?;
-                let tag = TagName::User(tag);
-                if on {
-                    room.set_tag(tag, TagInfo::new()).await.map(drop)
-                } else {
-                    room.remove_tag(tag).await.map(drop)
-                }
-            }
         }
         .into_anyhow()
         .context("changing how the room is filed")
+    }
+
+    /// Takes a room from one of the user's groups to another. It goes in the
+    /// new one first, and stays in the old one if that fails: in neither, the
+    /// user's other devices would no longer know where it belongs.
+    pub(crate) async fn move_to_group(
+        &self,
+        conversation: &ConversationId,
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<()> {
+        let tag = |name: &str| -> Result<TagName> {
+            let name = name.trim();
+            if name.is_empty() {
+                bail!("give the folder a name");
+            }
+            let tag: UserTagName = format!("u.{name}")
+                .parse()
+                .map_err(|_| anyhow!("{name:?} cannot name a folder"))?;
+            Ok(TagName::User(tag))
+        };
+        let room = self.room(conversation)?;
+        let changing = "changing how the room is filed";
+        if let Some(to) = to {
+            let added = room.set_tag(tag(to)?, TagInfo::new()).await;
+            added.into_anyhow().context(changing)?;
+        }
+        if let Some(from) = from {
+            let removed = room.remove_tag(tag(from)?).await;
+            removed.into_anyhow().context(changing)?;
+        }
+        Ok(())
     }
 
     pub(crate) async fn set_pinned(

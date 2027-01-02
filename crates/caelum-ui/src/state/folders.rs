@@ -9,11 +9,10 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use caelum_core::{
-    AccountId, Conversation, ConversationCommand, ConversationId, ConversationTag, NotifyLevel,
-};
+use caelum_core::{AccountId, Conversation, ConversationCommand, ConversationId, NotifyLevel};
 use gpui::Context;
 use serde::{Deserialize, Serialize};
+use web_time::{Duration, Instant};
 
 use super::ChatState;
 
@@ -81,6 +80,40 @@ struct Arranged {
     /// The groups each conversation was in when the server last said, to
     /// tell what changed since.
     groups: HashMap<ConversationId, Vec<String>>,
+    /// The conversations that the user moved here a moment ago.
+    #[serde(skip)]
+    moves: HashMap<ConversationId, Moves>,
+}
+
+/// How the user moved a conversation on this device, which the server tells
+/// of step by step, and later.
+struct Moves {
+    /// The groups it came from, was in on its way, and is in now.
+    names: Vec<String>,
+    /// The one it is in now.
+    to: Option<String>,
+    at: Instant,
+}
+
+impl Moves {
+    /// How long the server may take to tell of them. After that, something
+    /// went wrong.
+    const LAST: Duration = Duration::from_secs(30);
+
+    /// Whether the server, which has the conversation in `groups` now and had
+    /// it in `seen`, tells of these moves and of nobody else's.
+    fn lead_to(&self, seen: &[String], groups: &[String]) -> bool {
+        self.at.elapsed() < Self::LAST
+            && groups
+                .iter()
+                .all(|group| seen.contains(group) || self.names.contains(group))
+    }
+
+    /// Whether `groups` is what they end in.
+    fn end_in(&self, groups: &[String]) -> bool {
+        let of_these = groups.iter().filter(|group| self.names.contains(group));
+        of_these.eq(&self.to)
+    }
 }
 
 impl Arranged {
@@ -118,11 +151,35 @@ impl Arranged {
         id
     }
 
+    /// Notes that the user moved a conversation here between these groups.
+    fn moved(&mut self, chat: ConversationId, from: Option<&str>, to: Option<&str>) {
+        let moves = self.moves.entry(chat).or_insert_with(|| Moves {
+            names: Vec::new(),
+            to: None,
+            at: Instant::now(),
+        });
+        let names = [from, to].into_iter().flatten().map(str::to_owned);
+        moves.names.extend(names);
+        moves.to = to.map(str::to_owned);
+        moves.at = Instant::now();
+    }
+
     /// Moves a conversation as another device did, which the `groups` show
     /// that the server has it in now. It stays where it is while that is one
     /// of them, and where only this device put it.
     fn follow(&mut self, chat: ConversationId, groups: Vec<String>) {
         let seen = self.groups.remove(&chat).unwrap_or_default();
+        if let Some(moves) = self.moves.remove(&chat)
+            && moves.lead_to(&seen, &groups)
+        {
+            if !moves.end_in(&groups) {
+                self.moves.insert(chat.clone(), moves);
+            }
+            if !groups.is_empty() {
+                self.groups.insert(chat, groups);
+            }
+            return;
+        }
         let held = self.holding(&chat);
         let held = held.map(|f| (f.id, f.name.clone(), f.found));
         let to = match &held {
@@ -283,27 +340,27 @@ impl ChatState {
     /// Tells the server that conversations went from the folder called
     /// `from` to the one called `to`, for the user's other devices.
     fn regroup(
-        &self,
+        &mut self,
         account: &AccountId,
         chats: &[ConversationId],
         from: Option<&str>,
         to: Option<&str>,
     ) {
-        let Some(account) = self.account(account).filter(|_| from != to) else {
+        let mut arranged = self.folders.accounts.get_mut(account);
+        let account = self.accounts.iter().find(|a| &a.id == account);
+        let Some(account) = account.filter(|_| from != to) else {
             return;
         };
         let known = chats.iter().filter_map(|id| account.conversations.get(id));
         for conversation in known.filter(|c| c.joined()) {
-            // In the new one first, so that it is never in none.
-            for (name, on) in [(to, true), (from, false)] {
-                if let Some(name) = name {
-                    account.send(ConversationCommand::SetTag {
-                        conversation: conversation.id.clone(),
-                        tag: ConversationTag::User(name.to_owned()),
-                        on,
-                    });
-                }
+            if let Some(arranged) = &mut arranged {
+                arranged.moved(conversation.id.clone(), from, to);
             }
+            account.send(ConversationCommand::MoveToGroup {
+                conversation: conversation.id.clone(),
+                from: from.map(str::to_owned),
+                to: to.map(str::to_owned),
+            });
         }
     }
 
@@ -582,10 +639,50 @@ mod tests {
     fn what_the_server_repeats_late_ends_where_the_user_put_it() {
         let mut arranged = Arranged::default();
         follow(&mut arranged, &[&["A"]]);
+        let a = arranged.holding(&chat()).unwrap().id;
         let [b, c] = ["B", "C"].map(|name| arranged.create(name.into(), false));
-        arranged.put(&chat(), Some(b));
-        arranged.put(&chat(), Some(c));
+        let go = |from: &str, to: Option<(&str, FolderId)>, arranged: &mut Arranged| {
+            arranged.put(&chat(), to.map(|to| to.1));
+            arranged.moved(chat(), Some(from), to.map(|to| to.0));
+        };
+        go("A", Some(("B", b)), &mut arranged);
+        go("B", Some(("C", c)), &mut arranged);
+        // It stays there all the while.
         let late: [&[&str]; 4] = [&["A", "B"], &["B"], &["B", "C"], &["C"]];
-        assert_eq!(follow(&mut arranged, &late).pop().unwrap(), inside("C"));
+        assert_eq!(follow(&mut arranged, &late), ["C"; 4].map(inside));
+        // Then another device's moves count again.
+        assert_eq!(follow(&mut arranged, &[&["B"]]), [inside("B")]);
+
+        // There and back, and out of all.
+        go("B", Some(("A", a)), &mut arranged);
+        go("A", Some(("B", b)), &mut arranged);
+        let late: [&[&str]; 4] = [&["A", "B"], &["A"], &["A", "B"], &["B"]];
+        assert_eq!(follow(&mut arranged, &late), ["B"; 4].map(inside));
+        go("B", Some(("A", a)), &mut arranged);
+        go("A", None, &mut arranged);
+        let late: [&[&str]; 3] = [&["A", "B"], &["A"], &[]];
+        assert_eq!(follow(&mut arranged, &late), [None, None, None]);
+    }
+
+    #[test]
+    fn another_devices_move_counts_while_ones_own_is_on_its_way() {
+        let mut arranged = Arranged::default();
+        follow(&mut arranged, &[&["A"]]);
+        let b = arranged.create("B".into(), false);
+        arranged.put(&chat(), Some(b));
+        arranged.moved(chat(), Some("A"), Some("B"));
+        assert_eq!(
+            follow(&mut arranged, &[&["A", "B"], &["D"]]),
+            [inside("B"), inside("D")]
+        );
+        // Nor does one that the server never took keep others out for good.
+        arranged.put(&chat(), Some(b));
+        arranged.moved(chat(), Some("D"), Some("B"));
+        let moves = arranged.moves.get_mut(&chat()).unwrap();
+        moves.at = moves.at.checked_sub(Moves::LAST).unwrap();
+        assert_eq!(
+            follow(&mut arranged, &[&["B", "D"], &["D"]]),
+            [inside("B"), inside("D")]
+        );
     }
 }

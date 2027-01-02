@@ -1052,12 +1052,10 @@ impl Conversation {
 }
 
 /// A way the user groups a conversation (Matrix room tags).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ConversationTag {
     Favourite,
     LowPriority,
-    /// One of the user's own groups, by name.
-    User(String),
 }
 
 /// Whether `text` holds every word of `query`, ignoring case: how message

@@ -172,6 +172,14 @@ impl Session {
                 on,
             } => self
                 .errand(move |server| async move { server.set_tag(&conversation, tag, on).await }),
+            ConversationCommand::MoveToGroup {
+                conversation,
+                from,
+                to,
+            } => self.errand(move |server| async move {
+                let (from, to) = (from.as_deref(), to.as_deref());
+                server.move_to_group(&conversation, from, to).await
+            }),
         }
         Ok(())
     }

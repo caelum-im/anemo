@@ -1492,9 +1492,14 @@ async fn rooms_are_filed_marked_unread_and_pinned() {
     };
     anemo.handle.send(tag(ConversationTag::Favourite, true));
     expect_listed(&anemo, "a favourite", &room, Some(&|c| c.favourite)).await;
-    anemo
-        .handle
-        .send(tag(ConversationTag::User("Work".into()), true));
+    let file = |from: Option<&str>, to: Option<&str>| {
+        anemo.handle.send(ConversationCommand::MoveToGroup {
+            conversation: room.clone(),
+            from: from.map(Into::into),
+            to: to.map(Into::into),
+        })
+    };
+    file(None, Some("Work"));
     expect_listed(
         &anemo,
         "in Work",
@@ -1502,6 +1507,23 @@ async fn rooms_are_filed_marked_unread_and_pinned() {
         Some(&|c| c.tags == ["Work"] && c.favourite),
     )
     .await;
+    // No tag may be longer than 255 bytes: it stays where it was.
+    file(Some("Work"), Some(&"x".repeat(300)));
+    anemo
+        .expect("the tag to be turned down", |e| match e {
+            BackendEvent::Error(reason) => reason.contains("255 bytes").then_some(()),
+            _ => None,
+        })
+        .await;
+    file(None, Some("Home"));
+    expect_listed(
+        &anemo,
+        "still in Work",
+        &room,
+        Some(&|c| c.tags == ["Home", "Work"]),
+    )
+    .await;
+    file(Some("Home"), None);
     // Low priority and favourite exclude each other.
     anemo.handle.send(tag(ConversationTag::LowPriority, true));
     expect_listed(
@@ -1511,9 +1533,7 @@ async fn rooms_are_filed_marked_unread_and_pinned() {
         Some(&|c| c.low_priority && !c.favourite),
     )
     .await;
-    anemo
-        .handle
-        .send(tag(ConversationTag::User("Work".into()), false));
+    file(Some("Work"), None);
     expect_listed(&anemo, "out of Work", &room, Some(&|c| c.tags.is_empty())).await;
 
     anemo.handle.send(ConversationCommand::SetMarkedUnread {

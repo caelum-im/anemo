@@ -9040,41 +9040,42 @@ fn folders_are_chosen_in_the_info_and_told_to_the_server(cx: &mut TestAppContext
     app.update_in(&mut cx, |app, window, cx| {
         app.open_side(SideTab::Info, window, cx)
     });
-    let told = || -> Vec<(String, bool)> {
+    let told = || -> Vec<(Option<String>, Option<String>)> {
         let commands = conversation_commands(&rx).into_iter();
-        let tags = commands.filter_map(|command| match command {
-            ConversationCommand::SetTag {
+        let moves = commands.filter_map(|command| match command {
+            ConversationCommand::MoveToGroup {
                 conversation,
-                tag: caelum_core::ConversationTag::User(name),
-                on,
+                from,
+                to,
             } => {
                 assert_eq!(conversation.0, "!a:example.org");
-                Some((name, on))
+                Some((from, to))
             }
             _ => None,
         });
-        tags.collect()
+        moves.collect()
     };
-    let yes = |name: &str| (name.to_owned(), true);
-    let no = |name: &str| (name.to_owned(), false);
+    let to = |name: &str| (None, Some(name.to_owned()));
+    let from = |name: &str| (Some(name.to_owned()), None);
+    let between = |old: &str, new: &str| (Some(old.to_owned()), Some(new.to_owned()));
 
     press(&mut cx, "info-folder-new");
     name_folder(&app, &mut cx, "Work");
-    assert_eq!(told(), [yes("Work")]);
+    assert_eq!(told(), [to("Work")]);
     press(&mut cx, "info-folder-0");
-    assert_eq!(told(), [no("Work")], "pressed again, it is out");
+    assert_eq!(told(), [from("Work")], "pressed again, it is out");
     press(&mut cx, "info-folder-0");
     press(&mut cx, "info-folder-new");
     name_folder(&app, &mut cx, "Home");
-    assert_eq!(told(), [yes("Work"), yes("Home"), no("Work")]);
+    assert_eq!(told(), [to("Work"), between("Work", "Home")]);
     let home = chat.update(&mut cx, |chat, cx| {
         let home = chat.folder_of(&a).expect("in the new one");
         chat.rename_folder(&id, home, "House".into(), cx);
         home
     });
-    assert_eq!(told(), [yes("House"), no("Home")]);
+    assert_eq!(told(), [between("Home", "House")]);
     chat.update(&mut cx, |chat, cx| chat.delete_folder(home, false, cx));
-    assert_eq!(told(), [no("House")]);
+    assert_eq!(told(), [from("House")]);
 
     // As another device filed it.
     let mut filed = chat.read_with(&cx, |chat, _| {
@@ -9165,7 +9166,7 @@ fn a_folders_menu_is_for_all_in_it(cx: &mut TestAppContext) {
     assert!(matches!(
         &conversation_commands(&rx)[..],
         [
-            ConversationCommand::SetTag { on: true, .. },
+            ConversationCommand::MoveToGroup { from: None, to: Some(_), .. },
             ConversationCommand::SetNotify { conversation, level: NotifyLevel::Off },
         ] if *conversation == a
     ));

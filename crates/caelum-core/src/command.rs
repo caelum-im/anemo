@@ -217,11 +217,18 @@ pub enum ConversationCommand {
         conversation: ConversationId,
         show: Option<ShowPictures>,
     },
-    /// Put a conversation in a group, or take it out.
+    /// Mark a conversation that way, or no longer.
     SetTag {
         conversation: ConversationId,
         tag: ConversationTag,
         on: bool,
+    },
+    /// Put a conversation in the user's own group called `to` instead of the
+    /// one called `from`. If it cannot go in the one, it stays in the other.
+    MoveToGroup {
+        conversation: ConversationId,
+        from: Option<String>,
+        to: Option<String>,
     },
     /// Leave a group conversation. The server need not keep it for the user
     /// (where
