@@ -270,9 +270,19 @@ pub enum TimelineEvent {
         conversation: ConversationId,
         query: String,
         messages: Vec<Message>,
-        /// Said about how far the search went, such as that only the
-        /// messages loaded on this device were searched.
-        note: Option<String>,
+        /// How far the search went.
+        reach: SearchReach,
+        /// If not, another answer follows, with these and more.
+        done: bool,
+        error: Option<String>,
+    },
+    /// The answer to `SearchEverywhere`: the newest matching messages, newest
+    /// first, each with the conversation it is in.
+    FoundEverywhere {
+        query: String,
+        messages: Vec<(ConversationId, Message)>,
+        /// How far the search went.
+        reach: SearchReach,
         /// If not, another answer follows, with these and more.
         done: bool,
         error: Option<String>,

@@ -2,10 +2,13 @@
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
 //! The pages that take the place of the open conversation: the rooms of a
-//! space, a server's public rooms, a room or person the user followed a link to,
-//! and a room's settings.
+//! space, a server's public rooms, the messages found in all conversations, a
+//! room or person the user followed a link to, and a room's settings.
 
-use caelum_core::{BackendCommand, ConversationId, DirectoryNetwork, RoomCommand, SpaceChild};
+use caelum_core::{
+    BackendCommand, ConversationCommand, ConversationId, DirectoryNetwork, Message, RoomCommand,
+    SearchReach, SpaceChild,
+};
 use gpui::Context;
 
 use super::{Account, ChatState};
@@ -19,6 +22,8 @@ pub struct Pages {
     pub space_rooms: Option<SpaceRooms>,
     /// The public room directory, while the user browses it.
     pub directory: Option<Directory>,
+    /// The search of every conversation.
+    pub messages: Option<MessageSearch>,
     /// The room the user looks at before joining it.
     pub previewed: Option<PreviewedRoom>,
     /// The person, by their address, whom the user followed a link to.
@@ -105,11 +110,62 @@ pub struct Directory {
     pub error: Option<String>,
 }
 
+/// A search of every conversation.
+#[derive(Default)]
+pub struct MessageSearch {
+    /// What was searched for; empty before the first search.
+    pub query: String,
+    pub loading: bool,
+    /// The messages, newest first, each with the conversation it is in.
+    pub found: Vec<(ConversationId, Message)>,
+    /// How far it went, once there was an answer.
+    pub reach: Option<SearchReach>,
+    pub error: Option<String>,
+}
+
 impl ChatState {
-    /// Whether rooms to join show, a space's or a server's, in the place of
-    /// a conversation.
+    /// Whether rooms to join show, a space's or a server's, or messages that
+    /// were found, in the place of a conversation.
     pub fn page_open(&self) -> bool {
-        self.pages.space_rooms.is_some() || self.pages.directory.is_some()
+        self.pages.space_rooms.is_some()
+            || self.pages.directory.is_some()
+            || self.pages.messages.is_some()
+    }
+
+    /// Searches every conversation for `query`, and shows what it finds. For
+    /// nothing, shows that it can.
+    pub fn search_everywhere(&mut self, query: String, cx: &mut Context<Self>) {
+        self.make_room_for_page(cx);
+        self.pages.space_rooms = None;
+        self.pages.directory = None;
+        let query = query.trim().to_owned();
+        let before = self.pages.messages.take();
+        let searching = before.as_ref().is_some_and(|search| search.loading);
+        if searching || !query.is_empty() {
+            self.send_active(ConversationCommand::SearchEverywhere {
+                query: query.clone(),
+            });
+        }
+        self.pages.messages = Some(MessageSearch {
+            loading: !query.is_empty(),
+            query,
+            // What was found before stays until there is something else.
+            found: before.map(|search| search.found).unwrap_or_default(),
+            ..MessageSearch::default()
+        });
+        if let Some(search) = self.pages.messages.as_mut().filter(|s| !s.loading) {
+            search.found.clear();
+        }
+        cx.notify();
+    }
+
+    /// Ends the search of every conversation, if there is one.
+    fn stop_searching_everywhere(&mut self) {
+        if self.pages.messages.take().is_some_and(|s| s.loading) {
+            self.send_active(ConversationCommand::SearchEverywhere {
+                query: String::new(),
+            });
+        }
     }
 
     /// Closes the open conversation for a page to take its place, until the
@@ -121,11 +177,12 @@ impl ChatState {
         }
     }
 
-    /// Closes the page of rooms, and says which conversation it took the
+    /// Closes the page, and says which conversation it took the
     /// place of.
     pub fn close_page(&mut self, cx: &mut Context<Self>) -> Option<ConversationId> {
         self.pages.space_rooms = None;
         self.pages.directory = None;
+        self.stop_searching_everywhere();
         cx.notify();
         let account = self.active()?;
         let before = self.pages.before.as_ref()?;
@@ -145,6 +202,7 @@ impl ChatState {
     pub fn browse_space(&mut self, space: ConversationId, cx: &mut Context<Self>) {
         self.make_room_for_page(cx);
         self.pages.directory = None;
+        self.stop_searching_everywhere();
         if let Some(account) = self.active() {
             account.send(RoomCommand::ListSpaceRooms {
                 space: space.clone(),
@@ -267,6 +325,7 @@ impl ChatState {
     ) {
         self.make_room_for_page(cx);
         self.pages.space_rooms = None;
+        self.stop_searching_everywhere();
         let server = server
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty());

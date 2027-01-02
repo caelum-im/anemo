@@ -40,6 +40,8 @@ pub(super) struct Fields {
     pub invite: Entity<InputState>,
     /// Searches the open conversation.
     pub search: Entity<InputState>,
+    /// Searches every conversation.
+    pub search_all: Entity<InputState>,
     /// Narrows the conversation list to names containing its text.
     pub list_filter: Entity<InputState>,
 }
@@ -58,7 +60,8 @@ impl Fields {
             rename: field("", Field::Prose),
             topic: field("What it is about", Field::Prose),
             invite: field(super::add::PERSON_HINT, Field::Address),
-            search: field("Words to find", Field::Prose),
+            search: field(crate::i18n::t("search-hint"), Field::Prose),
+            search_all: field(crate::i18n::t("search-hint"), Field::Prose),
             list_filter: field(crate::i18n::t("list-find"), Field::Prose),
         }
     }
@@ -90,6 +93,14 @@ impl Fields {
                         this.submit_search(cx);
                     }
                     InputEvent::Change => this.search_typed(cx),
+                    _ => {}
+                },
+            ),
+            cx.subscribe(
+                &self.search_all,
+                |this, _, event: &InputEvent, cx| match event {
+                    InputEvent::PressEnter { .. } => this.submit_search_all(cx),
+                    InputEvent::Change => this.search_all_typed(cx),
                     _ => {}
                 },
             ),

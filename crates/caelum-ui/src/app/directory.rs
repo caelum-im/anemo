@@ -11,8 +11,9 @@ use gpui::{
 
 use caelum_core::{DirectoryNetwork, Network};
 
-use super::page::{RoomsPage, member_count};
+use super::page::{RoomsPage, member_count, rooms_failed};
 use super::{CaelumApp, choice_chip};
+use crate::i18n::t;
 use crate::icons::{Icon, icon};
 use crate::layout::chip_row;
 use crate::motion::HoverFadeExt as _;
@@ -258,8 +259,8 @@ impl CaelumApp {
             actions: Vec::new(),
             top,
             rows,
-            loading: directory.loading,
-            error: directory.error.clone(),
+            loading: directory.loading.then(|| t("loading")),
+            error: directory.error.as_deref().map(rooms_failed),
             nothing: match (directory.query.is_empty(), network, example) {
                 (true, Some(network), Some(example)) => format!(
                     "This server lists no public rooms of {} yet. Search for the whole name of \

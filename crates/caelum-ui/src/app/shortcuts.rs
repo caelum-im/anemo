@@ -36,6 +36,7 @@ const WINDOW: &[Shortcut] = &[
     shortcut("alt-down", "Next conversation"),
     shortcut("alt-up", "Previous conversation"),
     shortcut("secondary-f", "Search the conversation"),
+    shortcut("secondary-shift-f", "Search all conversations"),
     shortcut("escape", "Close what is open, or go back to writing"),
     shortcut("secondary-=", "Make everything larger"),
     shortcut("secondary--", "Make everything smaller"),
@@ -308,7 +309,8 @@ mod tests {
             assert!(all.iter().all(|s| s.does != "Quit"));
             assert_eq!(WRITING[1].caps(cx).last().unwrap(), "Enter");
             assert_eq!(WINDOW[1].caps(cx).last().unwrap(), "↓");
-            assert_eq!(WINDOW[5].caps(cx).len(), 2);
+            assert_eq!(WINDOW[4].caps(cx).len(), 3);
+            assert_eq!(WINDOW[6].caps(cx).len(), 2);
         });
     }
 }

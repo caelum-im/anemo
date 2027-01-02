@@ -416,6 +416,25 @@ pub enum NotifyLevel {
     Off,
 }
 
+/// How far a search of the messages on this device went.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SearchReach {
+    /// Through what this device happened to load.
+    #[default]
+    Loaded,
+    /// Through that, while the last months are being loaded.
+    Filling,
+    /// Through about the last three months, or less in very busy rooms.
+    Months,
+    /// Through the whole conversation.
+    Whole,
+    /// Through about this many of the newest messages of the conversation.
+    Newest(usize),
+    /// Through all conversations, but for the oldest messages of very long
+    /// ones.
+    Everything,
+}
+
 /// Whose invitations the user takes (Matrix).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InviteRules {

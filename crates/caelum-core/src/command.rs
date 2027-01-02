@@ -168,6 +168,12 @@ pub enum ConversationCommand {
     },
     /// Stop a `SearchFurther`.
     StopSearch(ConversationId),
+    /// Messages in every conversation that contain `query`, ignoring case;
+    /// answered by `FoundEverywhere`. Another search ends it, and one for
+    /// nothing only does that.
+    SearchEverywhere {
+        query: String,
+    },
     /// Look for the message a link is to, by its event ID (Matrix); answered
     /// by `MessageFound`.
     FindMessage {

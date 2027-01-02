@@ -16,9 +16,10 @@ use gpui_base::input::InputState;
 
 use super::add::AddBox;
 use super::info::render_topic;
-use super::page::{RoomsPage, member_count};
+use super::page::{RoomsPage, member_count, rooms_failed};
 use super::rooms::{field_row, save_row, typed_reason};
 use super::{CaelumApp, choice_chip};
+use crate::i18n::t;
 use crate::icons::{Icon, icon};
 use crate::layout::{Edge as _, chip_row, row_gap};
 use crate::motion::HoverFadeExt as _;
@@ -198,8 +199,8 @@ impl CaelumApp {
                 space.map(|space| self.render_space_top(space, listing, palette, window, cx)),
             ),
             rows,
-            loading: listing.loading,
-            error: listing.error.clone(),
+            loading: listing.loading.then(|| t("loading")),
+            error: listing.error.as_deref().map(rooms_failed),
             nothing: "This space lists no rooms.".into(),
             more: listing.more,
         }

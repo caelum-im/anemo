@@ -28,8 +28,9 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::sync::broadcast::{Receiver, error::RecvError, error::TryRecvError};
 use tokio::sync::watch;
 
-use crate::search::{Reach, Text};
+use crate::search::Text;
 use crate::texts::Held;
+use caelum_core::SearchReach;
 
 /// Which rooms the index has. Those of a room are under this name and its
 /// number, and the texts of a chunk under that and the chunk's. The names in
@@ -466,7 +467,7 @@ impl Changes {
 /// out at once what changed, and adds what is missing once the last months
 /// are loaded and whenever nothing came in for a while.
 #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
-pub(crate) async fn keep_filled(index: Index, mut reach: watch::Receiver<Reach>) {
+pub(crate) async fn keep_filled(index: Index, mut reach: watch::Receiver<SearchReach>) {
     let client = index.0.client.clone();
     let Some(cache) = client.event_cache() else {
         return;
@@ -480,7 +481,7 @@ pub(crate) async fn keep_filled(index: Index, mut reach: watch::Receiver<Reach>)
         }
     };
     let filling = async {
-        let months = reach.wait_for(|reach| *reach == Reach::Months).await;
+        let months = reach.wait_for(|reach| *reach == SearchReach::Months).await;
         if months.is_err() {
             return;
         }

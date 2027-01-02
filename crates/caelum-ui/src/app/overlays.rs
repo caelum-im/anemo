@@ -20,6 +20,7 @@ use gpui::{
 use gpui_base::input::{Input, InputEvent, InputState};
 
 use super::navigation::BackTarget;
+use super::search_all::messages_with;
 use super::setup::new_field;
 use super::{AddBox, CaelumApp, MenuKind, Panel, SideTab};
 use crate::PlatformHooks;
@@ -828,6 +829,23 @@ impl CaelumApp {
             .collect()
     }
 
+    #[cfg(test)]
+    pub(super) fn switcher_field(&self) -> Entity<InputState> {
+        self.switcher.input.clone()
+    }
+
+    /// What to look for in messages, which the last row leads to: what was
+    /// typed.
+    fn switcher_query(&self, cx: &gpui::App) -> Option<String> {
+        let query = self.switcher.input.read(cx).value().trim().to_owned();
+        (matches!(self.switcher.purpose, Purpose::Open) && !query.is_empty()).then_some(query)
+    }
+
+    fn switcher_search(&mut self, query: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.switcher.shown = false;
+        self.open_search_all(Some(query), window, cx);
+    }
+
     fn switcher_open(&mut self, m: &Match, window: &mut Window, cx: &mut Context<Self>) {
         // It fades away with the words it had.
         let purpose = self.switcher.purpose.clone();
@@ -858,13 +876,19 @@ impl CaelumApp {
 
     pub(super) fn switcher_open_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let matches = self.switcher_matches(cx);
-        if let Some(m) = matches.get(self.switcher.chosen.min(matches.len().saturating_sub(1))) {
+        let query = self.switcher_query(cx);
+        if let Some(query) = query.filter(|_| self.switcher.chosen >= matches.len()) {
+            self.switcher_search(query, window, cx);
+        } else if let Some(m) =
+            matches.get(self.switcher.chosen.min(matches.len().saturating_sub(1)))
+        {
             self.switcher_open(m, window, cx);
         }
     }
 
     fn switcher_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let count = self.switcher_matches(cx).len();
+        let count =
+            self.switcher_matches(cx).len() + usize::from(self.switcher_query(cx).is_some());
         match event.keystroke.key.as_str() {
             "down" if count > 0 => self.switcher.chosen = (self.switcher.chosen + 1) % count,
             "up" if count > 0 => self.switcher.chosen = (self.switcher.chosen + count - 1) % count,
@@ -886,7 +910,22 @@ impl CaelumApp {
         let closing = !self.switcher.shown;
         let purpose = &self.switcher.purpose;
         let matches = self.switcher_matches(cx);
-        let chosen = self.switcher.chosen.min(matches.len().saturating_sub(1));
+        let query = self.switcher_query(cx);
+        let last = (matches.len() + usize::from(query.is_some())).saturating_sub(1);
+        let chosen = self.switcher.chosen.min(last);
+        let in_messages = query.map(|query| {
+            let on = chosen == matches.len();
+            messages_with("switcher-search-messages", &query, on, palette)
+                .gap_3()
+                .px_3()
+                .py_2()
+                .when(on, |d| {
+                    d.child(icon(Icon::CornerDownLeft, 14., palette.muted_foreground))
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.switcher_search(query.clone(), window, cx)
+                }))
+        });
         let several_accounts = !matches!(purpose, Purpose::Forward(_))
             && self.chat.read(cx).signed_in().nth(1).is_some();
         let focused = self
@@ -1038,6 +1077,7 @@ impl CaelumApp {
                         }),
                 )
             })
+            .children(in_messages)
             .when(!crate::layout::touch_screen(), |d| {
                 d.child(
                     div()

@@ -46,6 +46,8 @@ gpui::actions!(
         Dismiss,
         /// Search the open conversation.
         SearchConversation,
+        /// Search every conversation.
+        SearchMessages,
         /// Show the keyboard shortcuts, or hide them.
         ShowShortcuts,
     ]
@@ -64,6 +66,8 @@ pub fn bind_keys(cx: &mut gpui::App) {
         KeyBinding::new("escape", Dismiss, context),
         KeyBinding::new("ctrl-f", SearchConversation, context),
         KeyBinding::new("cmd-f", SearchConversation, context),
+        KeyBinding::new("ctrl-shift-f", SearchMessages, context),
+        KeyBinding::new("cmd-shift-f", SearchMessages, context),
         KeyBinding::new("ctrl-/", ShowShortcuts, context),
         KeyBinding::new("cmd-/", ShowShortcuts, context),
         // The slash is not a key of its own on every keyboard.
@@ -216,6 +220,7 @@ mod rooms;
 mod row_menu;
 mod schedule;
 mod search;
+mod search_all;
 mod server_accounts;
 mod setup;
 mod share;
@@ -875,6 +880,9 @@ impl CaelumApp {
                 if open && chat.thread.is_none() {
                     this.open_search(window, cx);
                 }
+            }))
+            .on_action(cx.listener(|this, _: &SearchMessages, window, cx| {
+                this.open_search_all(None, window, cx)
             }))
             .on_action(cx.listener(|this, _: &ShowShortcuts, _, cx| {
                 if this.chat.read(cx).signed_in().next().is_some() {

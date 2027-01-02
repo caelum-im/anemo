@@ -1099,7 +1099,7 @@ fn search_results_answer_the_open_conversation_and_query(cx: &mut TestAppContext
                 conversation: room.clone(),
                 query: query.into(),
                 messages: vec![Message::text("1", "@ann:example.org", "lunch?", 1)],
-                note: Some("Only loaded messages.".into()),
+                reach: caelum_core::SearchReach::Loaded,
                 done,
                 error: None,
             })
@@ -1114,7 +1114,7 @@ fn search_results_answer_the_open_conversation_and_query(cx: &mut TestAppContext
         let search = chat.search.as_ref().unwrap();
         assert_eq!(search.messages.len(), 1);
         assert!(!search.loading);
-        assert_eq!(search.note.as_deref(), Some("Only loaded messages."));
+        assert_eq!(search.reach, Some(caelum_core::SearchReach::Loaded));
         chat.close_conversation(cx);
         assert!(chat.search.is_none());
     });
@@ -1146,7 +1146,7 @@ fn a_search_goes_on_through_older_history(cx: &mut TestAppContext) {
                 conversation: room.clone(),
                 query: "lunch".into(),
                 messages: vec![found("new", 9)],
-                note: Some("Only loaded messages.".into()),
+                reach: caelum_core::SearchReach::Loaded,
                 done: true,
                 error: None,
             }),

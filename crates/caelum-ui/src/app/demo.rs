@@ -174,6 +174,11 @@ impl CaelumApp {
         self.submit_search(cx);
     }
 
+    /// Searches all conversations for `query`, as if the user typed it.
+    pub fn demo_search_all(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_search_all(Some(query.to_owned()), window, cx);
+    }
+
     /// Searches the public rooms of a network the server is bridged to.
     pub fn demo_directory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_directory(window, cx);

@@ -322,14 +322,33 @@ impl ChatState {
                 conversation,
                 query,
                 messages,
-                note,
+                reach,
                 done,
                 error,
             } => {
                 let open = is_active && active_conversation.as_ref() == Some(&conversation);
                 if let Some(search) = self.search.as_mut().filter(|s| open && s.query == query) {
                     search.messages = messages;
-                    search.note = note;
+                    search.reach = Some(reach);
+                    search.error = error;
+                    search.loading = !done;
+                }
+            }
+            TimelineEvent::FoundEverywhere {
+                query,
+                messages,
+                reach,
+                done,
+                error,
+            } => {
+                if let Some(search) = self
+                    .pages
+                    .messages
+                    .as_mut()
+                    .filter(|s| is_active && s.query == query)
+                {
+                    search.found = messages;
+                    search.reach = Some(reach);
                     search.error = error;
                     search.loading = !done;
                 }

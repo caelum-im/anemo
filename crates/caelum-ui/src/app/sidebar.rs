@@ -24,6 +24,7 @@ use gpui_base::input::Input;
 use gpui_base::{InputBase, v_virtual_list};
 
 use super::folders::{DraggedChat, INDENT, takes_chats};
+use super::search_all::messages_with;
 use super::{AddBox, CaelumApp, MenuKind, RAIL_WIDTH, SIDEBAR_WIDTH, account_avatar};
 use crate::icons::{Icon, icon};
 use crate::motion::{HoverFade, HoverFadeExt as _};
@@ -902,6 +903,16 @@ impl CaelumApp {
 
         let user_id = account.user_id.clone();
         // Nothing in it takes no room.
+        let looked_for = self.fields.list_filter.read(cx).value().trim().to_owned();
+        let in_messages = (!looked_for.is_empty()).then(|| {
+            messages_with("list-search-messages", &looked_for, false, palette)
+                .tap_height(28.)
+                .gap_2()
+                .px_2()
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_search_all(Some(looked_for.clone()), window, cx)
+                }))
+        });
         let any_tools = search.is_some()
             || list_filter.is_some()
             || question.is_some()
@@ -914,6 +925,7 @@ impl CaelumApp {
             .px_2()
             .when(any_tools, |d| d.pt_2())
             .children(search)
+            .children(in_messages)
             .children(list_filter)
             .children(question)
             .when(self.confirm_sign_out, |d| {

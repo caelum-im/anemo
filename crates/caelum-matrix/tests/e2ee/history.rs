@@ -889,9 +889,9 @@ async fn whole_histories_load_to_be_searched() {
         });
         anemo
             .expect("an answer", |e| match e {
-                BackendEvent::Timeline(TimelineEvent::SearchResults { messages, note, .. }) => {
-                    Some((messages.len(), note.clone().unwrap()))
-                }
+                BackendEvent::Timeline(TimelineEvent::SearchResults {
+                    messages, reach, ..
+                }) => Some((messages.len(), *reach)),
                 _ => None,
             })
             .await
@@ -900,9 +900,9 @@ async fn whole_histories_load_to_be_searched() {
     // when it looks at how far back it has messages.
     tokio::time::timeout(STEP, async {
         loop {
-            let (found, note) = search().await;
-            assert_eq!(found, 0, "{note}");
-            if note == "Searched the messages of about the last three months." {
+            let (found, reach) = search().await;
+            assert_eq!(found, 0, "{reach:?}");
+            if reach == caelum_core::SearchReach::Months {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -918,12 +918,88 @@ async fn whole_histories_load_to_be_searched() {
         })
         .await;
     tokio::time::timeout(STEP, async {
-        while search().await != (1, "Searched all messages of this chat.".into()) {
+        while search().await != (1, caelum_core::SearchReach::Whole) {
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
     })
     .await
     .expect("the history did not load");
+    anemo.stop().await;
+}
+
+/// One search finds what was said in any room, encrypted or not, newest
+/// first, and with the latest edit.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn all_rooms_are_searched_at_once() {
+    let hs = homeserver();
+    let user = unique("everywhere");
+    register(&hs, &user).await;
+    let other = OtherDevice::sign_in(&hs, &user).await;
+    let create = async |name: &str| {
+        let mut create = create_room::v3::Request::new();
+        create.name = Some(name.into());
+        other.client.create_room(create).await.unwrap()
+    };
+    let (kitchen, garden) = (create("Kitchen").await, create("Garden").await);
+    garden.enable_encryption().await.unwrap();
+    let id = |room: &matrix_sdk::Room| ConversationId(room.room_id().to_string());
+    let anemo = Anemo::sign_in(&hs, &user);
+    for room in [&kitchen, &garden] {
+        expect_listed(&anemo, "the rooms", &id(room), Some(&|_| true)).await;
+    }
+    let say = async |room: &matrix_sdk::Room, body: &str| {
+        let content = RoomMessageEventContent::text_plain(body);
+        room.send(content).await.unwrap().response.event_id
+    };
+    say(&kitchen, "Tomato soup").await;
+    say(&garden, "No tomatoes yet").await;
+    let edited = say(&kitchen, "Bread").await;
+    say(&garden, "Soup from the garden").await;
+    let edit = RoomMessageEventContent::text_plain("Bread and soup").make_replacement(
+        matrix_sdk::ruma::events::room::message::ReplacementMetadata::new(edited, None),
+    );
+    kitchen.send(edit).await.unwrap();
+
+    let expected = [
+        (id(&garden), "Soup from the garden".to_owned()),
+        (id(&kitchen), "Bread and soup".to_owned()),
+        (id(&kitchen), "Tomato soup".to_owned()),
+    ];
+    let search = async |query: &str| {
+        anemo.handle.send(ConversationCommand::SearchEverywhere {
+            query: query.into(),
+        });
+        anemo
+            .expect("what was found", |e| match e {
+                BackendEvent::Timeline(TimelineEvent::FoundEverywhere {
+                    query: answered,
+                    messages,
+                    done: true,
+                    error,
+                    ..
+                }) if answered == query => {
+                    assert_eq!(*error, None);
+                    let found = messages.iter().map(|(id, m)| (id.clone(), m.body.clone()));
+                    Some(found.collect::<Vec<_>>())
+                }
+                _ => None,
+            })
+            .await
+    };
+    // The messages take a moment to come in.
+    let mut found = Vec::new();
+    let all = tokio::time::timeout(STEP, async {
+        while found != expected {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            found = search("soup").await;
+        }
+    });
+    if all.await.is_err() {
+        panic!("found {found:?}");
+    }
+    assert_eq!(search("SOUP garden").await, expected[..1]);
+    assert!(search("salad").await.is_empty());
     anemo.stop().await;
 }
 

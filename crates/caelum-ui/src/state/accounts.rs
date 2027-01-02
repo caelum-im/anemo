@@ -243,6 +243,7 @@ impl ChatState {
             self.pages.room_form = None;
             self.pages.policy_rules = None;
             self.pages.directory = None;
+            self.pages.messages = None;
             self.pages.before = None;
             self.list_filter = ListFilter::All;
             cx.notify();
@@ -356,6 +357,7 @@ impl ChatState {
             self.active_conversation = None;
             self.pages.space_rooms = None;
             self.pages.directory = None;
+            self.pages.messages = None;
             self.pages.before = None;
         }
     }

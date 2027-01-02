@@ -3,7 +3,7 @@
 
 //! The search of the open conversation.
 
-use caelum_core::{ConversationCommand, Message};
+use caelum_core::{ConversationCommand, Message, SearchReach};
 use gpui::Context;
 
 use super::ChatState;
@@ -15,7 +15,8 @@ pub struct Search {
     pub query: String,
     pub loading: bool,
     pub messages: Vec<Message>,
-    pub note: Option<String>,
+    /// How far it went, once there was an answer.
+    pub reach: Option<SearchReach>,
     pub error: Option<String>,
     /// It is going on through older history than the device holds.
     pub further: bool,

@@ -6239,6 +6239,134 @@ fn every_new_conversation_starts_at_the_pencil(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn all_conversations_can_be_searched(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    cx.update(|_, cx| bind_keys(cx));
+    let searches = || {
+        conversation_commands(&rx)
+            .into_iter()
+            .filter_map(|command| match command {
+                ConversationCommand::SearchEverywhere { query } => Some(query),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let (a, b) = ("!a:example.org", "!b:example.org");
+    let found = |cx: &mut VisualTestContext, query: &str, done| {
+        let said = |room: &str, id: &str, at| {
+            let mut message = Message::text(id, "@bo:example.org", "Soup for lunch", at);
+            message.event_id = Some(id.into());
+            (ConversationId(room.into()), message)
+        };
+        let event = TimelineEvent::FoundEverywhere {
+            query: query.into(),
+            messages: vec![said(b, "$new", 9), said(a, "$old", 4)],
+            reach: caelum_core::SearchReach::Months,
+            done,
+            error: None,
+        };
+        chat.update(cx, |chat, cx| {
+            chat.apply_test_event(id.clone(), BackendEvent::Timeline(event), cx)
+        });
+        draw(cx);
+    };
+    chat.update(&mut cx, |chat, cx| {
+        chat.open_conversation(ConversationId(a.into()), cx)
+    });
+    let look_for = |cx: &mut VisualTestContext, text: &'static str| {
+        app.update_in(cx, |app, window, cx| {
+            let filter = app.fields.list_filter.clone();
+            filter.update(cx, |s, cx| s.set_value(text, window, cx));
+        });
+        draw(cx);
+    };
+
+    // From a list narrowed to the names with it.
+    draw(&mut cx);
+    assert!(shown(&mut cx, "list-search-messages").is_none());
+    look_for(&mut cx, "soup");
+    press(&mut cx, "list-search-messages");
+    assert_eq!(searches(), ["soup"]);
+    look_for(&mut cx, "");
+    chat.read_with(&cx, |chat, _| {
+        assert!(chat.page_open() && chat.active_conversation.is_none());
+    });
+    // What belongs to another search is not its answer.
+    found(&mut cx, "salad", true);
+    assert!(shown(&mut cx, "found-0").is_none());
+    // What it has found so far shows while it goes on.
+    found(&mut cx, "soup", false);
+    assert!(shown(&mut cx, "found-1").is_some());
+    found(&mut cx, "soup", true);
+
+    // Closed, it makes place for what was open. Opened again, it knows what
+    // was searched for.
+    press(&mut cx, "page-close");
+    chat.read_with(&cx, |chat, _| {
+        assert_eq!(chat.active_conversation.as_ref().unwrap().0, a);
+    });
+    assert!(searches().is_empty());
+    cx.simulate_keystrokes("ctrl-shift-f");
+    draw(&mut cx);
+    assert_eq!(searches(), ["soup"]);
+
+    // A message leads to where it was said.
+    found(&mut cx, "soup", true);
+    press(&mut cx, "found-0");
+    assert!(conversation_commands(&rx).iter().any(|command| matches!(
+        command,
+        ConversationCommand::FindMessage { conversation, message }
+            if conversation.0 == b && message == "$new"
+    )));
+    chat.read_with(&cx, |chat, _| {
+        assert_eq!(chat.active_conversation.as_ref().unwrap().0, b);
+        assert!(!chat.page_open());
+    });
+
+    // The search of one conversation goes on in all of them, and closing
+    // the page ends it.
+    app.update_in(&mut cx, |app, window, cx| {
+        app.open_search(window, cx);
+        let field = app.fields.search.clone();
+        field.update(cx, |s, cx| s.set_value("salad", window, cx));
+    });
+    press(&mut cx, "search-everywhere");
+    press(&mut cx, "page-close");
+    assert_eq!(searches(), ["salad", ""]);
+}
+
+#[gpui::test]
+fn the_switcher_leads_to_messages(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, _dir, _id) = chat_fixture(cx);
+    let searched = |cx: &mut VisualTestContext, text: &'static str, keys: &str| {
+        app.update_in(cx, |app, window, cx| {
+            app.open_switcher(window, cx);
+            let input = app.switcher_field();
+            input.update(cx, |s, cx| s.set_value(text, window, cx));
+        });
+        draw(cx);
+        cx.simulate_keystrokes(keys);
+        draw(cx);
+        conversation_commands(&rx)
+            .into_iter()
+            .find_map(|c| match c {
+                ConversationCommand::SearchEverywhere { query } => Some(query),
+                _ => None,
+            })
+    };
+    // Where a conversation has that name, it comes first.
+    assert_eq!(searched(&mut cx, "!b", "enter"), None);
+    chat.read_with(&cx, |chat, _| {
+        assert_eq!(
+            chat.active_conversation.as_ref().unwrap().0,
+            "!b:example.org"
+        );
+    });
+    assert_eq!(searched(&mut cx, "!b", "down enter"), Some("!b".into()));
+    assert_eq!(searched(&mut cx, "soup", "enter"), Some("soup".into()));
+}
+
+#[gpui::test]
 fn the_rooms_of_a_bridged_network_are_listed_apart(cx: &mut TestAppContext) {
     use caelum_core::{DirectoryNetwork, Network};
     let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);

@@ -12,6 +12,7 @@ use matrix_sdk::{Room, RoomState};
 use crate::error::SdkResult as _;
 use crate::joining::forget_not_encrypted;
 use crate::server::{News, Server};
+use crate::sieve::Sieve;
 use crate::{
     Session, mark_notified_read, mention, notify, read_all, request_history, search, send_event,
     strangers,
@@ -81,6 +82,7 @@ impl Session {
                 known,
             } => self.search_further(conversation, query, known)?,
             ConversationCommand::StopSearch(_) => self.stop_searching(),
+            ConversationCommand::SearchEverywhere { query } => self.search_everywhere(query),
             ConversationCommand::FindMessage {
                 conversation,
                 message,
@@ -234,8 +236,8 @@ impl Session {
         let own = self.client.user_id().context("no user id")?.to_owned();
         let events = self.ctx.events.clone();
         let sieve = self.sieve(&room);
-        let note = self.history.borrow().note(room.room_id());
-        let note = note.unwrap_or_else(|| self.index_reach.borrow().note().to_owned());
+        let reach = self.history.borrow().reach(room.room_id());
+        let reach = reach.unwrap_or_else(|| *self.index_reach.borrow());
         let texts = self.texts.clone();
         self.searching = Some(caelum_core::rt::spawn(async move {
             let send = |mut messages: Vec<caelum_core::Message>, done, error| {
@@ -244,7 +246,7 @@ impl Session {
                     conversation: conversation.clone(),
                     query: query.clone(),
                     messages,
-                    note: Some(note.clone()),
+                    reach,
                     done,
                     error,
                 });
@@ -258,6 +260,39 @@ impl Session {
             }
         }));
         Ok(())
+    }
+
+    /// Searches all rooms the user is in.
+    fn search_everywhere(&mut self, query: String) {
+        self.stop_searching();
+        if query.trim().is_empty() {
+            return;
+        }
+        let client = self.client.clone();
+        let events = self.ctx.events.clone();
+        let (retention, allowed) = (self.retention.clone(), self.allowed.clone());
+        let reach = self.history.borrow().reach_of_all(&client.joined_rooms());
+        let reach = reach.unwrap_or_else(|| *self.index_reach.borrow());
+        let texts = self.texts.clone();
+        self.searching = Some(caelum_core::rt::spawn(async move {
+            let send = |messages, done, error| {
+                events.send(TimelineEvent::FoundEverywhere {
+                    query: query.clone(),
+                    messages,
+                    reach,
+                    done,
+                    error,
+                });
+            };
+            let sieve = |room: &Room| Sieve::new(room, &retention, &allowed);
+            let mut found = Vec::new();
+            let searched = search::everywhere(&client, &query, &texts, sieve, |messages| {
+                found.clone_from(messages);
+                send(messages.clone(), false, None);
+            })
+            .await;
+            send(found, true, searched.err().map(|e| crate::error::plain(&e)));
+        }));
     }
 
     /// Goes on with a search through history this device may not hold.

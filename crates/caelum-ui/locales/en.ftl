@@ -16,6 +16,9 @@ accept = Accept
 decline = Decline
 try-again = Try again
 close = Close
+clear = Clear
+loading = Loading…
+load-more = Load more
 settings = Settings
 sign-out = Sign out
 sign-in-again = Sign in again
@@ -80,6 +83,39 @@ list-invited-by = { $name } invited you
 list-invited = You are invited
 list-mentioned = { $name }, mentioned you
 list-unread = { $name }, unread
+
+## Searching messages, in one conversation or in all
+
+search-hint = Words to find
+search-here = This conversation
+search-everywhere = All conversations
+search-all = Search messages
+search-all-for = Search messages for “{ $query }”
+search-all-about = Finds messages in all your conversations, encrypted ones too.
+search-all-nothing = No message with “{ $query }” was found.
+searching = Searching…
+search-failed = The search failed: { $error }
+search-results = { $count ->
+    [one] 1 result
+   *[other] { $count } results
+}
+# Read out by screen readers. "sender" may be a name, or such as "Ann in Book
+# club".
+search-show = { $sender }: { $text }. Show in the conversation
+# After the name of who wrote a message: the conversation it is in.
+search-in = in { $place }
+search-reach-loaded = Searched the messages this device has loaded.
+search-reach-filling = Searched the messages this device has loaded. It is still loading those of the last three months.
+search-reach-months = Searched the messages of about the last three months.
+# "thousands" is 20 or 100.
+search-reach-newest = Searched about the newest { $thousands },000 messages of this chat.
+search-reach-everything = Searched all messages of your chats, but for the oldest of very long ones.
+search-searched-whole-conversation = Searched the whole conversation.
+
+## Pages in the place of a conversation
+
+back-to-conversations = Back to the conversations
+page-failed = Couldn’t load the list: { $error }
 
 ## The menu of a conversation in the list
 
