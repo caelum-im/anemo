@@ -379,10 +379,11 @@ pub(crate) async fn everywhere(
 
 /// Whether nothing that is indexed at `at_ms` or before belongs with what was
 /// found, which is as much as there may be, and none of it older than
-/// `oldest`. A message is never indexed at a time before its own.
+/// `oldest`. A message is never indexed at a time before its own, but for the
+/// part of a second, which the index leaves out.
 #[cfg_attr(target_family = "wasm", allow(dead_code))]
 fn complete(oldest: &Message, at_ms: i64) -> bool {
-    oldest.timestamp_ms >= at_ms
+    oldest.timestamp_ms >= at_ms + 999
 }
 
 /// The same in the browser, one room after the other, the ones active last
@@ -431,7 +432,11 @@ fn keep(found: &mut Found, room: &Room, sieve: &Sieve, mut messages: Vec<Message
 }
 
 fn add(found: &mut Found, messages: impl IntoIterator<Item = (ConversationId, Message)>) {
-    found.extend(messages);
+    for (room, message) in messages {
+        // New messages move those already read to the next page.
+        found.retain(|(id, known)| *id != room || known.id != message.id);
+        found.push((room, message));
+    }
     found.sort_by_key(|(_, message)| std::cmp::Reverse(message.timestamp_ms));
     found.truncate(LIMIT_EVERYWHERE);
 }
@@ -483,11 +488,14 @@ async fn describe(
         Ok(Some(member)) => member.name().to_owned(),
         _ => original.sender.localpart().to_owned(),
     };
+    // Not later than it came, as in the index: the clock of who sent it may be
+    // ahead.
+    let sent = event.timestamp().unwrap_or(original.origin_server_ts);
     let mut message = Message::text(
         event_id.to_string(),
         original.sender.to_string(),
         shown,
-        i64::from(original.origin_server_ts.0),
+        i64::from(sent.0),
     );
     message.sender_name = sender_name;
     message.own = original.sender == own;
@@ -805,14 +813,27 @@ mod tests {
         add(&mut found, [said("b", 9), said("b", 4)]);
         let ids = |found: &Found| found.iter().map(|(_, m)| m.id.clone()).collect::<Vec<_>>();
         assert_eq!(ids(&found), ["$b9", "$a5", "$b4", "$a3"]);
+        // One that comes again is there once, as it is now.
+        let mut edited = said("b", 4);
+        edited.1.body = "salad".into();
+        add(&mut found, [edited]);
+        assert_eq!(ids(&found), ["$b9", "$a5", "$b4", "$a3"]);
+        assert_eq!(found[2].1.body, "salad");
         add(&mut found, (10..108).map(|at| said("c", at)));
         assert_eq!(found.len(), LIMIT_EVERYWHERE);
         assert_eq!(found.last().unwrap().1.id, "$a5");
         // Old messages that were edited lately are found before newer ones.
-        assert!(!complete(&found.last().unwrap().1, 6));
         add(&mut found, [said("d", 6)]);
         assert_eq!(found.last().unwrap().1.id, "$d6");
-        assert!(complete(&found.last().unwrap().1, 6));
+    }
+
+    #[test]
+    fn a_search_reads_all_of_the_last_second() {
+        let oldest = Message::text("$a", "@ann:example.org", "soup", 10_500);
+        // What is indexed there may be from up to 10,999.
+        assert!(!complete(&oldest, 10_000));
+        assert!(!complete(&oldest, 11_000));
+        assert!(complete(&oldest, 9_000));
     }
 
     #[test]
