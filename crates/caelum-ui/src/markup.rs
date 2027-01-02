@@ -57,16 +57,25 @@ impl Pair {
             Mark::Italic => Self::same("*"),
             Mark::Strike => Self::same("~~"),
             Mark::Spoiler => Self::same("||"),
-            Mark::Code if inside.contains('`') => Pair {
-                open: "`` ".to_owned(),
-                close: " ``".to_owned(),
-            },
-            Mark::Code => Self::same("`"),
+            Mark::Code => Self::code(inside),
             Mark::Color(name) => Pair {
                 open: format!("{{{name}|"),
                 close: "}".to_owned(),
             },
             Mark::Link | Mark::Quote => Self::same(""),
+        }
+    }
+
+    /// Around code: more backticks than `inside` has in a row, which would
+    /// end it otherwise.
+    fn code(inside: &str) -> Self {
+        let marks = "`".repeat(longest_ticks(inside) + 1);
+        match marks.len() {
+            1 => Self::same(&marks),
+            _ => Pair {
+                open: format!("{marks} "),
+                close: format!(" {marks}"),
+            },
         }
     }
 
@@ -82,6 +91,69 @@ impl Pair {
     }
 }
 
+/// How many backticks `text` has in a row at most.
+fn longest_ticks(text: &str) -> usize {
+    text.split(|c| c != '`').map(str::len).max().unwrap_or(0)
+}
+
+/// Code within a line, in which nothing else is a mark.
+#[derive(Debug, PartialEq, Eq)]
+struct Code {
+    inside: Range<usize>,
+    pair: Pair,
+}
+
+impl Code {
+    fn outside(&self) -> Range<usize> {
+        self.inside.start - self.pair.open.len()..self.inside.end + self.pair.close.len()
+    }
+}
+
+/// The code in a line: from some backticks to the next that are as many.
+fn code_in(line: &str) -> Vec<Code> {
+    // Where there are backticks, and how many.
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for (at, _) in line.match_indices('`') {
+        match runs.last_mut() {
+            Some((start, count)) if *start + *count == at => *count += 1,
+            _ => runs.push((at, 1)),
+        }
+    }
+    let (mut found, mut ix) = (Vec::new(), 0);
+    while let Some(&(start, count)) = runs.get(ix) {
+        ix += 1;
+        let ends = runs[ix..].iter().position(|run| run.1 == count);
+        let Some(end) = ends.map(|n| ix + n) else {
+            continue;
+        };
+        ix = end + 1;
+        let held = &line[start + count..runs[end].0];
+        // One space at each end is no part of it.
+        let spaced = held.len() > 2 && held.starts_with(' ') && held.ends_with(' ');
+        let space = if spaced { " " } else { "" };
+        let marks = "`".repeat(count);
+        found.push(Code {
+            inside: start + count + space.len()..runs[end].0 - space.len(),
+            pair: Pair {
+                open: format!("{marks}{space}"),
+                close: format!("{space}{marks}"),
+            },
+        });
+    }
+    found
+}
+
+/// A line without the code in it.
+fn without_code(line: &str) -> String {
+    let (mut rest, mut at) = (String::new(), 0);
+    for code in code_in(line) {
+        rest.push_str(&line[at..code.outside().start]);
+        at = code.outside().end;
+    }
+    rest.push_str(&line[at..]);
+    rest
+}
+
 /// The colour that ends `before`, as in `{red|`.
 fn color_before(before: &str) -> Option<&str> {
     let named = before.strip_suffix('|')?;
@@ -92,7 +164,7 @@ fn color_before(before: &str) -> Option<&str> {
 }
 
 /// The marks right around what is between `before` and `after`, the closest
-/// first.
+/// first, but for those of code.
 fn closest(before: &str, after: &str) -> Vec<Pair> {
     let stars = |text: &str, back: bool| match back {
         true => text.len() - text.trim_end_matches('*').len(),
@@ -104,10 +176,7 @@ fn closest(before: &str, after: &str) -> Vec<Pair> {
         2 => return vec![Pair::same("**")],
         _ => return vec![Pair::same("*"), Pair::same("**")],
     }
-    let fixed = ["~~", "||", "`"].map(Pair::same);
-    let long = Pair::of(Mark::Code, "`");
-    let fixed = [long].into_iter().chain(fixed);
-    for pair in fixed {
+    for pair in ["~~", "||"].map(Pair::same) {
         if before.ends_with(&pair.open) && after.starts_with(&pair.close) {
             return vec![pair];
         }
@@ -122,14 +191,15 @@ fn closest(before: &str, after: &str) -> Vec<Pair> {
 }
 
 /// The marks that `held` starts and ends with, the closest to what they are
-/// around first. None where one ends and another starts, as in
-/// `**a** and **b**`.
+/// around first, but for those of code. None where one ends and another
+/// starts, as in `**a** and **b**`.
 fn at_ends(held: &str) -> Vec<Pair> {
     let starting = held.len() - held.trim_start_matches('*').len();
     let ending = held.len() - held.trim_end_matches('*').len();
     let stars = starting.min(ending).min(3);
     if stars > 0 && held.len() > 2 * stars {
         let inside = &held[stars..held.len() - stars];
+        let inside = without_code(inside);
         let mut runs = inside.split(|c| c != '*').map(str::len);
         return match runs.any(|run| run == stars) {
             true => Vec::new(),
@@ -143,13 +213,11 @@ fn at_ends(held: &str) -> Vec<Pair> {
             open: open.to_owned(),
             close: "}".to_owned(),
         });
-    let fixed = [Mark::Code, Mark::Strike, Mark::Spoiler, Mark::Code];
-    let fixed = fixed.iter().enumerate();
-    let fixed = fixed.map(|(ix, &mark)| Pair::of(mark, if ix == 0 { "`" } else { "" }));
+    let fixed = ["~~", "||"].map(Pair::same);
     let found = color.into_iter().chain(fixed).find(|pair| {
         let inside = held.strip_prefix(&*pair.open);
         let inside = inside.and_then(|inside| inside.strip_suffix(&*pair.close));
-        inside.is_some_and(|i| !i.is_empty() && !i.contains(pair.close.trim()))
+        inside.is_some_and(|i| !i.is_empty() && !without_code(i).contains(&pair.close))
     });
     found.into_iter().collect()
 }
@@ -163,12 +231,34 @@ struct Part {
 }
 
 impl Part {
-    /// What is at `range` of `text`, marks at its ends counted as such.
+    /// What is at `range` of a line of `text`, marks at its ends counted as
+    /// such. Part of some code stands for all of it, as only all of it can be
+    /// marked.
     fn at(text: &str, range: Range<usize>) -> Self {
-        let (mut inside, mut marks) = (range.clone(), Vec::new());
+        let line = lines(text, &range);
+        let around = code_in(&text[line.clone()]).into_iter().find(|code| {
+            let all = code.outside();
+            let ticks = code.pair.open.trim_end().len();
+            line.start + all.start + ticks <= range.start
+                && range.end <= line.start + all.end - ticks
+        });
+        let (range, mut inside, mut marks) = match around {
+            Some(code) => {
+                let here = |r: Range<usize>| line.start + r.start..line.start + r.end;
+                (here(code.outside()), here(code.inside), vec![code.pair])
+            }
+            None => (range.clone(), range, Vec::new()),
+        };
         // Marks within the range, from outside in.
-        loop {
-            let found = at_ends(&text[inside.clone()]);
+        while !marks.iter().any(|pair| pair.is(Mark::Code)) {
+            let held = &text[inside.clone()];
+            let code = code_in(held).into_iter().next();
+            if let Some(code) = code.filter(|code| code.outside() == (0..held.len())) {
+                inside = inside.start + code.inside.start..inside.start + code.inside.end;
+                marks.insert(0, code.pair);
+                break;
+            }
+            let found = at_ends(held);
             if found.is_empty() {
                 break;
             }
@@ -334,11 +424,27 @@ pub fn toggle(text: &str, range: Range<usize>, mark: Mark) -> Change {
 /// The link that `range` is the text of.
 fn link_around(text: &str, range: &Range<usize>) -> Option<Range<usize>> {
     let address = text[range.end..].strip_prefix("](")?;
-    let end = address
-        .find([')', '\n'])
-        .filter(|&at| address[at..].starts_with(')'))?;
+    let end = address_end(address)?;
     let starts = text[..range.start].ends_with('[');
     starts.then(|| range.start - 1..range.end + 2 + end + 1)
+}
+
+/// Where the parenthesis is that ends the address `rest` starts with. The
+/// address may have pairs of them itself, or any after a backslash.
+fn address_end(rest: &str) -> Option<usize> {
+    let (mut open, mut escaped) = (0, false);
+    for (at, c) in rest.char_indices() {
+        match c {
+            '\n' => return None,
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '(' => open += 1,
+            ')' if open == 0 => return Some(at),
+            ')' => open -= 1,
+            _ => {}
+        }
+    }
+    None
 }
 
 fn toggle_link(text: &str, range: Range<usize>) -> Change {
@@ -421,7 +527,9 @@ fn fence_around(text: &str, range: &Range<usize>) -> Option<Range<usize>> {
     let opens = before.rfind('\n').map_or(0, |at| at + 1);
     let after = text[lines.end..].strip_prefix('\n')?;
     let closes = after.lines().next()?;
-    let fenced = before[opens..].starts_with(FENCE) && closes.trim_end() == FENCE;
+    let ticks = |line: &str| line.len() - line.trim_start_matches('`').len();
+    let count = ticks(&before[opens..]);
+    let fenced = count >= FENCE.len() && closes.trim_end() == "`".repeat(count);
     fenced.then(|| opens..lines.end + 1 + closes.len())
 }
 
@@ -435,10 +543,12 @@ fn toggle_fence(text: &str, range: Range<usize>) -> Change {
             text: held.to_owned(),
         };
     }
-    let start = lines.start + FENCE.len() + 1;
+    // Longer than any in there, which would end it.
+    let fence = "`".repeat(FENCE.len().max(longest_ticks(held) + 1));
+    let start = lines.start + fence.len() + 1;
     Change {
         selected: start..start + held.len(),
-        text: format!("{FENCE}\n{held}\n{FENCE}"),
+        text: format!("{fence}\n{held}\n{fence}"),
         range: lines,
     }
 }
@@ -509,6 +619,40 @@ mod tests {
         assert_eq!(toggled("«`` a`b ``»", Mark::Code), "«a`b»");
         let two = "«**a** and **b**»";
         assert_eq!(toggled(two, Mark::Strike), "~~«**a** and **b**»~~");
+    }
+
+    #[test]
+    fn nothing_in_code_is_a_mark() {
+        // The stars are part of the code, whether its marks are selected.
+        both_ways(Mark::Bold, "`«**a**»`", "**`«**a**»`**");
+        assert_eq!(toggled("«`**a**`»", Mark::Bold), "**`«**a**»`**");
+        assert_eq!(toggled("«**`*a*`**»", Mark::Bold), "`«*a*»`");
+        // Part of it stands for all of it.
+        assert_eq!(toggled("`a «b» c`", Mark::Bold), "**`«a b c»`**");
+        assert_eq!(toggled("`a «b» c`", Mark::Code), "«a b c»");
+        // What is between two is in neither.
+        both_ways(Mark::Bold, "`a` «b» `c`", "`a` **«b»** `c`");
+        both_ways(Mark::Strike, "«`a` b `c`»", "~~«`a` b `c`»~~");
+        // Marks in it do not end the ones around it.
+        assert_eq!(toggled("«**`**a**`**»", Mark::Bold), "`«**a**»`");
+        assert_eq!(toggled("«~~`~~`~~»", Mark::Strike), "`«~~»`");
+    }
+
+    #[test]
+    fn code_ends_after_the_backticks_in_it() {
+        both_ways(Mark::Code, "«a``b»", "``` «a``b» ```");
+        assert_eq!(toggled("«`` ` ``»", Mark::Code), "«`»");
+        assert_eq!(toggled("``«a»``", Mark::Code), "«a»");
+        both_ways(Mark::Code, "«a\n```\nb»\nc", "````\n«a\n```\nb»\n````\nc");
+    }
+
+    #[test]
+    fn a_link_ends_after_the_parentheses_in_it() {
+        let gone = |text| toggled(text, Mark::Link);
+        assert_eq!(gone("[«a»](https://b.org/c_(d)) e"), "«a» e");
+        assert_eq!(gone("[«a»](https://b.org/c\\)d) (e)"), "«a» (e)");
+        let (text, range) = selected("[«a»](https://b.org/c_(d\ne)");
+        assert!(!has(&text, range, Mark::Link), "it does not end");
     }
 
     #[test]
