@@ -109,7 +109,9 @@ impl CaelumApp {
             .debug_selector(move || id.to_owned())
         };
         let coloring = self.open.coloring;
-        let bar = div().id("format-bar").flex().overflow_x_scroll();
+        // The padding is in what scrolls, which would cut off the ring around
+        // the button with the focus.
+        let bar = div().id("format-bar").flex().p_1().overflow_x_scroll();
         let bar = match coloring {
             false => bar
                 .child(button(
@@ -199,6 +201,7 @@ impl CaelumApp {
                         .items_center()
                         .justify_center()
                         .size(target_size(space::ICON_BUTTON))
+                        .rounded(px(8.))
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.mark_written(mark, window, cx)
@@ -232,7 +235,6 @@ impl CaelumApp {
                 // A press would give a button the focus, and with that close
                 // the on-screen keyboard, and this.
                 .capture_any_mouse_down(|_, window, _| window.prevent_default())
-                .p_1()
                 .rounded(px(10.))
                 .border_1()
                 .border_color(palette.border)

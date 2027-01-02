@@ -59,7 +59,8 @@ impl Button {
                     spread_radius: px(spread),
                     inset: false,
                 };
-                style.shadow(vec![ring(gap, 2.), ring(color, 4.)])
+                // The last is painted over the others.
+                style.shadow(vec![ring(color, 4.), ring(gap, 2.)])
             }),
             None => button,
         }
