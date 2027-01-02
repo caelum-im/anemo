@@ -51,9 +51,22 @@ HEADERS = """
     util.h utime.h utmpx.h uuid/uuid.h wchar.h wctype.h xlocale.h
 """.split()
 
-# What no header declares, or only for other systems: all of it was there
-# before iOS 12.
+# What compilers call, and no header declares. All of it is older than iOS 12:
+# the checks of buffers and stacks, unwinding, counting references (since
+# iOS 5; _objc_alloc since iOS 7), and how the program finds its functions.
 UNDECLARED = set("""
+    ___bzero ___cxa_atexit ___memcpy_chk ___memmove_chk ___memset_chk
+    ___snprintf_chk ___sprintf_chk ___stack_chk_fail ___stack_chk_guard
+    ___strcat_chk ___strcpy_chk ___strlcat_chk ___strlcpy_chk ___strncat_chk
+    ___strncpy_chk ___vsnprintf_chk
+    __Unwind_GetDataRelBase __Unwind_GetTextRelBase
+    _objc_alloc _objc_autorelease _objc_autoreleasePoolPop
+    _objc_autoreleasePoolPush _objc_autoreleaseReturnValue _objc_copyWeak
+    _objc_destroyWeak _objc_initWeak _objc_loadWeakRetained _objc_moveWeak
+    _objc_release _objc_retain _objc_retainAutorelease
+    _objc_retainAutoreleaseReturnValue _objc_retainAutoreleasedReturnValue
+    _objc_retainBlock _objc_storeStrong _objc_storeWeak
+    dyld_stub_binder
 """.split())
 
 IMPORT = re.compile(r"\(undefined[^)]*\) (weak )?external (?:\[[^]]*\] )?(\S+) \(from ([^)]+)\)")
