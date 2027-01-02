@@ -4,11 +4,10 @@
 //! What others learn of the user, and whom to keep away from.
 
 use caelum_core::{
-    AccountCommand, BackendCommand, DeviceTrust, InviteFilter, InviteRules, MediaPreviews,
-    PolicyList, ShowPictures,
+    AccountCommand, DeviceTrust, InviteFilter, InviteRules, MediaPreviews, PolicyList, ShowPictures,
 };
 use gpui::prelude::FluentBuilder as _;
-use gpui::{Context, Entity, FontWeight, ParentElement as _, Styled as _, Window, div};
+use gpui::{Context, Entity, ParentElement as _, Styled as _, Window, div};
 use gpui_base::input::InputState;
 
 use super::{SettingsEvent, SettingsPanel};
@@ -132,57 +131,15 @@ impl SettingsPanel {
         palette: &Palette,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let seen = "Anyone can see that you are in a call, and since when, but not with whom";
-        let choices = [
-            (true, "Show when I am in a call", seen.to_owned()),
-            (
-                false,
-                "Hide my calls",
-                "Only the people in the chat see it".to_owned(),
-            ),
-        ];
-        let command = AccountCommand::ShareCalls;
-        self.render_shares("Calls", "calls", choices, shares, command, palette, cx)
-    }
-
-    /// A choice of whether the profile says something, by what each answer
-    /// means.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn render_shares(
-        &self,
-        title: &'static str,
-        id: &'static str,
-        choices: [(bool, &'static str, String); 2],
-        shares: bool,
-        command: fn(bool) -> AccountCommand,
-        palette: &Palette,
-        cx: &Context<Self>,
-    ) -> gpui::Div {
-        let list = choices.into_iter().fold(
-            crate::widgets::radio_list(),
-            |list, (share, label, meaning)| {
-                let on = shares == share;
-                let id = gpui::ElementId::Name(format!("{id}-{share}").into());
-                let row = crate::widgets::radio_row(id, label, meaning, on, palette);
-                list.child(row.on_click(cx.listener(move |this, _, _, cx| {
-                    if !on {
-                        this.send(command(share), cx);
-                    }
-                })))
-            },
-        );
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .t_meta()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(palette.muted_foreground)
-                    .child(title),
-            )
-            .child(list)
+        self.render_switch(
+            "share-calls",
+            "Show when I am in a call",
+            "Anyone can see that you are in a call, and since when, but not with whom",
+            shares,
+            palette,
+            cx,
+            |this, on, cx| this.send(AccountCommand::ShareCalls(on), cx),
+        )
     }
 
     pub(super) fn render_privacy(
@@ -191,40 +148,20 @@ impl SettingsPanel {
         palette: &Palette,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let private = account.privacy.private_receipts;
-        let mut list = crate::widgets::radio_list();
-        for (value, label, meaning) in [
-            (
-                false,
-                t("read-receipts-send"),
-                t("read-receipts-send-about"),
-            ),
-            (
-                true,
-                t("read-receipts-private"),
-                t("read-receipts-private-about"),
-            ),
-        ] {
-            let on = private == value;
-            list = list.child(
-                crate::widgets::radio_row(
-                    gpui::ElementId::Name(format!("receipts-{value}").into()),
-                    label,
-                    meaning,
-                    on,
-                    palette,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !on {
-                        this.send(
-                            BackendCommand::Account(AccountCommand::SetPrivateReceipts(value)),
-                            cx,
-                        );
-                    }
-                })),
-            );
-        }
-        list
+        let sends = !account.privacy.private_receipts;
+        let meaning = match sends {
+            true => t("read-receipts-send-about"),
+            false => t("read-receipts-private-about"),
+        };
+        self.render_switch(
+            "read-receipts",
+            t("read-receipts-send"),
+            meaning,
+            sends,
+            palette,
+            cx,
+            |this, on, cx| this.send(AccountCommand::SetPrivateReceipts(!on), cx),
+        )
     }
 
     /// Which devices can read what the user sends in encrypted chats.
@@ -234,40 +171,16 @@ impl SettingsPanel {
         palette: &Palette,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let mut list = crate::widgets::radio_list();
-        for (value, label, meaning) in [
-            (
-                false,
-                "All devices of the people in a chat",
-                "Also the ones their owners have not verified",
-            ),
-            (
-                true,
-                "Only devices their owners verified",
-                "Keeps out devices someone else may have added to an account. People who have not \
-                 set up verification cannot read what you send, or hear you in calls",
-            ),
-        ] {
-            let on = account.crypto.verified_only == value;
-            list = list.child(
-                crate::widgets::radio_row(
-                    gpui::ElementId::Name(format!("verified-only-{value}").into()),
-                    label,
-                    meaning,
-                    on,
-                    palette,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !on {
-                        this.send(
-                            BackendCommand::Account(AccountCommand::SetVerifiedOnly(value)),
-                            cx,
-                        );
-                    }
-                })),
-            );
-        }
-        list
+        self.render_switch(
+            "verified-only",
+            "Send only to verified devices",
+            "Keeps out devices someone else may have added to an account. People who have not set \
+             up verification cannot read what you send, or hear you in calls.",
+            account.crypto.verified_only,
+            palette,
+            cx,
+            |this, on, cx| this.send(AccountCommand::SetVerifiedOnly(on), cx),
+        )
     }
 
     pub(super) fn render_ignored(
@@ -340,32 +253,18 @@ impl SettingsPanel {
     ) -> gpui::Div {
         let mut section = div().flex().flex_col().gap_3();
         if let Some(refuses) = rules.refuse_all {
-            let mut list = crate::widgets::radio_list();
-            for (value, label, meaning) in [
-                (
-                    false,
-                    "People can invite you",
-                    "Except the ones you block below",
-                ),
-                (
-                    true,
-                    "Nobody can invite you",
-                    "Your server turns all invitations down",
-                ),
-            ] {
-                let on = refuses == value;
-                let id = gpui::ElementId::Name(format!("refuse-all-{value}").into());
-                list = list.child(
-                    crate::widgets::radio_row(id, label, meaning, on, palette).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            if !on {
-                                this.send(AccountCommand::RefuseAllInvites(value), cx);
-                            }
-                        }),
-                    ),
-                );
-            }
-            section = section.child(list);
+            section = section.child(self.render_switch(
+                "take-invites",
+                "Let people invite you",
+                match refuses {
+                    false => "Except the ones you block below",
+                    true => "Your server turns all invitations down",
+                },
+                !refuses,
+                palette,
+                cx,
+                |this, on, cx| this.send(AccountCommand::RefuseAllInvites(!on), cx),
+            ));
         }
         section
             .child(self.render_invite_filter(
@@ -655,32 +554,27 @@ impl SettingsPanel {
                 )),
             );
         }
-        div().flex().flex_col().gap_3().child(list).child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .t_small()
-                        .text_color(palette.muted_foreground)
-                        .child("Pictures of the people and rooms you are invited by"),
-                )
-                .child(self.render_choice(
-                    "invite-pictures",
-                    &[(true, "Show"), (false, "Hide")],
-                    chosen.of_invites,
-                    palette,
-                    cx,
-                    move |this, of_invites, cx| {
-                        let chosen = MediaPreviews {
-                            of_invites,
-                            ..chosen
-                        };
-                        this.send(AccountCommand::SetMediaPreviews(chosen), cx);
-                    },
-                )),
-        )
+        let of_invites = self.render_switch(
+            "invite-pictures",
+            "Show pictures with invitations",
+            "Of the people and rooms you are invited by",
+            chosen.of_invites,
+            palette,
+            cx,
+            move |this, of_invites, cx| {
+                let chosen = MediaPreviews {
+                    of_invites,
+                    ..chosen
+                };
+                this.send(AccountCommand::SetMediaPreviews(chosen), cx);
+            },
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(list)
+            .child(of_invites)
     }
 
     /// Whether notifications say no more than how many messages are new.
@@ -689,32 +583,30 @@ impl SettingsPanel {
         palette: &Palette,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let on = self.chat.read(cx).hides_notifications();
-        crate::widgets::radio_list().child(
-            crate::widgets::switch_row(
-                "hide-notifications",
-                t("hide-notifications"),
-                t("hide-notifications-about"),
-                on,
-                palette,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
+        self.render_switch(
+            "hide-notifications",
+            t("hide-notifications"),
+            t("hide-notifications-about"),
+            self.chat.read(cx).hides_notifications(),
+            palette,
+            cx,
+            |this, on, cx| {
                 this.chat
-                    .update(cx, |chat, cx| chat.set_hide_notifications(!on, cx));
+                    .update(cx, |chat, cx| chat.set_hide_notifications(on, cx));
                 if let Some(tabs) = &this.hooks.hide_notifications {
-                    (tabs.tell)(!on);
+                    (tabs.tell)(on);
                 }
-                cx.notify();
-            })),
+            },
         )
     }
 
     /// Whether links to GIFs load before the user asks, where that tells
     /// someone about them.
     pub(super) fn render_gif_links(&self, palette: &Palette, cx: &Context<Self>) -> gpui::Div {
-        let choices = self.render_choice(
+        self.render_switch(
             "settings-gif-links",
-            &[(false, t("gif-links-ask")), (true, t("gif-links-load"))],
+            t("gif-links-load"),
+            t("gif-links-about"),
             self.chat.read(cx).loads_gif_links(),
             palette,
             cx,
@@ -722,12 +614,6 @@ impl SettingsPanel {
                 this.chat
                     .update(cx, |chat, cx| chat.set_load_gif_links(on, cx))
             },
-        );
-        div().flex().flex_col().gap_3().child(choices).child(
-            div()
-                .t_small()
-                .text_color(palette.muted_foreground)
-                .child(t("gif-links-about")),
         )
     }
 

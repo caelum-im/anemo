@@ -1721,6 +1721,23 @@ pub(super) fn field_row(
         )
 }
 
+/// The same for something that is `saved` as it is: **Save** can be pressed
+/// once it says something else.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn save_row(
+    id: &'static str,
+    label: &'static str,
+    input: &Entity<InputState>,
+    saved: &str,
+    palette: &Palette,
+    window: &Window,
+    cx: &Context<CaelumApp>,
+    save: impl Fn(&mut CaelumApp, &mut Window, &mut Context<CaelumApp>) + 'static,
+) -> gpui::Div {
+    let submit = cx.listener(move |this, _, window, cx| save(this, window, cx));
+    crate::widgets::save_field(id, label, input, saved, palette, window, cx, submit)
+}
+
 /// A question with a button that does what it asks and one that does not.
 pub(super) fn confirm_box(
     question: impl Into<gpui::SharedString>,

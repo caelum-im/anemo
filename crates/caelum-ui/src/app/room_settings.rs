@@ -15,7 +15,7 @@ use gpui::{
     prelude::FluentBuilder as _,
 };
 
-use super::rooms::{Confirm, confirm_box, field_row};
+use super::rooms::{Confirm, confirm_box, field_row, save_row};
 use super::{CaelumApp, Detail, WIDE_LAYOUT, action_chip, choice_chip};
 use crate::icons::{Icon, icon};
 use crate::layout::{Edge as _, chip_row, form_row};
@@ -239,11 +239,11 @@ impl CaelumApp {
             about = about.child(self.render_room_picture(conversation, palette, cx));
         }
         if details.can_rename {
-            about = about.child(field_row(
+            about = about.child(save_row(
                 "rename",
                 "Name",
                 &self.fields.rename,
-                "Rename",
+                &conversation.name,
                 palette,
                 window,
                 cx,
@@ -251,11 +251,11 @@ impl CaelumApp {
             ));
         }
         if details.can_set_topic {
-            about = about.child(field_row(
+            about = about.child(save_row(
                 "topic",
                 "Topic",
                 &self.fields.topic,
-                "Set",
+                details.topic.as_deref().unwrap_or_default(),
                 palette,
                 window,
                 cx,

@@ -278,7 +278,6 @@ page-privacy = Soukromí a zabezpečení
 page-sessions = Relace
 page-account = Účet
 page-device = Toto zařízení
-page-app = Tato aplikace
 page-lock = Zámek aplikace
 
 ## Settings: the parts of the pages
@@ -299,7 +298,6 @@ part-pictures = Obrázky a videa
 hide-notifications = Skrýt oznámení
 hide-notifications-about = Oznámení nevydávají zvuk a říkají jen, kolik máte nových zpráv, ne kdo psal nebo co. Hovory stále vyzvánějí, ale neříkají, kdo volá. Platí pro všechny účty na tomto zařízení.
 part-gif-links = Odkazy na GIFy
-gif-links-ask = Nejdřív se zeptat
 gif-links-load = Načítat automaticky
 gif-links-about = V šifrovaných místnostech prozradí načtení obrázku, na který odkaz vede, tento odkaz vašemu domovskému serveru. V ostatních místnostech se takové odkazy načítají vždy. Platí pro všechny účty na tomto zařízení.
 part-ignored = Ignorovaní lidé
@@ -329,7 +327,6 @@ part-about = O aplikaci
 
 read-receipts-send = Odesílat potvrzení o přečtení
 read-receipts-send-about = Ostatní vidí podle značek u svých zpráv, kam až jste četli
-read-receipts-private = Ponechat potvrzení o přečtení soukromá
 read-receipts-private-about = Vaše ostatní zařízení stále vědí, co jste přečetli; ostatní lidé ne
 
 ## Settings: this app

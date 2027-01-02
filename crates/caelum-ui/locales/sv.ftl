@@ -275,7 +275,6 @@ page-privacy = Integritet och säkerhet
 page-sessions = Sessioner
 page-account = Konto
 page-device = Den här enheten
-page-app = Den här appen
 page-lock = Applås
 
 ## Settings: the parts of the pages
@@ -296,7 +295,6 @@ part-pictures = Bilder och videor
 hide-notifications = Dölj aviseringar
 hide-notifications-about = Aviseringarna låter inte och säger bara hur många nya meddelanden du har, inte vem som skrev eller vad. Samtal ringer fortfarande, utan att säga vem som ringer. Gäller alla konton på den här enheten.
 part-gif-links = GIF-länkar
-gif-links-ask = Fråga först
 gif-links-load = Läs in automatiskt
 gif-links-about = I krypterade rum får din hemserver veta länken när bilden den leder till läses in. I andra rum läses sådana länkar alltid in. Gäller alla konton på den här enheten.
 part-ignored = Ignorerade personer
@@ -326,7 +324,6 @@ part-about = Om
 
 read-receipts-send = Skicka läskvitton
 read-receipts-send-about = Andra ser hur långt du har läst, med bockar på sina meddelanden
-read-receipts-private = Håll läskvitton privata
 read-receipts-private-about = Dina andra enheter vet fortfarande vad du har läst, men inte andra personer
 
 ## Settings: this app

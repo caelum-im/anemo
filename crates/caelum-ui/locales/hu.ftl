@@ -275,7 +275,6 @@ page-privacy = Adatvédelem és biztonság
 page-sessions = Munkamenetek
 page-account = Fiók
 page-device = Ez az eszköz
-page-app = Ez az alkalmazás
 page-lock = Alkalmazászár
 
 ## Settings: the parts of the pages
@@ -296,7 +295,6 @@ part-pictures = Képek és videók
 hide-notifications = Értesítések elrejtése
 hide-notifications-about = Az értesítések nem adnak hangot, és csak azt mondják meg, hány új üzeneted van, azt nem, hogy ki írt vagy mit. A hívások továbbra is csengenek, de nem mondják meg, ki hív. Az eszközön lévő összes fiókra vonatkozik.
 part-gif-links = GIF-hivatkozások
-gif-links-ask = Előbb kérdezzen
 gif-links-load = Automatikus betöltés
 gif-links-about = Titkosított szobákban a hivatkozott kép betöltése felfedi a hivatkozást a saját kiszolgálód előtt. Más szobákban az ilyen hivatkozások mindig betöltődnek. Az eszközön lévő összes fiókra vonatkozik.
 part-ignored = Mellőzött emberek
@@ -326,7 +324,6 @@ part-about = Névjegy
 
 read-receipts-send = Olvasási visszajelzések küldése
 read-receipts-send-about = Mások az üzeneteiken lévő pipákból látják, meddig olvastál
-read-receipts-private = Olvasási visszajelzések titokban tartása
 read-receipts-private-about = A többi eszközöd továbbra is tudja, mit olvastál el; mások nem
 
 ## Settings: this app

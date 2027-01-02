@@ -8,7 +8,7 @@ use gpui::IntoElement as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, Context, FontWeight, ParentElement as _, Styled as _, Window, div};
 
-use super::{SettingsPanel, answers, field_with_button};
+use super::{SettingsPanel, answers, field_with_button, save_field};
 use crate::i18n::t;
 use crate::icons::{Icon, icon};
 use crate::state::{Account, WhileAway};
@@ -143,36 +143,23 @@ impl SettingsPanel {
     ) -> gpui::Div {
         // Turned on by now.
         let asking = self.keeping_messages && !state.on;
-        let choices = [
-            (
-                true,
-                "Keep new messages readable",
-                "Your server holds their keys for you, and only your recovery key opens them",
-            ),
-            (
-                false,
-                "Leave new messages locked",
-                "You won’t be able to read encrypted messages sent in that time",
-            ),
-        ];
-        let mut list = crate::widgets::radio_list();
-        for (keep, label, meaning) in choices {
-            let on = (state.on || asking) == keep;
-            let id = gpui::ElementId::Name(format!("while-away-{keep}").into());
-            let row = crate::widgets::radio_row(id, label, meaning, on, palette);
-            list = list.child(row.on_click(cx.listener(move |this, _, window, cx| {
-                if on {
-                    return;
-                }
+        let list = self.render_switch_in(
+            "while-away",
+            "Keep new messages readable",
+            "Your server holds their keys for you, and only your recovery key opens them. \
+             Otherwise you cannot read encrypted messages sent in that time.",
+            state.on || asking,
+            palette,
+            cx,
+            move |this, on, window, cx| {
                 this.keeping_messages = false;
-                if keep {
+                if on {
                     this.ask_recovery_key(window, cx);
                 } else if !asking {
                     this.set_while_away(EncryptionCommand::StopKeysWhileAway, cx);
                 }
-                cx.notify();
-            })));
-        }
+            },
+        );
         let mut column = div().flex().flex_col().gap_3().child(list);
         if asking && !state.busy {
             column = column.child(field_with_button(
@@ -362,11 +349,11 @@ impl SettingsPanel {
                     ),
             );
         if renaming {
-            row = row.child(field_with_button(
+            row = row.child(save_field(
                 "device-name",
                 "Session name",
                 &self.device_name,
-                "Rename",
+                &name,
                 palette,
                 window,
                 cx,

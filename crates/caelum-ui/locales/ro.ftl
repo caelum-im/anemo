@@ -278,7 +278,6 @@ page-privacy = Confidențialitate și securitate
 page-sessions = Sesiuni
 page-account = Cont
 page-device = Acest dispozitiv
-page-app = Această aplicație
 page-lock = Blocarea aplicației
 
 ## Settings: the parts of the pages
@@ -299,7 +298,6 @@ part-pictures = Imagini și videoclipuri
 hide-notifications = Ascunde notificările
 hide-notifications-about = Notificările nu scot sunete și spun doar câte mesaje noi ai, nu cine a scris sau ce. Apelurile sună în continuare, fără să spună cine sună. Se aplică tuturor conturilor de pe acest dispozitiv.
 part-gif-links = Linkuri către GIF-uri
-gif-links-ask = Întreabă mai întâi
 gif-links-load = Încarcă automat
 gif-links-about = În camerele criptate, încărcarea imaginii spre care duce un link îi dezvăluie linkul serverului tău. În celelalte camere, astfel de linkuri se încarcă mereu. Se aplică tuturor conturilor de pe acest dispozitiv.
 part-ignored = Persoane ignorate
@@ -329,7 +327,6 @@ part-about = Despre
 
 read-receipts-send = Trimite confirmări de citire
 read-receipts-send-about = Ceilalți văd până unde ai citit, prin bife la mesajele lor
-read-receipts-private = Păstrează private confirmările de citire
 read-receipts-private-about = Celelalte dispozitive ale tale știu în continuare ce ai citit; ceilalți nu
 
 ## Settings: this app

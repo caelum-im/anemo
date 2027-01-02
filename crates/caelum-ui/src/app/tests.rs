@@ -4334,11 +4334,11 @@ fn the_app_speaks_another_language(cx: &mut TestAppContext) {
     };
     assert_eq!(app.read_with(&cx, |app, cx| kind(app, cx)), "Leave A…");
     press(&mut cx, "open-settings");
-    press(&mut cx, "settings-page-This app");
+    press(&mut cx, "settings-page-Appearance");
     press(&mut cx, "settings-language");
     press(&mut cx, "language-de");
     assert_eq!(app.read_with(&cx, |app, cx| kind(app, cx)), "A verlassen …");
-    assert!(shown(&mut cx, "settings-page-Diese App").is_some());
+    assert!(shown(&mut cx, "settings-page-Profil").is_some());
     set_language(Language::En);
     let storage = Storage::new(dir.path(), false).unwrap();
     let _again = cx.new(|cx| ChatState::new(storage, cx));
@@ -4355,7 +4355,7 @@ fn the_languages_are_one_step_inside_the_settings(cx: &mut TestAppContext) {
             app.update_in(&mut cx, |app, window, cx| app.back(window, cx));
         }
         press(&mut cx, "open-settings");
-        press(&mut cx, "settings-page-This app");
+        press(&mut cx, "settings-page-Appearance");
         assert!(shown(&mut cx, "language-en").is_none());
         press(&mut cx, "settings-language");
         assert!(shown(&mut cx, "language-en").is_some());
@@ -6474,7 +6474,7 @@ fn gif_links_load_as_the_settings_say(cx: &mut TestAppContext) {
     assert!(!loads(&cx));
     press(&mut cx, "open-settings");
     press(&mut cx, "settings-page-Privacy and security");
-    press(&mut cx, "settings-gif-links-Load automatically");
+    press(&mut cx, "settings-gif-links");
     assert!(loads(&cx));
     chat.update(&mut cx, |chat, cx| {
         let account = chat.add_offline_account(Protocol::Matrix, "@me:example.org", vec![], cx);
@@ -6482,10 +6482,10 @@ fn gif_links_load_as_the_settings_say(cx: &mut TestAppContext) {
         cx.notify();
     });
     draw(&mut cx);
-    if shown(&mut cx, "settings-gif-links-Ask first").is_none() {
+    if shown(&mut cx, "settings-gif-links").is_none() {
         press(&mut cx, "settings-page-Privacy and security");
     }
-    press(&mut cx, "settings-gif-links-Ask first");
+    press(&mut cx, "settings-gif-links");
     assert!(!loads(&cx));
 }
 
@@ -6757,22 +6757,20 @@ fn the_user_says_whether_their_calls_show(cx: &mut TestAppContext) {
         chat.update(cx, |chat, cx| chat.apply_test_event(id.clone(), event, cx));
         draw(cx);
     };
-    let picks = |choice: &'static str, cx: &mut VisualTestContext| {
+    let turns = |cx: &mut VisualTestContext| {
         while rx.try_recv().is_ok() {}
-        let at = cx.debug_bounds(choice).expect(choice).center();
-        cx.simulate_click(at, gpui::Modifiers::default());
+        press(cx, "share-calls");
         std::iter::from_fn(|| rx.try_recv().ok()).find_map(|command| match command {
             BackendCommand::Account(AccountCommand::ShareCalls(share)) => Some(share),
             _ => None,
         })
     };
     draw(&mut cx);
-    assert!(cx.debug_bounds("calls-true").is_none());
+    assert!(shown(&mut cx, "share-calls").is_none());
     shares(true, &mut cx);
-    assert_eq!(picks("calls-true", &mut cx), None, "it is that way already");
-    assert_eq!(picks("calls-false", &mut cx), Some(false));
+    assert_eq!(turns(&mut cx), Some(false));
     shares(false, &mut cx);
-    assert_eq!(picks("calls-true", &mut cx), Some(true));
+    assert_eq!(turns(&mut cx), Some(true));
 }
 
 /// A notice that the server keeps pinned shows over the list, whatever room
@@ -9137,4 +9135,25 @@ fn desktop_pause_switch_and_input_reach_the_account(cx: &mut TestAppContext) {
     setting(true, &mut cx);
     cx.simulate_keystrokes("a");
     assert!(sent().any(|c| matches!(c, AccountCommand::DesktopActivity(_))));
+}
+/// The accent and the contrast change at once, and stay so.
+#[gpui::test]
+fn the_accent_and_the_contrast_are_chosen_in_the_settings(cx: &mut TestAppContext) {
+    use crate::theme::{Accent, Palette};
+    let (mut cx, app, chat, _rx, _dir, _id) = chat_fixture(cx);
+    let brand = |cx: &mut VisualTestContext| cx.update(|_, cx| Palette::get(cx).brand);
+    let before = brand(&mut cx);
+    app.update_in(&mut cx, |app, window, cx| {
+        app.demo_settings(Some("Appearance"), window, cx)
+    });
+    press(&mut cx, "accent-Violet");
+    let violet = brand(&mut cx);
+    assert_ne!(violet, before);
+    press(&mut cx, "high-contrast");
+    assert_ne!(brand(&mut cx), violet);
+    let look = chat.read_with(&cx, |chat, _| chat.look());
+    assert_eq!((look.accent, look.high_contrast), (Accent::Violet, true));
+    press(&mut cx, "accent-App");
+    press(&mut cx, "high-contrast");
+    assert_eq!(brand(&mut cx), before);
 }

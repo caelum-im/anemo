@@ -272,7 +272,6 @@ page-privacy = 隱私與安全性
 page-sessions = 工作階段
 page-account = 帳號
 page-device = 此裝置
-page-app = 此應用程式
 page-lock = 應用程式鎖定
 
 ## Settings: the parts of the pages
@@ -293,7 +292,6 @@ part-pictures = 圖片與影片
 hide-notifications = 隱藏通知
 hide-notifications-about = 通知不會發出聲音，只顯示你有幾則新訊息，不顯示是誰傳的或內容為何。來電仍會響鈴，但不顯示來電者。適用於此裝置上的所有帳號。
 part-gif-links = GIF 連結
-gif-links-ask = 先詢問
 gif-links-load = 自動載入
 gif-links-about = 在加密聊天室中，載入連結指向的圖片會讓你的主伺服器知道該連結。在其他聊天室中，這類連結一律會載入。適用於此裝置上的所有帳號。
 part-ignored = 已忽略的人
@@ -323,7 +321,6 @@ part-about = 關於
 
 read-receipts-send = 傳送已讀回條
 read-receipts-send-about = 其他人可從自己訊息上的勾號看到你讀到哪裡
-read-receipts-private = 不公開已讀回條
 read-receipts-private-about = 你的其他裝置仍會知道你讀了什麼，其他人則不會
 
 ## Settings: this app

@@ -24,8 +24,8 @@ use crate::i18n::t;
 use crate::layout::chip_row;
 use crate::zoom::px;
 use caelum_core::{
-    AccountId, BackendCommand, DeviceTrust, InviteFilter, LinkedAddress, ListedPerson, Presence,
-    ResetAuth, Standing,
+    AccountCommand, AccountId, BackendCommand, DeviceTrust, InviteFilter, LinkedAddress,
+    ListedPerson, Presence, ResetAuth, Standing,
 };
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _,
@@ -38,7 +38,7 @@ use crate::icons::{Icon, icon};
 use crate::pages::{Entry, Group, Inner, Pages, section};
 use crate::state::{Account, ChatState};
 use crate::theme::{Palette, Type as _};
-use crate::widgets::{ButtonKind, KeepInView, button, text_field};
+use crate::widgets::{ButtonKind, KeepInView, button, radio_list, switch_row, text_field};
 
 pub(crate) use backup::pick_backup;
 use keys::KeyTransfer;
@@ -54,12 +54,16 @@ pub enum Page {
     Privacy,
     Sessions,
     Account,
-    /// The app on this device, whichever the account.
-    App,
+    /// How the app looks on this device, whichever the account.
+    Appearance,
     /// Its language, which that page leads to.
     Language,
+    /// What it keeps on this device.
+    Data,
     /// Locking it.
     Lock,
+    /// What it is, which has a dialog of its own.
+    About,
 }
 
 /// What the settings lead to outside them.
@@ -625,7 +629,7 @@ impl SettingsPanel {
                     .update(cx, |chat, cx| chat.cancel_sign_out(&id, cx));
             }
         } else if self.page == Some(Page::Language) {
-            self.show(Some(Page::App), cx);
+            self.show(Some(Page::Appearance), cx);
         } else if narrow && self.page.is_some() {
             self.show(None, cx);
         } else {
@@ -688,8 +692,10 @@ impl SettingsPanel {
             Group {
                 label: Some(t("page-device").into()),
                 entries: vec![
-                    entry(Page::App, t("page-app"), Icon::SlidersHorizontal),
+                    entry(Page::Appearance, t("page-appearance"), Icon::Palette),
+                    entry(Page::Data, t("page-data"), Icon::Database),
                     entry(Page::Lock, t("page-lock"), Icon::LockKeyhole),
+                    entry(Page::About, t("part-about"), Icon::Info),
                 ],
             },
         ]
@@ -718,17 +724,16 @@ impl SettingsPanel {
                     sections.push((t("part-notifies"), content));
                 }
                 if let Some(on) = account.pause_mobile {
-                    let switch = crate::widgets::switch_row(
+                    let content = self.render_switch(
                         "pause-mobile",
                         t("pause-mobile"),
                         t("pause-mobile-about"),
                         on,
                         palette,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.send(caelum_core::AccountCommand::SetPauseMobile(!on), cx);
-                    }));
-                    sections.push((t("part-mobile"), crate::widgets::radio_list().child(switch)));
+                        cx,
+                        |this, on, cx| this.send(AccountCommand::SetPauseMobile(on), cx),
+                    );
+                    sections.push((t("part-mobile"), content));
                 }
                 let closed = t("part-closed");
                 if let Some(running) = &self.hooks.running {
@@ -832,10 +837,11 @@ impl SettingsPanel {
                     self.render_close_account(account, palette, window, cx),
                 ));
             }
-            Page::App => {
+            Page::Appearance => {
                 // First, for those who cannot read the rest.
                 sections.push((t("part-language"), self.render_language(palette, cx)));
                 sections.push((t("part-theme"), self.render_theme(palette, cx)));
+                sections.push((t("part-accent"), self.render_accent(cx)));
                 sections.push((t("part-size"), self.render_size(palette, cx)));
                 // Phones have no room for the roomy ones.
                 if !narrow {
@@ -845,13 +851,11 @@ impl SettingsPanel {
                 sections.push((t("part-clock"), self.render_clock(palette, cx)));
                 sections.push((t("part-emojis"), self.render_emojis(palette, cx)));
                 sections.push((t("part-avatar"), self.render_color(account, palette, cx)));
+            }
+            Page::Data => {
                 let content = self.render_search_depth(account, palette, cx);
                 sections.push((t("part-search"), content));
-                if self.hooks.passphrase_changed.is_some() {
-                    sections.push((t("part-passphrase"), self.render_lock(palette, window, cx)));
-                }
                 sections.push((t("part-backup"), self.render_backup(palette, window, cx)));
-                sections.push((t("part-about"), self.render_about(palette, cx)));
             }
             Page::Language => {
                 sections.push(("", self.render_languages(palette, cx)));
@@ -859,13 +863,53 @@ impl SettingsPanel {
             Page::Lock => {
                 let content = self.render_app_lock(palette, window, cx);
                 sections.push((t("page-lock"), content));
+                if self.hooks.passphrase_changed.is_some() {
+                    sections.push((t("part-passphrase"), self.render_lock(palette, window, cx)));
+                }
                 if let Some(hooks) = &self.hooks.screenshots {
                     let content = self.render_screenshots(hooks, palette, cx);
                     sections.push((t("part-screenshots"), content));
                 }
             }
+            Page::About => {}
         }
         sections
+    }
+
+    /// Something to turn on or off, and what that does.
+    #[allow(clippy::too_many_arguments)]
+    fn render_switch(
+        &self,
+        id: &'static str,
+        label: impl Into<gpui::SharedString>,
+        meaning: impl Into<gpui::SharedString>,
+        on: bool,
+        palette: &Palette,
+        cx: &Context<Self>,
+        set: impl Fn(&mut Self, bool, &mut Context<Self>) + 'static,
+    ) -> gpui::Div {
+        let set =
+            move |this: &mut Self, on, _: &mut Window, cx: &mut Context<Self>| set(this, on, cx);
+        self.render_switch_in(id, label, meaning, on, palette, cx, set)
+    }
+
+    /// The same for what takes the window to turn on.
+    #[allow(clippy::too_many_arguments)]
+    fn render_switch_in(
+        &self,
+        id: &'static str,
+        label: impl Into<gpui::SharedString>,
+        meaning: impl Into<gpui::SharedString>,
+        on: bool,
+        palette: &Palette,
+        cx: &Context<Self>,
+        set: impl Fn(&mut Self, bool, &mut Window, &mut Context<Self>) + 'static,
+    ) -> gpui::Div {
+        let row = switch_row(id, label, meaning, on, palette);
+        radio_list().child(row.on_click(cx.listener(move |this, _, window, cx| {
+            set(this, !on, window, cx);
+            cx.notify();
+        })))
     }
 
     /// A choice of one among a few that need no explanation.
@@ -926,12 +970,15 @@ impl Render for SettingsPanel {
             inner: vec![Inner {
                 page: Page::Language,
                 label: t("part-language"),
-                of: Page::App,
+                of: Page::Appearance,
             }],
             chosen: self.page,
             narrow,
             pick: Rc::new(move |page, _, cx| {
-                pick.update(cx, |this, cx| this.show(page, cx));
+                pick.update(cx, |this, cx| match page {
+                    Some(Page::About) => cx.emit(SettingsEvent::About),
+                    page => this.show(page, cx),
+                });
             }),
             close: Rc::new(move |_, cx| {
                 this.update(cx, |this, cx| {
@@ -1001,4 +1048,24 @@ fn field_with_button(
             )
             .min_w(px(crate::widgets::FIELD_ACTION_WIDTH)),
         )
+}
+
+/// A field for something that is `saved` as it is: **Save** can be pressed
+/// once it says something else.
+#[allow(clippy::too_many_arguments)]
+fn save_field(
+    id: &'static str,
+    label: &'static str,
+    input: &Entity<InputState>,
+    saved: &str,
+    palette: &Palette,
+    window: &Window,
+    cx: &Context<SettingsPanel>,
+    save: impl Fn(&mut SettingsPanel, &mut Context<SettingsPanel>) + 'static,
+) -> gpui::Div {
+    let submit = cx.listener(move |this, _, _, cx| {
+        save(this, cx);
+        cx.notify();
+    });
+    crate::widgets::save_field(id, label, input, saved, palette, window, cx, submit)
 }

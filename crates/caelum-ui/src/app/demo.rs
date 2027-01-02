@@ -364,6 +364,18 @@ impl CaelumApp {
         });
     }
 
+    /// Chooses the high-contrast theme and another accent.
+    pub fn demo_high_contrast(&mut self, cx: &mut Context<Self>) {
+        self.chat.update(cx, |chat, cx| {
+            let look = crate::theme::Look {
+                accent: crate::theme::Accent::Violet,
+                high_contrast: true,
+                ..chat.look()
+            };
+            chat.set_look(look, cx);
+        });
+    }
+
     /// Writes `:so`, which several emojis fit.
     pub fn demo_shortcode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.composer.update(cx, |composer, cx| {

@@ -278,7 +278,6 @@ page-privacy = Privatumas ir sauga
 page-sessions = Seansai
 page-account = Paskyra
 page-device = Šis įrenginys
-page-app = Ši programa
 page-lock = Programos užraktas
 
 ## Settings: the parts of the pages
@@ -299,7 +298,6 @@ part-pictures = Paveikslėliai ir vaizdo įrašai
 hide-notifications = Slėpti pranešimų turinį
 hide-notifications-about = Pranešimai neskleidžia garso ir nurodo tik naujų žinučių skaičių, o ne kas ir ką parašė. Skambučiai vis tiek skamba, bet nenurodo, kas skambina. Galioja visoms šio įrenginio paskyroms.
 part-gif-links = GIF nuorodos
-gif-links-ask = Pirmiau klausti
 gif-links-load = Įkelti automatiškai
 gif-links-about = Šifruotuose kambariuose įkeliant paveikslėlį, į kurį veda nuoroda, ją sužino jūsų namų serveris. Kituose kambariuose tokios nuorodos įkeliamos visada. Galioja visoms šio įrenginio paskyroms.
 part-ignored = Ignoruojami žmonės
@@ -329,7 +327,6 @@ part-about = Apie
 
 read-receipts-send = Siųsti perskaitymo patvirtinimus
 read-receipts-send-about = Kiti pagal varneles prie savo žinučių mato, iki kur perskaitėte
-read-receipts-private = Laikyti perskaitymo patvirtinimus privačius
 read-receipts-private-about = Kiti jūsų įrenginiai vis tiek žino, ką perskaitėte, o kiti žmonės – ne
 
 ## Settings: this app

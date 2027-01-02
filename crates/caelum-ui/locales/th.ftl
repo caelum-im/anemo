@@ -272,7 +272,6 @@ page-privacy = ความเป็นส่วนตัวและควา�
 page-sessions = เซสชัน
 page-account = บัญชี
 page-device = อุปกรณ์นี้
-page-app = แอปนี้
 page-lock = ล็อกแอป
 
 ## Settings: the parts of the pages
@@ -293,7 +292,6 @@ part-pictures = รูปภาพและวิดีโอ
 hide-notifications = ซ่อนการแจ้งเตือน
 hide-notifications-about = การแจ้งเตือนจะไม่มีเสียงและบอกเพียงจำนวนข้อความใหม่ ไม่บอกว่าใครเขียนหรือเขียนอะไร สายเรียกเข้ายังดังแต่ไม่บอกว่าใครโทร มีผลกับทุกบัญชีบนอุปกรณ์นี้
 part-gif-links = ลิงก์ GIF
-gif-links-ask = ถามก่อน
 gif-links-load = โหลดอัตโนมัติ
 gif-links-about = ในห้องที่เข้ารหัส การโหลดรูปภาพจากลิงก์จะทำให้โฮมเซิร์ฟเวอร์ของคุณรู้ลิงก์นั้น ในห้องอื่น ลิงก์แบบนี้จะโหลดเสมอ มีผลกับทุกบัญชีบนอุปกรณ์นี้
 part-ignored = คนที่เพิกเฉย
@@ -323,7 +321,6 @@ part-about = เกี่ยวกับ
 
 read-receipts-send = ส่งการแจ้งว่าอ่านแล้ว
 read-receipts-send-about = คนอื่นเห็นว่าคุณอ่านถึงไหนจากเครื่องหมายถูกบนข้อความของพวกเขา
-read-receipts-private = เก็บการแจ้งว่าอ่านแล้วเป็นส่วนตัว
 read-receipts-private-about = อุปกรณ์อื่นของคุณยังรู้ว่าคุณอ่านอะไรแล้ว แต่คนอื่นไม่รู้
 
 ## Settings: this app

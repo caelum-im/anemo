@@ -275,7 +275,6 @@ page-privacy = Gizlilik ve güvenlik
 page-sessions = Oturumlar
 page-account = Hesap
 page-device = Bu cihaz
-page-app = Bu uygulama
 page-lock = Uygulama kilidi
 
 ## Settings: the parts of the pages
@@ -296,7 +295,6 @@ part-pictures = Resimler ve videolar
 hide-notifications = Bildirimleri gizle
 hide-notifications-about = Bildirimler ses çıkarmaz ve kimin ne yazdığını değil, yalnızca kaç yeni mesajın olduğunu söyler. Aramalar yine çalar ama kimin aradığını söylemez. Bu cihazdaki tüm hesaplar için geçerlidir.
 part-gif-links = GIF bağlantıları
-gif-links-ask = Önce sor
 gif-links-load = Otomatik yükle
 gif-links-about = Şifreli odalarda, bir bağlantının götürdüğü resmi yüklemek bağlantıyı ana sunucuna bildirir. Diğer odalarda bu bağlantılar her zaman yüklenir. Bu cihazdaki tüm hesaplar için geçerlidir.
 part-ignored = Yok sayılan kişiler
@@ -326,7 +324,6 @@ part-about = Hakkında
 
 read-receipts-send = Okundu bilgisi gönder
 read-receipts-send-about = İnsanlar, mesajlarındaki onay işaretlerinden nereye kadar okuduğunu görür
-read-receipts-private = Okundu bilgilerini gizli tut
 read-receipts-private-about = Diğer cihazların ne okuduğunu yine bilir, başkaları bilmez
 
 ## Settings: this app

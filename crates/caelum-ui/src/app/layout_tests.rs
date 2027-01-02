@@ -155,7 +155,7 @@ fn the_settings_close_over_the_end_of_their_fields(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_settings_stay_as_large_from_page_to_page(cx: &mut TestAppContext) {
     let mut screen = Screen::new(cx, DESKTOP, false);
-    let places = ["Profile", "Sessions", "This app"].map(|page| {
+    let places = ["Profile", "Sessions", "Appearance"].map(|page| {
         screen.show(|app, window, cx| app.demo_settings(Some(page), window, cx));
         (
             screen.at("settings-close"),

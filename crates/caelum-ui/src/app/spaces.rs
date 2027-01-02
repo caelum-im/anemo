@@ -17,7 +17,7 @@ use gpui_base::input::InputState;
 use super::add::AddBox;
 use super::info::render_topic;
 use super::page::{RoomsPage, member_count};
-use super::rooms::{field_row, typed_reason};
+use super::rooms::{field_row, save_row, typed_reason};
 use super::{CaelumApp, choice_chip};
 use crate::icons::{Icon, icon};
 use crate::layout::{Edge as _, chip_row, row_gap};
@@ -408,12 +408,12 @@ impl CaelumApp {
         window: &Window,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let field = |id, label, input, action, change| {
-            field_row(
+        let field = |id, label, input, saved, change| {
+            save_row(
                 id,
                 label,
                 input,
-                action,
+                saved,
                 palette,
                 window,
                 cx,
@@ -425,11 +425,12 @@ impl CaelumApp {
             .then(|| self.render_space_picture(space, palette, cx));
         let name = space.can_rename.then(|| {
             let input = &self.rooms.space_name;
-            field("space-name", "Name", input, "Rename", SpaceChange::Name)
+            field("space-name", "Name", input, &space.name, SpaceChange::Name)
         });
         let topic = space.can_set_topic.then(|| {
             let input = &self.rooms.space_topic;
-            field("space-topic", "Topic", input, "Set", SpaceChange::Topic)
+            let saved = space.topic.as_deref().unwrap_or_default();
+            field("space-topic", "Topic", input, saved, SpaceChange::Topic)
         });
         let leave = button(
             "space-leave",

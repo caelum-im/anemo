@@ -275,7 +275,6 @@ page-privacy = Personvern og sikkerhet
 page-sessions = Økter
 page-account = Konto
 page-device = Denne enheten
-page-app = Denne appen
 page-lock = Applås
 
 ## Settings: the parts of the pages
@@ -296,7 +295,6 @@ part-pictures = Bilder og videoer
 hide-notifications = Skjul varsler
 hide-notifications-about = Varsler lager ingen lyd og sier bare hvor mange nye meldinger du har, ikke hvem som skrev eller hva. Anrop ringer fortsatt, uten å si hvem som ringer. Gjelder alle kontoer på denne enheten.
 part-gif-links = GIF-lenker
-gif-links-ask = Spør først
 gif-links-load = Last inn automatisk
 gif-links-about = I krypterte rom får hjemmeserveren din vite lenken når bildet den fører til, lastes inn. I andre rom lastes slike lenker alltid inn. Gjelder alle kontoer på denne enheten.
 part-ignored = Ignorerte personer
@@ -326,7 +324,6 @@ part-about = Om
 
 read-receipts-send = Send lesebekreftelser
 read-receipts-send-about = Andre ser hvor langt du har lest, med haker på meldingene sine
-read-receipts-private = Hold lesebekreftelser private
 read-receipts-private-about = De andre enhetene dine vet fortsatt hva du har lest, men ikke andre personer
 
 ## Settings: this app

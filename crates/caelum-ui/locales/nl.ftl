@@ -275,7 +275,6 @@ page-privacy = Privacy en beveiliging
 page-sessions = Sessies
 page-account = Account
 page-device = Dit apparaat
-page-app = Deze app
 page-lock = App-vergrendeling
 
 ## Settings: the parts of the pages
@@ -293,7 +292,6 @@ part-pictures = Afbeeldingen en video’s
 hide-notifications = Meldingen verbergen
 hide-notifications-about = Meldingen maken geen geluid en zeggen alleen hoeveel nieuwe berichten je hebt, niet wie wat schreef. Oproepen gaan nog wel over, zonder te zeggen wie er belt. Geldt voor alle accounts op dit apparaat.
 part-gif-links = GIF-links
-gif-links-ask = Eerst vragen
 gif-links-load = Automatisch laden
 gif-links-about = In versleutelde kamers komt je server de link te weten als de afbeelding erachter wordt geladen. In andere kamers worden zulke links altijd geladen. Geldt voor alle accounts op dit apparaat.
 part-ignored = Genegeerde personen
@@ -323,7 +321,6 @@ part-about = Over
 
 read-receipts-send = Leesbevestigingen versturen
 read-receipts-send-about = Anderen zien aan vinkjes bij hun berichten hoe ver je hebt gelezen
-read-receipts-private = Leesbevestigingen privé houden
 read-receipts-private-about = Je andere apparaten weten nog wat je hebt gelezen; anderen niet
 
 ## Settings: this app

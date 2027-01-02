@@ -278,7 +278,6 @@ page-privacy = Приватност и безбедност
 page-sessions = Сесије
 page-account = Налог
 page-device = Овај уређај
-page-app = Ова апликација
 page-lock = Закључавање апликације
 
 ## Settings: the parts of the pages
@@ -296,7 +295,6 @@ part-pictures = Слике и видео снимци
 hide-notifications = Сакриј обавештења
 hide-notifications-about = Обавештења су без звука и говоре само колико нових порука имате, а не ко је шта написао. Позиви и даље звоне, али не кажу ко зове. Важи за све налоге на овом уређају.
 part-gif-links = GIF везе
-gif-links-ask = Прво питај
 gif-links-load = Учитај аутоматски
 gif-links-about = У шифрованим собама учитавање слике са везе открива везу вашем серверу. У осталим собама такве везе се увек учитавају. Важи за све налоге на овом уређају.
 part-ignored = Игнорисане особе
@@ -326,7 +324,6 @@ part-about = О апликацији
 
 read-receipts-send = Шаљи потврде о читању
 read-receipts-send-about = Други по квачицама на својим порукама виде докле читаш
-read-receipts-private = Задржи потврде о читању приватним
 read-receipts-private-about = Твоји други уређаји и даље знају шта је прочитано, а други људи не
 
 ## Settings: this app

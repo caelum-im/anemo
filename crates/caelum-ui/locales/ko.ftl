@@ -272,7 +272,6 @@ page-privacy = 개인정보 및 보안
 page-sessions = 세션
 page-account = 계정
 page-device = 이 기기
-page-app = 이 앱
 page-lock = 앱 잠금
 
 ## Settings: the parts of the pages
@@ -290,7 +289,6 @@ part-pictures = 사진 및 동영상
 hide-notifications = 알림 숨기기
 hide-notifications-about = 알림은 소리 없이 새 메시지가 몇 개인지만 알려 주고, 누가 무엇을 썼는지는 보여 주지 않습니다. 전화는 계속 울리지만 누가 거는지는 보여 주지 않습니다. 이 기기의 모든 계정에 적용됩니다.
 part-gif-links = GIF 링크
-gif-links-ask = 먼저 묻기
 gif-links-load = 자동으로 불러오기
 gif-links-about = 암호화된 방에서 링크의 사진을 불러오면 서버가 그 링크를 알게 됩니다. 다른 방에서는 항상 불러옵니다. 이 기기의 모든 계정에 적용됩니다.
 part-ignored = 무시한 사람
@@ -320,7 +318,6 @@ part-about = 정보
 
 read-receipts-send = 읽음 확인 보내기
 read-receipts-send-about = 내가 어디까지 읽었는지 상대방 메시지의 체크 표시로 보입니다
-read-receipts-private = 읽음 확인을 비공개로 유지
 read-receipts-private-about = 내 다른 기기는 읽은 내용을 알지만 다른 사람은 모릅니다
 
 ## Settings: this app

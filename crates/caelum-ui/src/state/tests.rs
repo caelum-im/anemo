@@ -2302,7 +2302,7 @@ async fn two_people_talk_and_see_each_other(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_chosen_theme_outlasts_the_systems_and_a_restart(cx: &mut TestAppContext) {
-    use crate::theme::ThemeChoice;
+    use crate::theme::{Accent, Look, ThemeChoice};
     use gpui::WindowAppearance;
     cx.update(gpui_base::init);
     let dir = tempfile::tempdir().unwrap();
@@ -2315,21 +2315,23 @@ fn the_chosen_theme_outlasts_the_systems_and_a_restart(cx: &mut TestAppContext) 
     let chat = cx.new(|cx| ChatState::new(storage.clone(), cx));
     system(cx, WindowAppearance::Dark);
     assert!(dark(cx));
-    chat.update(cx, |chat, cx| chat.set_theme(ThemeChoice::Light, cx));
+    let light = Look {
+        theme: ThemeChoice::Light,
+        accent: Accent::Rose,
+        high_contrast: true,
+    };
+    chat.update(cx, |chat, cx| chat.set_look(light, cx));
     assert!(!dark(cx));
     system(cx, WindowAppearance::Dark);
     assert!(!dark(cx), "the system no longer decides");
 
     // As in a new process, which knows only what was saved.
-    cx.update(|cx| crate::theme::choose(ThemeChoice::System, cx));
+    cx.update(|cx| crate::theme::choose(Look::default(), cx));
     assert!(dark(cx));
     let chat = cx.new(|cx| ChatState::new(storage, cx));
-    assert_eq!(
-        chat.read_with(cx, |chat, _| chat.theme()),
-        ThemeChoice::Light
-    );
+    assert_eq!(chat.read_with(cx, |chat, _| chat.look()), light);
     assert!(!dark(cx));
-    chat.update(cx, |chat, cx| chat.set_theme(ThemeChoice::System, cx));
+    chat.update(cx, |chat, cx| chat.set_look(Look::default(), cx));
     assert!(dark(cx));
 }
 

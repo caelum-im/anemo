@@ -11,6 +11,7 @@ use gpui::{App, Context};
 
 use super::{ChatState, folders};
 use crate::i18n::Language;
+use crate::theme::{Accent, Look, ThemeChoice};
 
 /// Keeps the emojis picked lately and their skin tone.
 pub(super) const EMOJI: &str = "emoji.json";
@@ -37,7 +38,9 @@ pub(super) struct DisplayPrefs {
     pub seen_listed: HashMap<AccountId, Vec<String>>,
     /// How much larger than normal the interface is drawn, if zoomed.
     pub zoom: Option<f32>,
-    pub theme: crate::theme::ThemeChoice,
+    pub theme: ThemeChoice,
+    pub accent: Accent,
+    pub high_contrast: bool,
     /// The list shows the picture and the last message of rooms too, and
     /// when it was.
     pub detailed_list: bool,
@@ -67,11 +70,23 @@ impl Default for DisplayPrefs {
             seen_listed: HashMap::new(),
             zoom: None,
             theme: Default::default(),
+            accent: Default::default(),
+            high_contrast: false,
             detailed_list: false,
             twelve_hours: false,
             system_emojis: false,
             load_gif_links: false,
             language: default_language(),
+        }
+    }
+}
+
+impl DisplayPrefs {
+    fn look(&self) -> Look {
+        Look {
+            theme: self.theme,
+            accent: self.accent,
+            high_contrast: self.high_contrast,
         }
     }
 }
@@ -96,8 +111,8 @@ impl Kept {
         if display.system_emojis {
             crate::emoji_fonts::choose(true, cx);
         }
-        if display.theme != Default::default() {
-            crate::theme::choose(display.theme, cx);
+        if display.look() != Default::default() {
+            crate::theme::choose(display.look(), cx);
         }
         Self {
             drafts: crate::drafts::Drafts::load(storage.root().join("drafts.json")),
@@ -178,14 +193,16 @@ impl ChatState {
         cx.notify();
     }
 
-    pub(crate) fn theme(&self) -> crate::theme::ThemeChoice {
-        self.display.theme
+    pub(crate) fn look(&self) -> Look {
+        self.display.look()
     }
 
-    pub(crate) fn set_theme(&mut self, choice: crate::theme::ThemeChoice, cx: &mut Context<Self>) {
-        self.display.theme = choice;
+    pub(crate) fn set_look(&mut self, look: Look, cx: &mut Context<Self>) {
+        self.display.theme = look.theme;
+        self.display.accent = look.accent;
+        self.display.high_contrast = look.high_contrast;
         self.save_display();
-        crate::theme::choose(choice, cx);
+        crate::theme::choose(look, cx);
         cx.notify();
     }
 

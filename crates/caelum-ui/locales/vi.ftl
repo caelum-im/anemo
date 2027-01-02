@@ -272,7 +272,6 @@ page-privacy = Quyền riêng tư và bảo mật
 page-sessions = Phiên đăng nhập
 page-account = Tài khoản
 page-device = Thiết bị này
-page-app = Ứng dụng này
 page-lock = Khóa ứng dụng
 
 ## Settings: the parts of the pages
@@ -293,7 +292,6 @@ part-pictures = Hình ảnh và video
 hide-notifications = Ẩn nội dung thông báo
 hide-notifications-about = Thông báo không phát âm thanh và chỉ cho biết bạn có bao nhiêu tin nhắn mới, không cho biết ai viết hay viết gì. Cuộc gọi vẫn đổ chuông nhưng không cho biết ai gọi. Áp dụng cho mọi tài khoản trên thiết bị này.
 part-gif-links = Liên kết GIF
-gif-links-ask = Hỏi trước
 gif-links-load = Tự động tải
 gif-links-about = Trong phòng được mã hóa, việc tải hình ảnh từ một liên kết sẽ cho máy chủ của bạn biết liên kết đó. Trong các phòng khác, những liên kết như vậy luôn được tải. Áp dụng cho mọi tài khoản trên thiết bị này.
 part-ignored = Người bị bỏ qua
@@ -323,7 +321,6 @@ part-about = Giới thiệu
 
 read-receipts-send = Gửi xác nhận đã đọc
 read-receipts-send-about = Mọi người thấy bạn đã đọc đến đâu qua dấu tích trên tin nhắn của họ
-read-receipts-private = Giữ riêng tư xác nhận đã đọc
 read-receipts-private-about = Các thiết bị khác của bạn vẫn biết bạn đã đọc gì; người khác thì không
 
 ## Settings: this app

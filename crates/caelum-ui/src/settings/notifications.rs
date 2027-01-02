@@ -5,7 +5,7 @@
 
 use caelum_core::{AccountCommand, Alert, NotifyAbout, NotifyDefaults, NotifyLevel, NotifyRule};
 use gpui::prelude::FluentBuilder as _;
-use gpui::{Context, ParentElement as _, SharedString, Styled as _, Window, div};
+use gpui::{Context, ParentElement as _, Styled as _, Window, div};
 
 use super::{SettingsPanel, row_of_choices};
 use crate::app_name;
@@ -14,7 +14,7 @@ use crate::icons::{Icon, icon};
 use crate::layout::{chip_row, row_gap};
 use crate::motion::HoverFadeExt as _;
 use crate::theme::{Palette, Type as _, space};
-use crate::widgets::{ButtonKind, button, icon_button, text_field};
+use crate::widgets::{ButtonKind, button, icon_button, switch, text_field};
 use crate::zoom::px;
 
 /// What of someone's messages can notify, apart from the rest.
@@ -22,11 +22,6 @@ pub(crate) const PERSON_LEVELS: [(NotifyLevel, &str); 2] = [
     (NotifyLevel::All, "All messages"),
     (NotifyLevel::Mentions, "Mentions only"),
 ];
-
-/// The choices of [`SettingsPanel::render_running`].
-const RUN_ON: &str = "run-on";
-
-const RUN_AT_LOGIN: &str = "run-at-login";
 
 /// How messages arrive while the app is closed, unless it stays connected.
 fn closed_meaning(state: &crate::BackgroundState, app: &str) -> String {
@@ -92,31 +87,18 @@ impl SettingsPanel {
                 .child(text)
         };
         let mut section = div().flex().flex_col().gap_4();
-        let mut all = crate::widgets::radio_list();
-        for (off, name, meaning) in [
-            (false, "Notify me", "As set below and in each chat"),
-            (
-                true,
-                "Notify me of nothing",
-                "In any of the account's apps, not even of mentions",
-            ),
-        ] {
-            let on = defaults.all_off == off;
-            all = all.child(
-                crate::widgets::radio_row(
-                    gpui::ElementId::Name(format!("notify-off-{off}").into()),
-                    name,
-                    meaning,
-                    on,
-                    palette,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !on {
-                        this.send(AccountCommand::SetAllNotificationsOff(off), cx);
-                    }
-                })),
-            );
-        }
+        let all = self.render_switch(
+            "notify-me",
+            "Notify me",
+            match defaults.all_off {
+                false => "As set below and in each chat",
+                true => "None of the account’s apps notifies you, not even of mentions",
+            },
+            !defaults.all_off,
+            palette,
+            cx,
+            |this, on, cx| this.send(AccountCommand::SetAllNotificationsOff(!on), cx),
+        );
         section = section.child(all);
         if defaults.all_off {
             return section;
@@ -339,12 +321,12 @@ impl SettingsPanel {
                     ),
             )
             .child(
-                crate::app::choice_chip(format!("rule-{id}"), "On", None, on, palette)
-                    .accessibility_label(format!("{name}, {}", if on { "on" } else { "off" }))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                switch(format!("rule-{id}"), name.clone(), on, palette).on_click(cx.listener(
+                    move |this, _, _, cx| {
                         let (id, on) = (id.clone(), Some(!on));
                         this.send(AccountCommand::ChangeRule { id, on }, cx);
-                    })),
+                    },
+                )),
             )
             .child(icon_button(
                 gpui::ElementId::Name(format!("rule-remove-{gone}").into()),
@@ -424,82 +406,34 @@ impl SettingsPanel {
         cx: &Context<Self>,
     ) -> gpui::Div {
         let app = app_name();
-        let choices = |id: &'static str,
-                       title: &'static str,
-                       now: bool,
-                       rows: [(bool, SharedString, SharedString); 2]| {
-            let mut list = crate::widgets::radio_list();
-            for (value, label, meaning) in rows {
-                let on = now == value;
-                list = list.child(
-                    crate::widgets::radio_row(
-                        gpui::ElementId::Name(format!("{id}-{value}").into()),
-                        label,
-                        meaning,
-                        on,
-                        palette,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !on {
-                            this.set_running(id, value, cx);
-                        }
-                    })),
-                );
-            }
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .t_small()
-                        .text_color(palette.muted_foreground)
-                        .child(title),
-                )
-                .child(list)
-        };
-        let keeps = if state.icon {
-            "Messages keep arriving; its icon opens the window again, and quits".into()
-        } else {
-            format!("Messages keep arriving; starting {app} again opens its window").into()
+        let keeps = match state.icon {
+            true => "Messages keep arriving; its icon opens the window again, and quits".to_owned(),
+            false => format!("Messages keep arriving; starting {app} again opens its window"),
         };
         div()
             .flex()
             .flex_col()
             .gap_3()
-            .child(choices(
-                RUN_ON,
-                "When you close the window",
+            .child(self.render_switch(
+                "run-on",
+                "Keep running when I close the window",
+                keeps,
                 state.after_close,
-                [
-                    (true, "Keep running".into(), keeps),
-                    (
-                        false,
-                        "Quit".into(),
-                        "Messages arrive only while the window is open".into(),
-                    ),
-                ],
+                palette,
+                cx,
+                |this, on, cx| this.set_running(|running| (running.set_after_close)(on), cx),
             ))
-            .child(choices(
-                RUN_AT_LOGIN,
-                "When you sign in to this computer",
+            .child(self.render_switch(
+                "run-at-login",
+                format!("Start {app} when I sign in to this computer"),
+                match state.after_close {
+                    true => "It starts without its window",
+                    false => "It opens its window",
+                },
                 state.at_login,
-                [
-                    (
-                        true,
-                        format!("Start {app}").into(),
-                        if state.after_close {
-                            "It starts without its window".into()
-                        } else {
-                            "It opens its window".into()
-                        },
-                    ),
-                    (
-                        false,
-                        "Do nothing".into(),
-                        format!("You start {app} yourself").into(),
-                    ),
-                ],
+                palette,
+                cx,
+                |this, on, cx| this.set_running(|running| (running.set_at_login)(on), cx),
             ))
             .child(
                 div()
@@ -509,14 +443,15 @@ impl SettingsPanel {
             )
     }
 
-    fn set_running(&mut self, which: &str, on: bool, cx: &mut Context<Self>) {
+    fn set_running(
+        &mut self,
+        set: impl FnOnce(&crate::RunningHooks) -> Result<(), String>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(running) = &self.hooks.running else {
             return;
         };
-        let set = match which {
-            RUN_ON => (running.set_after_close)(on),
-            _ => (running.set_at_login)(on),
-        };
+        let set = set(running);
         crate::set_runs_on((running.state)().after_close, cx);
         if let Err(e) = set {
             self.chat.update(cx, |chat, cx| {
@@ -534,39 +469,28 @@ impl SettingsPanel {
         cx: &Context<Self>,
     ) -> gpui::Div {
         let app = app_name();
-        let mut list = crate::widgets::radio_list();
-        for (value, label, meaning) in [
-            (
-                true,
-                "Stay connected",
-                format!("Messages arrive while {app} is closed; uses more battery"),
-            ),
-            (false, "Do not stay connected", closed_meaning(&state, app)),
-        ] {
-            let on = state.stay_connected == value;
-            list = list.child(
-                crate::widgets::radio_row(
-                    gpui::ElementId::Name(format!("background-{value}").into()),
-                    label,
-                    meaning,
-                    on,
-                    palette,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !on {
-                        this.hooks.clone().stay_connected(value, &this.chat, cx);
-                    }
-                })),
-            );
-        }
-        let note = if state.push {
-            "Goes for all your accounts on this device.".to_owned()
-        } else {
-            format!(
+        let list = self.render_switch(
+            "stay-connected",
+            "Stay connected",
+            format!("Messages arrive while {app} is closed; uses more battery"),
+            state.stay_connected,
+            palette,
+            cx,
+            |this, on, cx| this.hooks.clone().stay_connected(on, &this.chat, cx),
+        );
+        let now = (!state.stay_connected).then(|| format!("{}.", closed_meaning(&state, app)));
+        let goes_for = match state.push {
+            true => "Goes for all your accounts on this device.".to_owned(),
+            false => format!(
                 "Goes for all your accounts on this device. To save battery, install a UnifiedPush \
                  app such as ntfy instead: it wakes {app} when a message arrives."
-            )
+            ),
         };
+        let note = now
+            .into_iter()
+            .chain([goes_for])
+            .collect::<Vec<_>>()
+            .join(" ");
         div()
             .flex()
             .flex_col()

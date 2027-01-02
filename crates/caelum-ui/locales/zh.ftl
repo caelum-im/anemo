@@ -272,7 +272,6 @@ page-privacy = 隐私与安全
 page-sessions = 会话
 page-account = 账号
 page-device = 此设备
-page-app = 此应用
 page-lock = 应用锁
 
 ## Settings: the parts of the pages
@@ -290,7 +289,6 @@ part-pictures = 图片和视频
 hide-notifications = 隐藏通知内容
 hide-notifications-about = 通知不发出声音，只显示有多少条新消息，不显示谁写了什么。来电仍会响铃，但不显示是谁打来的。适用于此设备上的所有账号。
 part-gif-links = GIF 链接
-gif-links-ask = 先询问
 gif-links-load = 自动加载
 gif-links-about = 在加密房间中，加载链接指向的图片会让你的服务器得知该链接。在其他房间中，此类链接始终会加载。适用于此设备上的所有账号。
 part-ignored = 已忽略的人
@@ -320,7 +318,6 @@ part-about = 关于
 
 read-receipts-send = 发送已读回执
 read-receipts-send-about = 别人可以通过其消息上的对勾看到你读到了哪里
-read-receipts-private = 不公开已读回执
 read-receipts-private-about = 你的其他设备仍知道你读过什么，其他人则不知道
 
 ## Settings: this app

@@ -272,7 +272,6 @@ page-privacy = プライバシーとセキュリティ
 page-sessions = セッション
 page-account = アカウント
 page-device = この端末
-page-app = このアプリ
 page-lock = アプリのロック
 
 ## Settings: the parts of the pages
@@ -290,7 +289,6 @@ part-pictures = 画像と動画
 hide-notifications = 通知の内容を隠す
 hide-notifications-about = 通知は音が鳴らず、新着メッセージの件数だけを表示し、誰が何を書いたかは表示しません。通話の着信音は鳴りますが、誰からかは表示しません。このデバイスのすべてのアカウントに適用されます。
 part-gif-links = GIF のリンク
-gif-links-ask = 先に確認する
 gif-links-load = 自動的に読み込む
 gif-links-about = 暗号化されたルームでは、リンク先の画像を読み込むと、そのリンクがサーバーに知られます。ほかのルームでは、常に読み込まれます。この端末のすべてのアカウントに適用されます。
 part-ignored = 無視している人
@@ -320,7 +318,6 @@ part-about = 情報
 
 read-receipts-send = 既読通知を送る
 read-receipts-send-about = どこまで読んだかが、相手のメッセージのチェックマークで伝わります
-read-receipts-private = 既読通知を非公開にする
 read-receipts-private-about = 自分のほかの端末には既読が伝わりますが、ほかの人には伝わりません
 
 ## Settings: this app

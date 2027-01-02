@@ -275,7 +275,6 @@ page-privacy = Privatliv og sikkerhed
 page-sessions = Sessioner
 page-account = Konto
 page-device = Denne enhed
-page-app = Denne app
 page-lock = Applås
 
 ## Settings: the parts of the pages
@@ -293,7 +292,6 @@ part-pictures = Billeder og videoer
 hide-notifications = Skjul notifikationer
 hide-notifications-about = Notifikationer er lydløse og siger kun, hvor mange nye beskeder du har, ikke hvem der skrev hvad. Opkald ringer stadig, men siger ikke, hvem der ringer. Gælder for alle konti på denne enhed.
 part-gif-links = GIF-links
-gif-links-ask = Spørg først
 gif-links-load = Indlæs automatisk
 gif-links-about = I krypterede rum fortæller det din server linket, når billedet bag det indlæses. I andre rum indlæses sådanne links altid. Gælder for alle konti på denne enhed.
 part-ignored = Ignorerede personer
@@ -323,7 +321,6 @@ part-about = Om
 
 read-receipts-send = Send læsekvitteringer
 read-receipts-send-about = Andre ser med flueben ved deres beskeder, hvor langt du har læst
-read-receipts-private = Hold læsekvitteringer private
 read-receipts-private-about = Dine andre enheder ved stadig, hvad du har læst; andre gør ikke
 
 ## Settings: this app

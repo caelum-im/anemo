@@ -7,13 +7,13 @@ use caelum_core::{About, AccountCommand, BackendCommand, OwnPresence, Presence};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{Context, FontWeight, ParentElement as _, Styled as _, Window, div};
 
-use super::{SettingsPanel, field_with_button};
+use super::{SettingsPanel, save_field};
 use crate::i18n::t;
 use crate::layout::chip_row;
 use crate::motion::HoverFadeExt as _;
 use crate::state::Account;
 use crate::theme::{Palette, Type as _, space};
-use crate::widgets::{ButtonKind, button};
+use crate::widgets::{ButtonKind, button, save_button};
 use crate::zoom::px;
 
 /// Whether the user shows as there: what can be picked, and its name.
@@ -154,6 +154,13 @@ impl SettingsPanel {
         cx: &Context<Self>,
     ) -> gpui::Div {
         let save = cx.listener(|this, _, _, cx| this.save_about(cx));
+        let changed = self.about.as_ref().is_some_and(|about| {
+            let differs = |typed: &str, saved: &Option<String>| {
+                typed.trim() != saved.as_deref().unwrap_or_default().trim()
+            };
+            differs(&self.pronouns.read(cx).value(), &about.pronouns)
+                || differs(&self.biography.read(cx).value(), &about.biography)
+        });
         div()
             .flex()
             .flex_col()
@@ -187,13 +194,7 @@ impl SettingsPanel {
                             .text_color(palette.muted_foreground)
                             .child("Anyone can see both. Not every app shows them."),
                     )
-                    .child(button(
-                        "settings-about-save",
-                        "Save",
-                        ButtonKind::Secondary,
-                        palette,
-                        save,
-                    )),
+                    .child(save_button("settings-about-save", changed, palette, save)),
             )
     }
 
@@ -284,6 +285,8 @@ impl SettingsPanel {
         cx: &Context<Self>,
     ) -> gpui::Div {
         let current = account.profile.presence.as_ref().map(|p| p.presence);
+        let status = account.profile.presence.as_ref();
+        let status = status.and_then(|p| p.status.as_deref());
         let chosen = self.presence.or(current);
         let can = account.protocol.capabilities();
         let presences = chip_row().children(presence_choices().map(|(presence, label)| {
@@ -302,11 +305,12 @@ impl SettingsPanel {
             .gap_3()
             .child(self.render_picture(account, palette, cx))
             .when(can.display_name, |d| {
-                d.child(field_with_button(
+                let saved = account.profile.name.as_deref().unwrap_or_default();
+                d.child(save_field(
                     "settings-name",
                     "Name others see",
                     &self.name,
-                    "Save",
+                    saved,
                     palette,
                     window,
                     cx,
@@ -339,11 +343,11 @@ impl SettingsPanel {
             .when_some(account.privacy.presence_sharing.as_ref(), |d, sharing| {
                 d.child(self.render_who_sees(sharing, palette, cx))
             })
-            .child(field_with_button(
+            .child(save_field(
                 "settings-status",
                 "Status message",
                 &self.status,
-                "Set",
+                status.unwrap_or_default(),
                 palette,
                 window,
                 cx,
@@ -381,20 +385,14 @@ impl SettingsPanel {
             Some(zone) => format!("Anyone can see that you are in {zone}"),
             None => "Anyone can see your time zone, which says roughly where you are".to_owned(),
         };
-        let choices = [
-            (false, "Hide my time zone", "Nobody sees it".to_owned()),
-            (true, "Show my time zone", seen),
-        ];
-        let shares = shown.is_some();
-        let command = AccountCommand::ShareTimeZone;
-        self.render_shares(
-            "Time zone",
-            "time-zone",
-            choices,
-            shares,
-            command,
+        self.render_switch(
+            "share-time-zone",
+            "Show my time zone",
+            seen,
+            shown.is_some(),
             palette,
             cx,
+            |this, on, cx| this.send(AccountCommand::ShareTimeZone(on), cx),
         )
     }
 }

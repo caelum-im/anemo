@@ -275,7 +275,6 @@ page-privacy = Yksityisyys ja turvallisuus
 page-sessions = Istunnot
 page-account = Tili
 page-device = Tämä laite
-page-app = Tämä sovellus
 page-lock = Sovelluslukko
 
 ## Settings: the parts of the pages
@@ -293,7 +292,6 @@ part-pictures = Kuvat ja videot
 hide-notifications = Piilota ilmoitukset
 hide-notifications-about = Ilmoitukset ovat äänettömiä ja kertovat vain, montako uutta viestiä sinulla on, eivät kuka kirjoitti tai mitä. Puhelut soivat yhä, mutta eivät kerro soittajaa. Koskee kaikkia tämän laitteen tilejä.
 part-gif-links = GIF-linkit
-gif-links-ask = Kysy ensin
 gif-links-load = Lataa automaattisesti
 gif-links-about = Salatuissa huoneissa palvelimesi saa tietää linkin, kun sen kuva ladataan. Muissa huoneissa tällaiset linkit ladataan aina. Koskee kaikkia tämän laitteen tilejä.
 part-ignored = Ohitetut henkilöt
@@ -323,7 +321,6 @@ part-about = Tietoja
 
 read-receipts-send = Lähetä lukukuittaukset
 read-receipts-send-about = Muut näkevät viestiensä merkeistä, mihin asti olet lukenut
-read-receipts-private = Pidä lukukuittaukset yksityisinä
 read-receipts-private-about = Muut laitteesi tietävät yhä, mitä olet lukenut; muut ihmiset eivät
 
 ## Settings: this app

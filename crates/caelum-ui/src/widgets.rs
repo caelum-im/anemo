@@ -970,7 +970,43 @@ pub fn switch_row(
     on: bool,
     palette: &Palette,
 ) -> HoverFade<gpui_base::Button> {
-    let track = div()
+    use gpui::StatefulInteractiveElement as _;
+    let track = switch_track(on, palette);
+    let row = marked_row(id, gpui::Role::Switch, track, label, meaning, on, palette);
+    row.aria_toggled(toggled(on))
+}
+
+/// A switch alone, for a row that says what `name` is by itself.
+pub fn switch(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    on: bool,
+    palette: &Palette,
+) -> gpui_base::Button {
+    use gpui::StatefulInteractiveElement as _;
+    Button::new(id)
+        .accessibility_label(name.into())
+        .role(gpui::Role::Switch)
+        .aria_toggled(toggled(on))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .px_1()
+        .h(target_size(30.))
+        .cursor_pointer()
+        .child(switch_track(on, palette))
+}
+
+fn toggled(on: bool) -> gpui::Toggled {
+    match on {
+        true => gpui::Toggled::True,
+        false => gpui::Toggled::False,
+    }
+}
+
+fn switch_track(on: bool, palette: &Palette) -> gpui::Div {
+    div()
         .flex()
         .flex_none()
         .items_center()
@@ -984,12 +1020,7 @@ pub fn switch_row(
         } else {
             palette.border_control
         })
-        .child(div().size(px(14.)).rounded_full().bg(palette.background));
-    use gpui::StatefulInteractiveElement as _;
-    marked_row(id, gpui::Role::Switch, track, label, meaning, on, palette).aria_toggled(match on {
-        true => gpui::Toggled::True,
-        false => gpui::Toggled::False,
-    })
+        .child(div().size(px(14.)).rounded_full().bg(palette.background))
 }
 
 /// Something to tick: a box, its name and what it does.
@@ -1341,6 +1372,42 @@ pub fn text_field(
     cx: &App,
 ) -> impl IntoElement {
     text_field_with(id, label, state, None, false, palette, window, cx)
+}
+
+/// A field for something that is `saved` as it is, with a button to save what
+/// it says instead, which can be pressed once that is something else.
+#[allow(clippy::too_many_arguments)]
+pub fn save_field(
+    id: &'static str,
+    label: &'static str,
+    state: &Entity<InputState>,
+    saved: &str,
+    palette: &Palette,
+    window: &Window,
+    cx: &App,
+    save: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> gpui::Div {
+    let changed = state.read(cx).value().trim() != saved.trim();
+    let field = text_field(id, label, state, palette, window, cx);
+    div()
+        .flex()
+        .items_end()
+        .gap_2()
+        .child(div().flex_1().min_w_0().child(field))
+        .child(save_button(format!("{id}-submit"), changed, palette, save))
+}
+
+/// The button that saves what the fields before it say, once they `changed`.
+pub fn save_button(
+    id: impl Into<SharedString>,
+    changed: bool,
+    palette: &Palette,
+    save: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> HoverFade<gpui_base::Button> {
+    let id = ElementId::Name(id.into());
+    button(id, "Save", ButtonKind::Secondary, palette, save)
+        .min_w(px(FIELD_ACTION_WIDTH))
+        .disabled(!changed)
 }
 
 /// A labelled single-line text field with something at its end, such as a

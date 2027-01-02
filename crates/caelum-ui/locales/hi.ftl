@@ -275,7 +275,6 @@ page-privacy = गोपनीयता और सुरक्षा
 page-sessions = सत्र
 page-account = खाता
 page-device = यह डिवाइस
-page-app = यह ऐप
 page-lock = ऐप लॉक
 
 ## Settings: the parts of the pages
@@ -293,7 +292,6 @@ part-pictures = तस्वीरें और वीडियो
 hide-notifications = सूचनाएँ छिपाएँ
 hide-notifications-about = सूचनाएँ बिना आवाज़ के आती हैं और केवल यह बताती हैं कि आपके कितने नए संदेश हैं, यह नहीं कि किसने क्या लिखा। कॉल की घंटी फिर भी बजती है, पर यह नहीं दिखता कि कौन कॉल कर रहा है। इस डिवाइस के सभी खातों पर लागू।
 part-gif-links = GIF लिंक
-gif-links-ask = पहले पूछें
 gif-links-load = अपने आप लोड करें
 gif-links-about = एन्क्रिप्टेड रूम में, लिंक की तस्वीर लोड करने पर आपके सर्वर को वह लिंक पता चल जाता है। बाकी रूम में ऐसे लिंक हमेशा लोड होते हैं। यह इस डिवाइस के सभी खातों पर लागू होता है।
 part-ignored = अनदेखे किए गए लोग
@@ -323,7 +321,6 @@ part-about = परिचय
 
 read-receipts-send = पढ़ने की रसीदें भेजें
 read-receipts-send-about = लोग अपने संदेशों पर लगे निशानों से देखते हैं कि आपने कहाँ तक पढ़ा
-read-receipts-private = पढ़ने की रसीदें निजी रखें
 read-receipts-private-about = आपके दूसरे डिवाइस जानते रहेंगे कि आपने क्या पढ़ा; दूसरे लोग नहीं
 
 ## Settings: this app

@@ -275,7 +275,6 @@ page-privacy = Privaatsus ja turvalisus
 page-sessions = Seansid
 page-account = Konto
 page-device = See seade
-page-app = See rakendus
 page-lock = Rakenduse lukk
 
 ## Settings: the parts of the pages
@@ -293,7 +292,6 @@ part-pictures = Pildid ja videod
 hide-notifications = Peida teavitused
 hide-notifications-about = Teavitused on hääletud ja ütlevad ainult, mitu uut sõnumit sul on, mitte kes mida kirjutas. Kõned helisevad endiselt, kuid ei ütle, kes helistab. Kehtib kõigile selle seadme kontodele.
 part-gif-links = GIF-lingid
-gif-links-ask = Küsi enne
 gif-links-load = Laadi automaatselt
 gif-links-about = Krüptitud jututubades saab sinu server lingi teada, kui selle pilt laaditakse. Muudes jututubades laaditakse sellised lingid alati. Kehtib kõigile selle seadme kontodele.
 part-ignored = Eiratud inimesed
@@ -323,7 +321,6 @@ part-about = Teave
 
 read-receipts-send = Saada lugemisteatisi
 read-receipts-send-about = Teised näevad oma sõnumite juures olevatest märkidest, kui kaugele oled lugenud
-read-receipts-private = Hoia lugemisteatised privaatsena
 read-receipts-private-about = Sinu teised seadmed teavad endiselt, mida oled lugenud; teised inimesed mitte
 
 ## Settings: this app

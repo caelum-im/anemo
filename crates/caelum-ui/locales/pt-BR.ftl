@@ -275,7 +275,6 @@ page-privacy = Privacidade e segurança
 page-sessions = Sessões
 page-account = Conta
 page-device = Este dispositivo
-page-app = Este aplicativo
 page-lock = Bloqueio do aplicativo
 
 ## Settings: the parts of the pages
@@ -296,7 +295,6 @@ part-pictures = Imagens e vídeos
 hide-notifications = Ocultar notificações
 hide-notifications-about = As notificações não fazem som e dizem só quantas mensagens novas você tem, não quem escreveu nem o quê. As chamadas continuam tocando, sem dizer quem liga. Vale para todas as contas neste dispositivo.
 part-gif-links = Links de GIF
-gif-links-ask = Perguntar antes
 gif-links-load = Carregar automaticamente
 gif-links-about = Em salas criptografadas, carregar a imagem de um link revela o link ao seu servidor. Nas outras salas, esses links sempre carregam. Vale para todas as contas neste dispositivo.
 part-ignored = Pessoas ignoradas
@@ -326,7 +324,6 @@ part-about = Sobre
 
 read-receipts-send = Enviar confirmações de leitura
 read-receipts-send-about = As pessoas veem até onde você leu, com marcas nas mensagens delas
-read-receipts-private = Manter privadas as confirmações de leitura
 read-receipts-private-about = Seus outros dispositivos ainda sabem o que você leu; as outras pessoas, não
 
 ## Settings: this app
