@@ -619,24 +619,27 @@ struct Fenced {
 /// The lines of code that `range` is in.
 fn fence_around(text: &str, range: &Range<usize>) -> Option<Fenced> {
     let held = lines(text, range);
-    // What follows the line that opened some, where that line is, and how
-    // many backticks it has.
-    let mut open: Option<(usize, usize, usize)> = None;
+    // What follows the line that opened some, where that line is, and what
+    // that is made of: backticks or tildes, and how many.
+    let mut open: Option<(usize, usize, (char, usize))> = None;
     let mut at = 0;
     for line in text.split_inclusive('\n') {
         let start = at;
         at += line.len();
         let line = line.strip_suffix('\n').unwrap_or(line);
         let bare = line.trim_start_matches(' ');
-        let after = bare.trim_start_matches('`');
+        let sign = if bare.starts_with('~') { '~' } else { '`' };
+        let after = bare.trim_start_matches(sign);
         let count = bare.len() - after.len();
         // Further in, it is text.
         let fence = count >= FENCE.len() && line.len() - bare.len() < 4;
         match open {
             None if start > held.start => return None,
-            None if fence && !after.contains('`') => open = Some((at, start, count)),
-            Some((inside, outside, opened))
-                if fence && count >= opened && after.trim().is_empty() =>
+            None if fence && (sign == '~' || !after.contains('`')) => {
+                open = Some((at, start, (sign, count)));
+            }
+            Some((inside, outside, (opened, fewest)))
+                if fence && sign == opened && count >= fewest && after.trim().is_empty() =>
             {
                 if inside <= held.start && held.end < start {
                     return Some(Fenced {
@@ -863,6 +866,11 @@ mod tests {
         // It ends at as many backticks, or more.
         assert_eq!(toggled("```\n«a\nb»\n`````  ", Mark::Code), "«a\nb»");
         both_ways(Mark::Code, "«a\n````\nb»", "`````\n«a\n````\nb»\n`````");
+        // Or at tildes, if it starts with them: backticks are text in it.
+        assert_eq!(toggled("~~~ `a`\n«b»\n~~~~", Mark::Code), "«b»");
+        let ticks = "~~~\n```\n«a»\n```\n~~~";
+        assert_eq!(toggled(ticks, Mark::Code), "```\n«a»\n```");
+        assert_eq!(toggled("```\n~~~\n«a»\n```", Mark::Code), "~~~\n«a»");
         // What is between two blocks is in neither.
         let between = "```\na\n```\n«b»\n```\nc\n```";
         assert_eq!(
