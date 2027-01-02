@@ -27,3 +27,8 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
     "UNNotificationResponse", "UNNotificationTrigger", "UNUserNotificationCenter",
     "bitflags", "block2", "std",
 ] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2-ui-kit = { version = "0.3", default-features = false, features = [
+    "UIApplication", "UIResponder", "block2", "std",
+] }

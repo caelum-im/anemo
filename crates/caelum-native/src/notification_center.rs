@@ -274,6 +274,13 @@ define_class!(
                 DECLINE_ACTION => NotificationAction::Decline,
                 _ => NotificationAction::Open,
             };
+            #[cfg(target_os = "ios")]
+            if matches!(
+                action,
+                NotificationAction::MarkRead | NotificationAction::Decline
+            ) {
+                stay_awake();
+            }
             self.ivars().actions.try_send((tag, action)).ok();
             done.call(());
         }
@@ -297,6 +304,44 @@ define_class!(
         }
     }
 );
+
+/// Gives what a button asks for some time to reach the server. These buttons
+/// do not open the app, which iOS halts again right after they are told.
+#[cfg(target_os = "ios")]
+fn stay_awake() {
+    use std::cell::Cell;
+
+    use objc2::MainThreadMarker;
+    use objc2_foundation::NSTimer;
+    use objc2_ui_kit::UIApplication;
+
+    /// Less than iOS allows, which is half a minute.
+    const SECONDS: f64 = 20.;
+
+    let Some(main_thread) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = UIApplication::sharedApplication(main_thread);
+    let task = Rc::new(Cell::new(None));
+    let end = {
+        let (app, task) = (app.clone(), task.clone());
+        move || {
+            if let Some(task) = task.take() {
+                app.endBackgroundTask(task);
+            }
+        }
+    };
+    // iOS ends an app that does not end this when told.
+    let told = RcBlock::new(end.clone());
+    task.set(Some(
+        app.beginBackgroundTaskWithExpirationHandler(Some(&told)),
+    ));
+    let over = RcBlock::new(move |_| end());
+    // SAFETY: the timer runs on this thread, where the block stays.
+    unsafe {
+        NSTimer::scheduledTimerWithTimeInterval_repeats_block(SECONDS, false, &over);
+    }
+}
 
 impl Delegate {
     fn new(actions: Sender<NotificationResponse>) -> Retained<Self> {
