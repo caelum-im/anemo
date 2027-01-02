@@ -1503,6 +1503,63 @@ pub fn bare_text_field(
         )
 }
 
+/// A field that narrows the list under it to what has its text, with a
+/// button to empty it.
+pub fn find_field(
+    id: &'static str,
+    label: &'static str,
+    state: &Entity<InputState>,
+    palette: &Palette,
+    window: &Window,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let focused = state.read(cx).focus_handle(cx).is_focused(window);
+    let ring = palette.ring;
+    let used = !state.read(cx).value().is_empty();
+    let emptied = state.clone();
+    InputBase::new(id)
+        .debug_selector(move || id.into())
+        .accessibility_label(label)
+        .focused(focused)
+        .flex()
+        .items_center()
+        .gap_2()
+        .h(target_size(30.))
+        .px_2()
+        .rounded(px(6.))
+        .border_1()
+        .border_color(palette.border)
+        .bg(palette.field)
+        .text_color(palette.foreground)
+        .t_small()
+        .styles(move |s| s.focused(move |f| f.border_color(ring)))
+        .child(icons::icon(Icon::Search, 14., palette.faint))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(Input::new(state))
+                .child(touch_handles(state, palette)),
+        )
+        .when(used, |d| {
+            d.child(
+                icon_button_in(
+                    ElementId::Name(format!("{id}-clear").into()),
+                    Icon::X,
+                    14.,
+                    palette.muted_foreground,
+                    crate::i18n::t("clear-search"),
+                    palette,
+                    move |_, window, cx| {
+                        emptied.update(cx, |input, cx| input.set_value("", window, cx));
+                    },
+                )
+                // layout: without a fill, in a field that is as high as a finger
+                .size(target_size(22.)),
+            )
+        })
+}
+
 /// A labelled text field of several lines.
 pub fn text_area(
     id: impl Into<ElementId>,

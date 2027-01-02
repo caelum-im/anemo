@@ -40,6 +40,7 @@ impl CaelumApp {
         cx: &mut Context<Self>,
     ) {
         self.menus.message = Some(id);
+        self.menus.held = false;
         self.open.jumped = None;
         self.open.menu_page = MenuPage::Choices;
         self.open.emoji = None;

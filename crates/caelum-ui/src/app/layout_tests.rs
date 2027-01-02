@@ -275,6 +275,13 @@ fn menus_open_at_their_button(cx: &mut TestAppContext) {
                 app.demo_message_menu("4b", at, cx)
             });
             let menu = screen.at("open-menu");
+            // On a phone it comes up from the lower edge instead.
+            if crate::layout::touch_screen() {
+                let sheet = screen.at("menu-sheet");
+                assert_eq!(sheet.bottom(), window.bottom());
+                assert!(menu.top() > sheet.top() && menu.bottom() < sheet.bottom());
+                continue;
+            }
             assert!(menu.is_contained_within(&window), "{menu:?}");
             let aside = (menu.left() - at.x).max(at.x - menu.right()) / px(1.);
             assert!(aside <= 8., "{aside} beside {at:?}");

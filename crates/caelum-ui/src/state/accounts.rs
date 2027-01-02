@@ -73,12 +73,15 @@ impl ChatState {
         self.folders.move_account(old, new);
         let color = self.display.account_colors.remove(old);
         let hidden = self.display.hidden_notices.remove(old);
+        let pins = self.display.hidden_pins.remove(old);
         let seen = self.display.seen_listed.remove(old);
-        if color.is_some() || hidden.is_some() || seen.is_some() {
+        if color.is_some() || hidden.is_some() || pins.is_some() || seen.is_some() {
             let colors = &mut self.display.account_colors;
             colors.extend(color.map(|color| (new.clone(), color)));
             let notices = &mut self.display.hidden_notices;
             notices.extend(hidden.map(|hidden| (new.clone(), hidden)));
+            let hidden_pins = &mut self.display.hidden_pins;
+            hidden_pins.extend(pins.map(|pins| (new.clone(), pins)));
             let listed = &mut self.display.seen_listed;
             listed.extend(seen.map(|seen| (new.clone(), seen)));
             self.save_display();
@@ -345,8 +348,9 @@ impl ChatState {
         self.folders.remove_account(id);
         let color = self.display.account_colors.remove(id);
         let hidden = self.display.hidden_notices.remove(id);
+        let pins = self.display.hidden_pins.remove(id);
         let seen = self.display.seen_listed.remove(id);
-        if color.is_some() || hidden.is_some() || seen.is_some() {
+        if color.is_some() || hidden.is_some() || pins.is_some() || seen.is_some() {
             self.save_display();
         }
         self.link_previews

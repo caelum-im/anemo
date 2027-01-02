@@ -35,6 +35,7 @@ mod security;
 pub mod select_handles;
 mod settings;
 mod shortcode;
+mod skeleton;
 mod state;
 mod theme;
 mod times;

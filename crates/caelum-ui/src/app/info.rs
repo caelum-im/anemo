@@ -2,8 +2,8 @@
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
 //! A conversation's details: what it is, how it notifies, how it is
-//! encrypted, where the user files it and how to leave it; and in a tab of
-//! their own, who is in it. A panel beside the timeline on wide windows, a
+//! encrypted, where the user files it and how to leave it; and in tabs of
+//! their own, who is in it and what pictures and files it has. A panel beside the timeline on wide windows, a
 //! screen of its own on phones.
 
 use std::rc::Rc;
@@ -25,7 +25,7 @@ use gpui::{
 };
 
 use super::rooms::typed_reason;
-use super::{CaelumApp, Detail, Panel, SIDE_WIDTH, SideTab, action_chip};
+use super::{CaelumApp, Detail, Panel, SideTab, action_chip};
 use crate::icons::{Icon, icon};
 use crate::motion::HoverFadeExt as _;
 use crate::rich::{Clicks, Pictures, RichColors};
@@ -35,6 +35,7 @@ use crate::widgets::{
     selectable, switch_row,
 };
 
+pub(super) mod files;
 pub(super) mod people;
 
 /// What a room or a space is about, with links that open.
@@ -356,7 +357,7 @@ impl CaelumApp {
             .pb(px(keyboard))
             .when(narrow, |d| d.w_full())
             .when(!narrow, |d| {
-                d.w(px(SIDE_WIDTH))
+                d.w(px(self.side_width(window, cx)))
                     .flex_none()
                     .border_l_1()
                     .border_color(palette.border)
@@ -388,8 +389,8 @@ impl CaelumApp {
             .into_any_element()
     }
 
-    /// The top of the side panel: its tabs, for a group chat, and what
-    /// closes it.
+    /// The top of the side panel: its tabs, one of them for group chats
+    /// only, and what closes it.
     pub(super) fn render_side_header(
         &self,
         shown: SideTab,
@@ -405,6 +406,7 @@ impl CaelumApp {
                 false => palette.muted_foreground,
             };
             crate::widgets::Button::new(id)
+                .debug_selector(move || id.into())
                 .accessibility_label(label)
                 .role(gpui::Role::Tab)
                 .selected(on)
@@ -449,11 +451,10 @@ impl CaelumApp {
         header()
             .border_color(palette.border)
             .pr(button_inset())
-            .pl(match (narrow, group) {
-                (true, _) => button_inset(),
+            .pl(match narrow {
+                true => button_inset(),
                 // The first tab's words are at the edge of what is below.
-                (false, true) => px(space::GUTTER - 8.),
-                (false, false) => px(space::GUTTER),
+                false => px(space::GUTTER - 8.),
             })
             .when(narrow, |d| {
                 d.child(icon_button(
@@ -464,27 +465,24 @@ impl CaelumApp {
                     cx.listener(|this, _, window, cx| this.close_side(window, cx)),
                 ))
             })
-            .child(match group {
-                true => div()
+            .child(
+                div()
                     .flex()
                     .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
                     .h_full()
-                    .gap_1()
                     .child(tab("side-info", SideTab::Info, t("side-info"), None))
-                    .child(tab(
-                        "side-members",
-                        SideTab::Members,
-                        t("side-members"),
-                        members,
-                    )),
-                false => div()
-                    .flex_1()
-                    .when(narrow, |d| d.px_2())
-                    .t_name()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(palette.foreground)
-                    .child("Contact info"),
-            })
+                    .when(group, |d| {
+                        d.child(tab(
+                            "side-members",
+                            SideTab::Members,
+                            t("side-members"),
+                            members,
+                        ))
+                    })
+                    .child(tab("side-files", SideTab::Files, t("side-files"), None)),
+            )
             .when(!narrow, |d| {
                 d.child(icon_button(
                     "info-close",

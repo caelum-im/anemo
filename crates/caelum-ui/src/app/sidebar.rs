@@ -16,37 +16,45 @@ use caelum_core::{
     Standing,
 };
 use gpui::{
-    AnyElement, Context, Focusable as _, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, size,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
+    size,
 };
-use gpui_base::input::Input;
-use gpui_base::{InputBase, v_virtual_list};
+use gpui_base::v_virtual_list;
 
 use super::folders::{DraggedChat, INDENT, takes_chats};
 use super::search_all::messages_with;
-use super::{AddBox, CaelumApp, MenuKind, RAIL_WIDTH, SIDEBAR_WIDTH, account_avatar};
+use super::{AddBox, CaelumApp, MenuKind, RAIL_WIDTH, account_avatar};
 use crate::icons::{Icon, icon};
 use crate::motion::{HoverFade, HoverFadeExt as _};
 use crate::state::{Account, Connection, FolderId, ListFilter, Listing};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{
-    Anchor, Button, Face, avatar_or_image, badge, button_inset, icon_button_in, on_long_press,
-    selectable, sidebar_question, target_size, with_status_dot, with_tooltip,
+    Anchor, Button, Face, avatar_or_image, badge, button_inset, find_field, icon_button_in,
+    on_long_press, selectable, sidebar_question, target_size, with_status_dot, with_tooltip,
 };
 
-/// The rows of the sidebar's list: a room is a single line, a person a
-/// line with their picture and the last message under it.
-pub(super) const ROOM_ROW: f32 = 34.;
-const PERSON_ROW: f32 = 46.;
+/// The height of a row with the last message under the name.
+const DETAILED_ROW: f32 = 46.;
+/// The side of a picture there, and in a row that is a single line.
+const PICTURE: f32 = 32.;
+const SMALL_PICTURE: f32 = 22.;
 
-/// How high a conversation's row is: rooms are one line, their name, unless
-/// the user asked for more.
-fn row_height(kind: Option<ConversationKind>, detailed: bool) -> f32 {
-    match kind {
-        _ if detailed => PERSON_ROW,
-        Some(ConversationKind::Direct) => PERSON_ROW,
-        _ => ROOM_ROW,
+/// How high the rows of the sidebar's list are that are one line: a name.
+/// Fingers need a little more.
+pub(super) fn name_row() -> f32 {
+    match crate::layout::touch_screen() {
+        true => 42.,
+        false => 34.,
+    }
+}
+
+/// How high a conversation's row is, and how wide the picture in it: a line
+/// with its name, unless the user asked for more.
+fn row_size(detailed: bool) -> (f32, f32) {
+    match detailed {
+        true => (DETAILED_ROW, PICTURE),
+        false => (name_row(), SMALL_PICTURE),
     }
 }
 const SECTION_ROW: f32 = 36.;
@@ -556,8 +564,11 @@ impl CaelumApp {
                         }),
                     )
                     .child(on_long_press(move |at, _, cx| {
-                        app.update(cx, |this, cx| this.open_space_menu(held.clone(), at, cx))
-                            .ok();
+                        app.update(cx, |this, cx| {
+                            this.open_space_menu(held.clone(), at, cx);
+                            this.menus.held = true;
+                        })
+                        .ok();
                     })),
             );
         }
@@ -598,7 +609,7 @@ impl CaelumApp {
         let width = if narrow {
             window.viewport_size().width - px(RAIL_WIDTH)
         } else {
-            px(SIDEBAR_WIDTH)
+            px(self.list_width(window, cx))
         };
         let detailed = chat.detailed_list();
         let sizes = Rc::new(
@@ -606,11 +617,8 @@ impl CaelumApp {
                 .map(|row| {
                     let height = match row {
                         SidebarRow::Section { .. } | SidebarRow::Space { .. } => SECTION_ROW,
-                        SidebarRow::Folder { .. } => ROOM_ROW,
-                        SidebarRow::Conversation(id) => {
-                            let kind = account.conversations.get(id).map(|c| c.kind);
-                            row_height(kind, detailed)
-                        }
+                        SidebarRow::Folder { .. } => name_row(),
+                        SidebarRow::Conversation(_) => row_size(detailed).0,
                     };
                     size(width, px(height))
                 })
@@ -651,13 +659,6 @@ impl CaelumApp {
             .or_else(|| {
                 crate::security::SecurityPanel::banner(&self.security, account, palette, cx)
             });
-        let field_ring = palette.ring;
-        let filter_focused = self
-            .fields
-            .list_filter
-            .read(cx)
-            .focus_handle(cx)
-            .is_focused(window);
         let title = match top {
             Some(space) => space.name.clone(),
             None => t("list-home").to_owned(),
@@ -725,51 +726,14 @@ impl CaelumApp {
             );
 
         let search = (total > 0 || narrowed || filtering || chat.any_closed()).then(|| {
-            InputBase::new("list-filter")
-                .accessibility_label(t("list-find"))
-                .focused(filter_focused)
-                .flex()
-                .items_center()
-                .gap_2()
-                .h(crate::widgets::target_size(30.))
-                .px_2()
-                .rounded(px(6.))
-                .border_1()
-                .border_color(palette.border)
-                .bg(palette.field)
-                .text_color(palette.foreground)
-                .t_small()
-                .styles(move |s| s.focused(move |f| f.border_color(field_ring)))
-                .child(icon(Icon::Search, 14., palette.faint))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(Input::new(&self.fields.list_filter))
-                        .child(crate::widgets::touch_handles(
-                            &self.fields.list_filter,
-                            palette,
-                        )),
-                )
-                .when(filtering, |d| {
-                    d.child(
-                        icon_button_in(
-                            "list-filter-clear",
-                            Icon::X,
-                            14.,
-                            palette.muted_foreground,
-                            t("list-clear-search"),
-                            palette,
-                            cx.listener(|this, _, window, cx| {
-                                this.fields
-                                    .list_filter
-                                    .update(cx, |input, cx| input.set_value("", window, cx));
-                            }),
-                        )
-                        // layout: without a fill, in a field that is as high as a finger
-                        .size(crate::widgets::target_size(22.)),
-                    )
-                })
+            find_field(
+                "list-filter",
+                t("list-find"),
+                &self.fields.list_filter,
+                palette,
+                window,
+                cx,
+            )
         });
 
         let body = if total == 0 && filtering {
@@ -806,13 +770,18 @@ impl CaelumApp {
             )
         } else if total == 0 && top.is_none() {
             match account.listing() {
-                Listing::Loading => sidebar_empty(
-                    Icon::Loader,
-                    t("list-loading").into(),
-                    t("list-loading-about").into(),
-                    Vec::new(),
-                    palette,
-                ),
+                Listing::Loading => div()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(crate::skeleton::conversations(
+                        t("list-loading"),
+                        row_size(detailed),
+                        detailed,
+                        palette,
+                        cx,
+                    ))
+                    .into_any_element(),
                 Listing::Offline => sidebar_empty(
                     Icon::CloudOff,
                     t("list-offline").into(),
@@ -933,7 +902,7 @@ impl CaelumApp {
             .h_full()
             .min_w_0()
             .when(narrow, |d| d.flex_1())
-            .when(!narrow, |d| d.w(px(SIDEBAR_WIDTH)).flex_none())
+            .when(!narrow, |d| d.w(width).flex_none())
             .bg(palette.sidebar)
             // An inset card in the rail's darker frame, rounded on the
             // rail's side.
@@ -1562,8 +1531,7 @@ impl CaelumApp {
         let unread = conversation.looks_unread() && !muted;
         let person = conversation.kind == ConversationKind::Direct;
         let detailed = chat.detailed_list();
-        // Two lines: what was last said is under the name.
-        let tall = person || detailed;
+        let (height, side) = row_size(detailed);
         // Messages for the user: mentions, and everything in a direct chat.
         let for_you = if person {
             conversation.unread
@@ -1624,10 +1592,10 @@ impl CaelumApp {
                     picture,
                     Face::of(conversation),
                     &conversation.name,
-                    32.,
+                    side,
                     palette,
                 ),
-                32.,
+                side,
                 conversation.presence.map(|p| palette.presence(p)),
                 palette.sidebar,
             )
@@ -1639,13 +1607,20 @@ impl CaelumApp {
                 palette.faint
             };
             match detailed {
-                false => icon(glyph, 18., ink).into_any_element(),
+                // As wide as the pictures of people, so that names line up.
+                false => div()
+                    .flex()
+                    .flex_none()
+                    .justify_center()
+                    .w(px(side))
+                    .child(icon(glyph, 18., ink))
+                    .into_any_element(),
                 true => div()
                     .flex()
                     .flex_none()
                     .items_center()
                     .justify_center()
-                    .size(px(32.))
+                    .size(px(side))
                     .rounded_full()
                     .bg(palette.avatar)
                     .child(icon(glyph, 16., palette.muted_foreground))
@@ -1666,7 +1641,7 @@ impl CaelumApp {
             .flex_none()
             .items_center()
             .gap_1()
-            .when(draft.is_some() && !tall, |d| {
+            .when(draft.is_some() && !detailed, |d| {
                 d.child(icon(Icon::Pencil, 12., palette.faint))
             })
             .when(conversation.favourite && !person, |d| {
@@ -1690,7 +1665,6 @@ impl CaelumApp {
         } else {
             conversation.name.clone()
         };
-        let height = row_height(Some(conversation.kind), detailed);
         let row_of = id.clone();
         let when = conversation
             .last_activity_ms
@@ -1737,7 +1711,7 @@ impl CaelumApp {
             row.on_drag(dragged, |dragged, _, _, cx| dragged.drawn(cx))
         })
         .child(lead);
-        let row = if tall {
+        let row = if detailed {
             let second = match draft {
                 Some(draft) => div()
                     .flex()
@@ -1762,22 +1736,19 @@ impl CaelumApp {
                 .children(beside_name.map(|glyph| icon(glyph, 12., palette.faint).flex_none()))
                 .child(name.flex_1());
             let lines = div().flex().flex_col().flex_1().min_w_0();
-            match detailed {
-                false => row.child(lines.child(first).child(second)).child(trailing),
-                // The marks go beside the message, under the time.
-                true => row.child(
-                    lines
-                        .child(first.children(when.map(|when| {
-                            div()
-                                .flex_none()
-                                .t_meta()
-                                .text_color(palette.muted_foreground)
-                                .child(when)
-                        })))
-                        // As high as a count, so that names line up.
-                        .child(line().h(px(18.)).child(second.flex_1()).child(trailing)),
-                ),
-            }
+            // The marks go beside the message, under the time.
+            row.child(
+                lines
+                    .child(first.children(when.map(|when| {
+                        div()
+                            .flex_none()
+                            .t_meta()
+                            .text_color(palette.muted_foreground)
+                            .child(when)
+                    })))
+                    // As high as a count, so that names line up.
+                    .child(line().h(px(18.)).child(second.flex_1()).child(trailing)),
+            )
         } else {
             row.child(name.flex_1()).child(trailing)
         };
@@ -1820,8 +1791,11 @@ impl CaelumApp {
                     }),
                 )
                 .child(on_long_press(move |at, _, cx| {
-                    app.update(cx, |this, cx| this.open_row_menu(id.clone(), at, cx))
-                        .ok();
+                    app.update(cx, |this, cx| {
+                        this.open_row_menu(id.clone(), at, cx);
+                        this.menus.held = true;
+                    })
+                    .ok();
                 }))
             });
         takes_chats(frame, Some(row_of), folder, palette, cx).into_any_element()

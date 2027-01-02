@@ -5179,6 +5179,37 @@ fn crowded_room(
     draw(cx);
 }
 
+#[gpui::test]
+fn members_are_found_by_name_or_address(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
+    let open = |cx: &mut VisualTestContext, room: &str| {
+        let room = ConversationId(room.into());
+        chat.update(cx, |chat, cx| chat.open_conversation(room, cx));
+        draw(cx);
+    };
+    open(&mut cx, "!a:example.org");
+    // A few can be seen at once.
+    crowded_room(3, &chat, &id, &mut cx);
+    assert!(shown(&mut cx, "member-filter").is_none());
+    crowded_room(40, &chat, &id, &mut cx);
+    assert!(shown(&mut cx, "member-filter").is_some());
+    let look_for = |cx: &mut VisualTestContext, text: &'static str| {
+        app.update_in(cx, |app, window, cx| {
+            let filter = app.fields.member_filter.clone();
+            filter.update(cx, |s, cx| s.set_value(text, window, cx));
+        });
+        draw(cx);
+    };
+    look_for(&mut cx, "nobody");
+    assert!(shown(&mut cx, "members-none").is_some());
+    look_for(&mut cx, "MEMBER 39");
+    assert!(shown(&mut cx, "members-none").is_none());
+    // In the next conversation nobody is looked for.
+    open(&mut cx, "!b:example.org");
+    let looked_for = app.read_with(&cx, |app, cx| app.fields.member_filter.read(cx).value());
+    assert_eq!(looked_for, "");
+}
+
 /// Lets the fades and slides that opening the room began come to rest, by
 /// the test's clock and the system's.
 fn settle(cx: &mut VisualTestContext) {
@@ -5200,6 +5231,12 @@ fn frame(cx: &mut VisualTestContext) {
 fn what_moves_by_itself_leaves_the_other_panes_alone(cx: &mut TestAppContext) {
     let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
     crowded_room(20, &chat, &id, &mut cx);
+    // What holds the place of messages on their way moves as well.
+    chat.update(&mut cx, |chat, cx| {
+        let room = ConversationId("!a:example.org".into());
+        let event = BackendEvent::Timeline(TimelineEvent::HistoryExhausted(room));
+        chat.apply_test_event(id.clone(), event, cx);
+    });
     settle(&mut cx);
 
     let before = drawn(&app, &mut cx);
@@ -9329,6 +9366,380 @@ fn desktop_pause_switch_and_input_reach_the_account(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("a");
     assert!(sent().any(|c| matches!(c, AccountCommand::DesktopActivity(_))));
 }
+
+/// Sends these messages to a room as its timeline.
+fn say_in(
+    room: &str,
+    messages: Vec<Message>,
+    chat: &Entity<ChatState>,
+    id: &AccountId,
+    cx: &mut VisualTestContext,
+) {
+    let event = BackendEvent::Timeline(TimelineEvent::TimelineReset {
+        conversation: ConversationId(room.into()),
+        messages,
+    });
+    chat.update(cx, |chat, cx| chat.apply_test_event(id.clone(), event, cx));
+    draw(cx);
+}
+
+#[gpui::test]
+fn the_side_panel_lists_pictures_and_files(cx: &mut TestAppContext) {
+    use caelum_core::{Attachment, AttachmentKind};
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    let room = "!a:example.org";
+    cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(800.)));
+    chat.update(&mut cx, |chat, cx| {
+        chat.open_conversation(ConversationId(room.into()), cx)
+    });
+    let with_file = |mut message: Message, kind, name: &str| {
+        message.attachment = Some(Attachment {
+            kind,
+            name: name.into(),
+            dimensions: Some((640, 480)),
+            ..Default::default()
+        });
+        message
+    };
+    let mut messages = said(40..60);
+    say_in(room, messages.clone(), &chat, &id, &mut cx);
+    app.update_in(&mut cx, |app, window, cx| {
+        app.open_side(SideTab::Info, window, cx)
+    });
+    press(&mut cx, "side-files");
+    assert!(shown(&mut cx, "files-picture").is_none());
+
+    // It looks through earlier messages until it has found some.
+    let asked = || {
+        let sent = conversation_commands(&rx);
+        sent.iter()
+            .filter(|c| matches!(c, ConversationCommand::LoadOlder(_)))
+            .count()
+    };
+    let page = |cx: &mut VisualTestContext, messages: &[Message]| {
+        say_in(room, messages.to_vec(), &chat, &id, cx);
+        let done = TimelineEvent::HistoryPageFinished {
+            conversation: ConversationId(room.into()),
+            thread: None,
+            error: None,
+        };
+        chat.update(cx, |chat, cx| {
+            chat.apply_test_event(id.clone(), BackendEvent::Timeline(done), cx)
+        });
+        draw(cx);
+    };
+    // The page that came with opening the room.
+    page(&mut cx, &messages);
+    asked();
+    press(&mut cx, "files-earlier");
+    assert_eq!(asked(), 1);
+    messages.splice(0..0, said(20..40));
+    page(&mut cx, &messages);
+    assert_eq!(asked(), 1, "nothing was among them");
+    let earlier = said(0..20).into_iter().enumerate().map(|(n, m)| match n {
+        0..8 => with_file(m, AttachmentKind::Image, "cat.png"),
+        8 => with_file(m, AttachmentKind::File, "plan.pdf"),
+        _ => m,
+    });
+    messages.splice(0..0, earlier);
+    page(&mut cx, &messages);
+    assert_eq!(asked(), 0);
+    assert!(shown(&mut cx, "files-picture").is_some());
+
+    // A file leads to its message.
+    assert!(shown(&mut cx, "file-row").is_none());
+    press(&mut cx, "files-others");
+    assert!(shown(&mut cx, "files-picture").is_none());
+    press(&mut cx, "file-row");
+    app.read_with(&cx, |app, _| {
+        assert_eq!(app.open.jumped.as_deref(), Some("m8"));
+    });
+}
+
+/// One message a day, so that each looks the same whatever is before it.
+fn said(range: std::ops::Range<i64>) -> Vec<Message> {
+    range
+        .map(|n| {
+            let day = 24 * 60 * 60 * 1000;
+            let mut message = Message::text(format!("m{n}"), "@ana:example.org", "Hi", n * day);
+            message.event_id = Some(format!("$m{n}"));
+            message
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn older_messages_come_over_the_ones_in_sight(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
+    let room = "!a:example.org";
+    let at = |cx: &mut VisualTestContext| {
+        draw(cx);
+        shown(cx, "msg-content-m102").map(|b| b.top())
+    };
+    let past_the_first_row = |cx: &mut VisualTestContext| {
+        app.update(cx, |app, cx| {
+            app.messages.show_from(0);
+            cx.notify();
+        });
+        draw(cx);
+        app.update(cx, |app, cx| {
+            app.messages.list.scroll_by(gpui::px(50.));
+            cx.notify();
+        });
+        draw(cx);
+    };
+    say_in(room, said(100..160), &chat, &id, &mut cx);
+    // Scrolled up, past the row that says they load.
+    past_the_first_row(&mut cx);
+    assert!(app.read_with(&cx, |app, _| app.messages.more_above));
+    let before = at(&mut cx).expect("in sight");
+    say_in(room, said(40..160), &chat, &id, &mut cx);
+    assert_eq!(at(&mut cx), Some(before));
+
+    // The row goes once there is nothing older.
+    past_the_first_row(&mut cx);
+    let first = |cx: &mut VisualTestContext| {
+        draw(cx);
+        shown(cx, "msg-content-m42").map(|b| b.top())
+    };
+    let before = first(&mut cx).expect("in sight");
+    chat.update(&mut cx, |chat, cx| {
+        let event = TimelineEvent::HistoryExhausted(ConversationId(room.into()));
+        chat.apply_test_event(id.clone(), BackendEvent::Timeline(event), cx);
+    });
+    assert_eq!(first(&mut cx), Some(before));
+    assert!(!app.read_with(&cx, |app, _| app.messages.more_above));
+}
+
+#[gpui::test]
+fn shapes_hold_the_place_of_messages_until_they_load(cx: &mut TestAppContext) {
+    let (mut cx, _app, chat, _rx, _dir, id) = chat_fixture(cx);
+    draw(&mut cx);
+    assert!(shown(&mut cx, "messages-loading").is_some());
+    say_in("!a:example.org", said(0..2), &chat, &id, &mut cx);
+    assert!(shown(&mut cx, "messages-loading").is_none());
+    assert!(shown(&mut cx, "history-loading").is_some());
+    chat.update(&mut cx, |chat, cx| {
+        let room = ConversationId("!a:example.org".into());
+        let event = BackendEvent::Timeline(TimelineEvent::HistoryExhausted(room));
+        chat.apply_test_event(id.clone(), event, cx);
+    });
+    draw(&mut cx);
+    assert!(shown(&mut cx, "history-loading").is_none());
+}
+
+#[gpui::test]
+fn a_message_on_its_way_has_a_clock(cx: &mut TestAppContext) {
+    let (mut cx, _app, chat, _rx, _dir, id) = chat_fixture(cx);
+    let room = "!a:example.org";
+    let mut own = said(0..1);
+    own[0].own = true;
+    own[0].state = MessageState::Sending;
+    say_in(room, own.clone(), &chat, &id, &mut cx);
+    assert!(shown(&mut cx, "message-sending").is_some());
+    own[0].state = MessageState::Sent;
+    say_in(room, own, &chat, &id, &mut cx);
+    assert!(shown(&mut cx, "message-sending").is_none());
+}
+
+#[gpui::test]
+fn a_bar_shows_what_is_pinned(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
+    let room = "!a:example.org";
+    let pin = |messages: Vec<Message>, cx: &mut VisualTestContext| {
+        let event = BackendEvent::Room(RoomEvent::Pinned {
+            conversation: ConversationId(room.into()),
+            messages,
+        });
+        chat.update(cx, |chat, cx| chat.apply_test_event(id.clone(), event, cx));
+        draw(cx);
+    };
+    let jumped = |cx: &VisualTestContext| app.read_with(cx, |app, _| app.open.jumped.clone());
+    say_in(room, said(0..60), &chat, &id, &mut cx);
+    assert!(shown(&mut cx, "pinned-bar").is_none());
+
+    // The latest first, then the one before it, and around again.
+    pin(said(3..5), &mut cx);
+    for message in ["m4", "m3", "m4"] {
+        press(&mut cx, "pinned-bar-go");
+        assert_eq!(jumped(&cx).as_deref(), Some(message));
+    }
+
+    // Put away, it stays so until there is a new one.
+    press(&mut cx, "pinned-bar-hide");
+    assert!(shown(&mut cx, "pinned-bar").is_none());
+    pin(said(3..4), &mut cx);
+    assert!(shown(&mut cx, "pinned-bar").is_none());
+    pin(said(3..6), &mut cx);
+    assert!(shown(&mut cx, "pinned-bar").is_some());
+}
+
+#[gpui::test]
+fn closing_a_chat_can_be_undone(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, _dir, _id) = chat_fixture(cx);
+    let (a, b) = ("!a:example.org", "!b:example.org");
+    let close = |cx: &mut VisualTestContext, id: &str| {
+        let at = gpui::point(gpui::px(120.), gpui::px(200.));
+        let id = ConversationId(id.into());
+        app.update(cx, |app, cx| app.open_row_menu(id, at, cx));
+        press(cx, "row-close");
+    };
+    let open = |cx: &VisualTestContext| {
+        chat.read_with(cx, |chat, _| {
+            chat.active_conversation.as_ref().map(|id| id.0.clone())
+        })
+    };
+    // The open one is open again.
+    assert_eq!(open(&cx).as_deref(), Some(a));
+    close(&mut cx, a);
+    assert_eq!(list_rows(&app, &mut cx), [b]);
+    assert_eq!(open(&cx), None);
+    press(&mut cx, "notice-undo");
+    assert_eq!(list_rows(&app, &mut cx), [a, b]);
+    assert_eq!(open(&cx).as_deref(), Some(a));
+    assert!(shown(&mut cx, "notice-undo").is_none());
+
+    // Another is only listed again.
+    close(&mut cx, b);
+    press(&mut cx, "notice-undo");
+    assert_eq!(list_rows(&app, &mut cx), [a, b]);
+    assert_eq!(open(&cx).as_deref(), Some(a));
+
+    // The offer ends by itself, and with the next notice.
+    close(&mut cx, b);
+    cx.executor().advance_clock(Duration::from_secs(9));
+    draw(&mut cx);
+    assert!(shown(&mut cx, "notice-undo").is_none());
+    press(&mut cx, "conv-!a:example.org");
+    chat.update(&mut cx, |chat, cx| {
+        chat.set_notice("Saved.".into(), cx);
+        assert!(chat.undo().is_none());
+    });
+}
+
+#[gpui::test]
+fn people_and_rooms_have_rows_alike(cx: &mut TestAppContext) {
+    let (mut cx, _app, chat, _rx, _dir, id) = chat_fixture(cx);
+    let ana = Conversation::new("@ana:example.org", "Ana", ConversationKind::Direct);
+    let event = BackendEvent::Room(RoomEvent::ConversationUpserted(ana));
+    chat.update(&mut cx, |chat, cx| chat.apply_test_event(id, event, cx));
+    let heights = |cx: &mut VisualTestContext| {
+        draw(cx);
+        ["conv-@ana:example.org", "conv-!b:example.org"]
+            .map(|row| shown(cx, row).expect("listed").size.height)
+    };
+    let [person, room] = heights(&mut cx);
+    assert_eq!(person, room);
+    chat.update(&mut cx, |chat, cx| chat.set_detailed_list(true, cx));
+    let [tall_person, tall_room] = heights(&mut cx);
+    assert_eq!(tall_person, tall_room);
+    assert!(tall_room > room);
+}
+
+/// Drags from one place to another with the left button.
+fn drag_across(cx: &mut VisualTestContext, from: gpui::Point<Pixels>, by: f32) {
+    use gpui::{Modifiers, MouseButton::Left, point};
+    cx.simulate_mouse_down(from, Left, Modifiers::default());
+    draw(cx);
+    // In steps, as a pointer moves.
+    for part in [0.5, 1.] {
+        let to = point(from.x + gpui::px(by * part), from.y + gpui::px(40.));
+        cx.simulate_mouse_move(to, Some(Left), Modifiers::default());
+        draw(cx);
+    }
+    let to = point(from.x + gpui::px(by), from.y + gpui::px(40.));
+    cx.simulate_mouse_up(to, Left, Modifiers::default());
+    draw(cx);
+}
+
+#[gpui::test]
+fn the_edges_of_the_panes_can_be_dragged(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, dir, id) = chat_fixture(cx);
+    crowded_room(3, &chat, &id, &mut cx);
+    let widths = |cx: &mut VisualTestContext| {
+        draw(cx);
+        cx.update(|window, cx| {
+            let app = app.read(cx);
+            (app.list_width(window, cx), app.side_width(window, cx))
+        })
+    };
+    let edge = |name: &str, cx: &mut VisualTestContext| {
+        draw(cx);
+        shown(cx, name).expect("an edge").center()
+    };
+    assert_eq!(widths(&mut cx), (240., 300.));
+    let list = edge("list-edge", &mut cx);
+    assert_eq!(list.x, gpui::px(72. + 240.));
+    drag_across(&mut cx, list, 60.);
+    assert_eq!(widths(&mut cx), (300., 300.));
+    assert_eq!(edge("list-edge", &mut cx).x, gpui::px(72. + 300.));
+    // The other one is dragged the other way.
+    let side = edge("side-edge", &mut cx);
+    drag_across(&mut cx, side, 40.);
+    assert_eq!(widths(&mut cx), (300., 260.));
+
+    // It is so after a restart.
+    let kept = std::fs::read_to_string(dir.path().join("display.json")).unwrap();
+    assert!(kept.contains("\"list_width\": 300") || kept.contains("\"list_width\":300"));
+
+    // No further than what is useful, and back at once.
+    let list = edge("list-edge", &mut cx);
+    drag_across(&mut cx, list, 900.);
+    assert_eq!(widths(&mut cx).0, 420.);
+    let list = edge("list-edge", &mut cx);
+    cx.simulate_event(gpui::MouseDownEvent {
+        button: gpui::MouseButton::Left,
+        position: list,
+        click_count: 2,
+        ..Default::default()
+    });
+    assert_eq!(widths(&mut cx).0, 240.);
+
+    // A small window has room for the messages all the same.
+    let list = edge("list-edge", &mut cx);
+    drag_across(&mut cx, list, 160.);
+    assert_eq!(widths(&mut cx).0, 400.);
+    cx.simulate_resize(gpui::size(gpui::px(760.), gpui::px(600.)));
+    assert_eq!(widths(&mut cx).0, 328.);
+}
+
+#[gpui::test]
+fn a_held_message_has_its_menu_at_the_foot_of_a_phone(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
+    cx.simulate_resize(gpui::size(gpui::px(390.), gpui::px(800.)));
+    say_in("!a:example.org", said(0..3), &chat, &id, &mut cx);
+    let at = shown(&mut cx, "msg-content-m0").unwrap().center();
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let menu = |cx: &mut VisualTestContext| {
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(200));
+        draw(cx);
+        shown(cx, "open-menu").expect("a menu")
+    };
+    cx.simulate_mouse_move(at, None, Default::default());
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Started,
+        start_position: at,
+        position: at,
+    });
+    assert!(app.read_with(&cx, |app, _| app.menus.held));
+    menu(&mut cx);
+    let sheet = shown(&mut cx, "menu-sheet").unwrap();
+    assert_eq!(sheet.size.width, gpui::px(390.));
+    assert_eq!(sheet.bottom(), gpui::px(800.));
+    // What is over it closes it.
+    cx.simulate_click(
+        gpui::point(gpui::px(200.), gpui::px(60.)),
+        Default::default(),
+    );
+    assert!(app.read_with(&cx, |app, _| app.open.menu.is_none()));
+
+    // A right click, in a window as narrow, opens it at the pointer.
+    cx.simulate_mouse_down(at, gpui::MouseButton::Right, Default::default());
+    assert!(menu(&mut cx).size.width < gpui::px(330.));
+    assert!(shown(&mut cx, "menu-sheet").is_none());
+}
+
 /// The accent and the contrast change at once, and stay so.
 #[gpui::test]
 fn the_accent_and_the_contrast_are_chosen_in_the_settings(cx: &mut TestAppContext) {

@@ -481,6 +481,15 @@ impl ChatState {
         }
     }
 
+    /// Lists a conversation again that the user just closed.
+    pub fn undo_close(&mut self, closed: &super::JustClosed, cx: &mut Context<Self>) {
+        let arranged = self.folders.accounts.get_mut(&closed.account);
+        if arranged.is_some_and(|a| a.closed.remove(&closed.chat).is_some()) {
+            self.folders.save();
+        }
+        self.dismiss_notice(cx);
+    }
+
     /// Lists the closed conversations again in which something happened
     /// since, unless they are muted.
     pub(super) fn reopen_active_chats(&mut self, id: &AccountId) {

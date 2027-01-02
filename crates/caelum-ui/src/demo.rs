@@ -514,6 +514,7 @@ pub fn design_details() -> Vec<BackendEvent> {
                 .map(member)
                 .to_vec(),
         }),
+        pinned(),
     ]
 }
 

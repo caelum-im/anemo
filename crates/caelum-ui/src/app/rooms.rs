@@ -699,7 +699,7 @@ impl CaelumApp {
                             .cursor_pointer()
                             .hover_fade(gpui::transparent_black(), palette.accent)
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.show_pinned(&shown, window, cx)
+                                this.show_listed(&shown, window, cx)
                             }))
                             .child(
                                 div()
@@ -769,8 +769,13 @@ impl CaelumApp {
         Some(list)
     }
 
-    /// Back to the timeline at a pinned message, if it is loaded.
-    fn show_pinned(&mut self, message: &Message, window: &mut Window, cx: &mut Context<Self>) {
+    /// Back to the timeline at a message that the side panel lists.
+    pub(super) fn show_listed(
+        &mut self,
+        message: &Message,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.open.show_details && window.viewport_size().width < px(super::WIDE_LAYOUT) {
             self.open.show_details = false;
         }
@@ -1355,8 +1360,8 @@ impl CaelumApp {
         )
     }
 
-    /// Over the timeline: that the room was replaced, and its latest pinned
-    /// message.
+    /// Over the timeline: that the room was replaced, or is a list of people
+    /// to keep away from.
     pub(super) fn render_room_banners(
         &self,
         settings: Option<&RoomSettings>,
@@ -1440,62 +1445,6 @@ impl CaelumApp {
                     palette,
                 )
                 .into_any_element(),
-            );
-        }
-        let pinned = self.chat.read(cx).open_pinned();
-        let latest = settings
-            .pinned
-            .iter()
-            .rev()
-            .find_map(|id| pinned.iter().find(|m| m.event_id.as_deref() == Some(id)));
-        if let Some(latest) = latest {
-            let shown = latest.clone();
-            let count = settings.pinned.len();
-            banners.push(
-                div()
-                    .id("pinned-banner")
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .px_4()
-                    .py_2()
-                    .flex_none()
-                    .border_b_1()
-                    .border_color(palette.border)
-                    .bg(palette.surface)
-                    .cursor_pointer()
-                    .hover_fade(palette.surface, palette.accent)
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| {
-                            this.show_pinned(&shown, window, cx)
-                        }),
-                    )
-                    .child(icon(Icon::Pin, 18., palette.brand))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .t_meta()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(palette.brand)
-                                    .child(match count {
-                                        1 => "Pinned message".to_owned(),
-                                        n => format!("Pinned message (1 of {n})"),
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .t_small()
-                                    .text_color(palette.foreground)
-                                    .child(format!("{}: {}", latest.sender_name, latest.preview())),
-                            ),
-                    )
-                    .into_any_element(),
             );
         }
         banners

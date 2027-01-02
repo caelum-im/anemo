@@ -649,6 +649,12 @@ impl CaelumApp {
                 | MenuKind::FolderDelete
                 | MenuKind::Space
         );
+        // Held on a phone, they come up from its lower edge, where the finger
+        // does not cover them.
+        if narrow && context && (self.menus.held || crate::layout::touch_screen()) {
+            let room = bottom - top;
+            return Some(self.render_sheet(items, (shown, closing), room, palette, cx));
+        }
         let gap = px(4.);
         // Rightward from the pointer or the button's left edge, else
         // leftward from the pointer or its right edge, as the widest menu
@@ -718,6 +724,71 @@ impl CaelumApp {
                 .child(placed)
                 .into_any_element(),
         )
+    }
+
+    /// A menu along the lower edge of a phone, over what it dims. There is
+    /// `room` for it between the system's bars.
+    fn render_sheet(
+        &self,
+        items: Vec<MenuItem>,
+        (shown, closing): (f32, bool),
+        room: gpui::Pixels,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        /// How far it comes up as it opens.
+        const RISE: f32 = 48.;
+        /// The widest it gets, as on a phone held sideways.
+        const WIDEST: f32 = 560.;
+        let scrim = palette.scrim;
+        let below = px(self.hooks.safe_area().bottom) + px(self.hooks.keyboard_height());
+        let list = menu(items, palette)
+            .w_full()
+            .max_w_full()
+            .max_h(room * 0.75)
+            .px_2()
+            .pt_2()
+            .border_0()
+            .bg(gpui::transparent_black())
+            .shadow(Vec::new())
+            .overflow_y_scroll();
+        div()
+            .id("menu-layer")
+            .absolute()
+            .inset_0()
+            .flex()
+            .flex_col()
+            .justify_end()
+            .items_center()
+            .bg(scrim.opacity(scrim.a * shown))
+            .when(!closing, |d| {
+                d.occlude().on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.open.menu = None;
+                        this.open.menu_page = super::open::MenuPage::Choices;
+                        cx.notify();
+                    }),
+                )
+            })
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .max_w(px(WIDEST))
+                    .top(px(RISE * (1. - shown)))
+                    .opacity(shown)
+                    .debug_selector(|| "menu-sheet".into())
+                    .rounded_t(px(16.))
+                    .border_t_1()
+                    .border_color(palette.border)
+                    .bg(palette.elevated)
+                    .shadow(palette.popover_shadow())
+                    .pb(below + px(8.))
+                    .child(div().debug_selector(|| "open-menu".into()).child(list))
+                    .children(crate::motion::inert(closing)),
+            )
+            .into_any_element()
     }
 
     // ── quick switcher ────────────────────────────────────────────────────

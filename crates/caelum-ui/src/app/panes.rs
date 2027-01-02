@@ -16,7 +16,7 @@ use gpui::{
     StyleRefinement, Styled as _, Subscription, WeakEntity, Window, div,
 };
 
-use super::{CaelumApp, RAIL_WIDTH, SIDE_WIDTH, SIDEBAR_WIDTH};
+use super::{CaelumApp, RAIL_WIDTH};
 use crate::theme::Palette;
 use crate::zoom::px;
 
@@ -32,6 +32,8 @@ enum Kind {
     Timeline,
     /// The member list beside a group chat.
     Members,
+    /// The files of a conversation, there too.
+    Files,
 }
 
 pub(super) struct Pane {
@@ -58,12 +60,13 @@ impl Render for Pane {
             Kind::Side { narrow } => Some(app.render_side(&palette, narrow, window, cx)),
             Kind::Timeline => app.render_open_timeline(&palette, window, cx),
             Kind::Members => app.render_members(&palette, window, cx),
+            Kind::Files => app.render_files(&palette, window, cx),
         });
         // A kept view is laid out from its own root, which must fill it.
         let root = div().flex().size_full();
         match self.kind {
             Kind::Window | Kind::Timeline => root.flex_col(),
-            Kind::Side { .. } | Kind::Members => root,
+            Kind::Side { .. } | Kind::Members | Kind::Files => root,
         }
         .children(content)
         .into_any_element()
@@ -76,6 +79,7 @@ pub(super) struct Panes {
     narrow_side: Entity<Pane>,
     pub(super) timeline: Entity<Pane>,
     pub(super) members: Entity<Pane>,
+    files: Entity<Pane>,
 }
 
 impl Panes {
@@ -96,17 +100,21 @@ impl Panes {
             narrow_side: pane(Kind::Side { narrow: true }),
             timeline: pane(Kind::Timeline),
             members: pane(Kind::Members),
+            files: pane(Kind::Files),
         }
     }
 
-    pub(super) fn side(&self, narrow: bool, window: &Window) -> AnyElement {
+    /// The rail and the conversation list, as a phone's screen.
+    pub(super) fn narrow_side(&self, window: &Window) -> AnyElement {
         let style = StyleRefinement::default();
-        if narrow {
-            keep(&self.narrow_side, style.size_full(), window)
-        } else {
-            let width = px(RAIL_WIDTH + SIDEBAR_WIDTH);
-            keep(&self.wide_side, style.flex_none().w(width).h_full(), window)
-        }
+        keep(&self.narrow_side, style.size_full(), window)
+    }
+
+    /// The same beside a conversation, with the list `width` wide.
+    pub(super) fn wide_side(&self, width: f32, window: &Window) -> AnyElement {
+        let style = StyleRefinement::default();
+        let style = style.flex_none().w(px(RAIL_WIDTH + width)).h_full();
+        keep(&self.wide_side, style, window)
     }
 
     pub(super) fn timeline(&self, window: &Window) -> AnyElement {
@@ -114,16 +122,23 @@ impl Panes {
         keep(&self.timeline, style.flex_1().min_h_0().w_full(), window)
     }
 
-    /// Fills a phone's screen, and beside a conversation is as wide as the
-    /// details are.
-    pub(super) fn members(&self, narrow: bool, window: &Window) -> AnyElement {
-        let style = StyleRefinement::default();
-        let style = match narrow {
-            true => style.size_full(),
-            false => style.flex_none().w(px(SIDE_WIDTH)).h_full(),
-        };
-        keep(&self.members, style, window)
+    pub(super) fn members(&self, width: Option<f32>, window: &Window) -> AnyElement {
+        beside(&self.members, width, window)
     }
+
+    pub(super) fn files(&self, width: Option<f32>, window: &Window) -> AnyElement {
+        beside(&self.files, width, window)
+    }
+}
+
+/// `pane` filling a phone's screen, or `width` wide beside a conversation.
+fn beside(pane: &Entity<Pane>, width: Option<f32>, window: &Window) -> AnyElement {
+    let style = StyleRefinement::default();
+    let style = match width {
+        None => style.size_full(),
+        Some(width) => style.flex_none().w(px(width)).h_full(),
+    };
+    keep(pane, style, window)
 }
 
 /// `pane` laid out as `style` says, and kept from frame to frame until it

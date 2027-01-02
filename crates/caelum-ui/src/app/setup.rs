@@ -3,7 +3,7 @@
 
 //! Setting the app up: its fields, and what it listens to.
 
-use caelum_core::{AccountId, ChatLink};
+use caelum_core::{AccountId, ChatLink, ConversationId};
 use gpui::{
     App, AppContext as _, Context, Entity, FollowMode, ListAlignment, ListState, Subscription,
     Task, Window,
@@ -44,6 +44,9 @@ pub(super) struct Fields {
     pub search_all: Entity<InputState>,
     /// Narrows the conversation list to names containing its text.
     pub list_filter: Entity<InputState>,
+    /// The same of the members of a conversation, and of which.
+    pub member_filter: Entity<InputState>,
+    member_filter_of: Option<ConversationId>,
 }
 
 impl Fields {
@@ -63,6 +66,8 @@ impl Fields {
             search: field(crate::i18n::t("search-hint"), Field::Prose),
             search_all: field(crate::i18n::t("search-hint"), Field::Prose),
             list_filter: field(crate::i18n::t("list-find"), Field::Prose),
+            member_filter: field(crate::i18n::t("members-find"), Field::Prose),
+            member_filter_of: None,
         }
     }
 
@@ -104,12 +109,14 @@ impl Fields {
                     _ => {}
                 },
             ),
-            cx.subscribe(&self.list_filter, |_, _, event: &InputEvent, cx| {
+        ]);
+        for filter in [&self.list_filter, &self.member_filter] {
+            subscriptions.push(cx.subscribe(filter, |_, _, event: &InputEvent, cx| {
                 if let InputEvent::Change = event {
                     cx.notify();
                 }
-            }),
-        ]);
+            }));
+        }
         subscriptions
     }
 }
@@ -282,6 +289,7 @@ impl CaelumApp {
             add: Default::default(),
             confirm_sign_out: false,
             menus: Default::default(),
+            dragged: None,
             keeps: Default::default(),
             writing: Default::default(),
             platform: Default::default(),
@@ -492,6 +500,17 @@ impl CaelumApp {
         )
     }
 
+    /// Someone looked for among the members of one conversation is not
+    /// looked for in the next.
+    fn follow_member_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = &self.chat.read(cx).active_conversation;
+        if *open != self.fields.member_filter_of {
+            self.fields.member_filter_of = open.clone();
+            let filter = self.fields.member_filter.clone();
+            filter.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+    }
+
     /// The window went, and Caelum may go on without it: nothing is left to
     /// stop what plays, records or films.
     fn window_closed(&mut self, cx: &mut App) {
@@ -559,6 +578,7 @@ impl CaelumApp {
             cx.observe_in(chat, window, |this, _, window, cx| {
                 this.quiet_for_call(cx);
                 this.follow_composer(window, cx);
+                this.follow_member_filter(window, cx);
                 this.hint_composer(window, cx);
                 this.follow_room_form(window, cx);
                 this.follow_policy_rules(window, cx);
@@ -598,6 +618,7 @@ impl CaelumApp {
                     self.sync_timeline(cx);
                     self.seek_message(cx);
                     self.seek_unread(cx);
+                    self.seek_files(cx);
                     if research {
                         self.open.search_reload = false;
                         self.submit_search(cx);

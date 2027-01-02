@@ -25,6 +25,15 @@ pub(super) struct EmojiPrefs {
     pub tone: Option<u8>,
 }
 
+/// A pane whose width the user can change.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum PaneWidth {
+    /// The conversation list.
+    List,
+    /// The panel beside a conversation.
+    Side,
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub(super) struct DisplayPrefs {
@@ -33,11 +42,18 @@ pub(super) struct DisplayPrefs {
     /// The notices of an account's server that the user hid, by event ID,
     /// the last hidden first.
     pub hidden_notices: HashMap<AccountId, Vec<String>>,
+    /// The pinned messages that the user put away, by event ID, the last
+    /// first.
+    pub hidden_pins: HashMap<AccountId, Vec<String>>,
     /// Those on a list whom the user was told of, by address, and did not
     /// want to hear about in the conversation list any more.
     pub seen_listed: HashMap<AccountId, Vec<String>>,
     /// How much larger than normal the interface is drawn, if zoomed.
     pub zoom: Option<f32>,
+    /// How wide the conversation list is, and the panel beside a
+    /// conversation, where the user dragged their edges.
+    pub list_width: Option<f32>,
+    pub side_width: Option<f32>,
     pub theme: ThemeChoice,
     pub accent: Accent,
     pub high_contrast: bool,
@@ -67,8 +83,11 @@ impl Default for DisplayPrefs {
             compact: false,
             account_colors: HashMap::new(),
             hidden_notices: HashMap::new(),
+            hidden_pins: HashMap::new(),
             seen_listed: HashMap::new(),
             zoom: None,
+            list_width: None,
+            side_width: None,
             theme: Default::default(),
             accent: Default::default(),
             high_contrast: false,
@@ -204,6 +223,33 @@ impl ChatState {
         self.save_display();
         crate::theme::choose(look, cx);
         cx.notify();
+    }
+
+    /// How wide the user wants a pane.
+    pub(crate) fn pane_width(&self, pane: PaneWidth) -> Option<f32> {
+        match pane {
+            PaneWidth::List => self.display.list_width,
+            PaneWidth::Side => self.display.side_width,
+        }
+    }
+
+    /// Takes effect at once. [`Self::keep_pane_widths`] keeps it for the next
+    /// start, once the pane is as the user wants it.
+    pub(crate) fn set_pane_width(
+        &mut self,
+        pane: PaneWidth,
+        width: Option<f32>,
+        cx: &mut Context<Self>,
+    ) {
+        match pane {
+            PaneWidth::List => self.display.list_width = width,
+            PaneWidth::Side => self.display.side_width = width,
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn keep_pane_widths(&self) {
+        self.save_display();
     }
 
     /// Keeps the zoom factor for the next start.

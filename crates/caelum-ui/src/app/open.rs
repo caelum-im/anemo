@@ -14,6 +14,7 @@ use gpui_base::CalendarState;
 use super::MenuKind;
 use super::emoji::EmojiTarget;
 use super::files::{Attached, SpoilerDraft};
+use super::info::files::{FileKind, Looking};
 use super::location::LocationDraft;
 use super::message_actions::{Pointed, Pulled};
 use super::poll::PollDraft;
@@ -34,14 +35,16 @@ pub(super) enum Panel {
     Days,
 }
 
-/// What the panel beside a group chat shows.
+/// What the panel beside a conversation shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum SideTab {
     /// What it is, and what the user set about it.
     #[default]
     Info,
-    /// Who is in it.
+    /// Who is in it, if it is a group chat.
     Members,
+    /// The pictures and files that were sent.
+    Files,
 }
 
 /// A message to go to that is not among those loaded.
@@ -174,6 +177,9 @@ pub(super) struct OpenConversation {
     /// Draws the time of the person it is with again, while that shows.
     pub clock: Option<gpui::Task<()>>,
     pub tab: SideTab,
+    /// Which files show there, and the search for earlier ones.
+    pub files_shown: FileKind,
+    pub files_sought: Option<Looking>,
     /// The room's settings are open, and at which page.
     pub show_settings: bool,
     pub settings_page: Option<RoomPage>,
@@ -245,6 +251,9 @@ pub(super) struct OpenConversation {
     pub refusing: bool,
     /// The reason that came with the invitation shows.
     pub shows_reason: bool,
+    /// Which pinned message the bar over the timeline shows, counted from
+    /// the latest.
+    pub pinned_at: usize,
     /// The pinned messages list in full.
     pub all_pinned: bool,
     /// The member whose actions show under their name.

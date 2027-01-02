@@ -15,9 +15,12 @@ use gpui::{
 
 use super::{CaelumApp, Detail, Info, SideTab};
 use crate::app::{WIDE_LAYOUT, server_accounts};
+use crate::i18n::{t, tr};
 use crate::layout::Edge as _;
 use crate::theme::{Palette, Type as _};
-use crate::widgets::{Face, RowsInSight, avatar_or_image, rows_in_sight, tag, with_status_dot};
+use crate::widgets::{
+    Face, RowsInSight, avatar_or_image, find_field, rows_in_sight, tag, with_status_dot,
+};
 use crate::zoom::px;
 
 /// The height of a member's row: their picture, or their name and the line
@@ -46,9 +49,17 @@ impl CaelumApp {
         };
         let narrow = crate::zoom::viewport_width(window) < WIDE_LAYOUT;
         let keyboard = self.hooks.keyboard_height();
+        let filter = &self.fields.member_filter;
+        let looking = !filter.read(cx).value().trim().is_empty();
+        let many = chat.open_members().is_some_and(|all| all.len() > MANY);
+        let find = (many || looking).then(|| {
+            let label = t("members-find");
+            let field = find_field("member-filter", label, filter, palette, window, cx);
+            div().flex_none().px_4().pt_4().child(field)
+        });
         let invite = info
             .details
-            .is_some_and(|d| d.can_invite)
+            .is_some_and(|d| d.can_invite && !looking)
             .then(|| self.render_invite(&info, window, cx));
         Some(
             div()
@@ -59,6 +70,7 @@ impl CaelumApp {
                 .when(!narrow, |d| d.border_l_1().border_color(palette.border))
                 .bg(palette.sidebar)
                 .child(self.render_side_header(SideTab::Members, true, narrow, palette, cx))
+                .children(find)
                 .child(
                     div()
                         .id("members-scroll")
@@ -83,7 +95,7 @@ impl CaelumApp {
         let chat = self.chat.read(cx);
         let list = div().flex().flex_col().gap_1().px_4().pt_4();
         let Some(all) = chat.open_members() else {
-            return list.child(div().t_small().text_color(muted).child("Loading members…"));
+            return list.child(crate::skeleton::people(t("members-loading"), palette, cx));
         };
         let ignored = chat
             .active()
@@ -91,7 +103,18 @@ impl CaelumApp {
             .unwrap_or_default();
         let actions = info.protocol.capabilities().members_before_joining;
         let own_id = self.own_id(cx);
-        list.children(runs(all, self.open.member.as_ref()).into_iter().map(|run| {
+        let query = self.fields.member_filter.read(cx).value();
+        let runs = runs(all, &query, self.open.member.as_ref());
+        if runs.is_empty() && !query.trim().is_empty() {
+            return list.child(
+                div()
+                    .debug_selector(|| "members-none".into())
+                    .t_small()
+                    .text_color(muted)
+                    .child(tr!("members-none", query = query.trim())),
+            );
+        }
+        list.children(runs.into_iter().map(|run| {
             div()
                 .flex()
                 .flex_col()
@@ -410,12 +433,24 @@ fn group_of(member: &Member) -> usize {
     }
 }
 
-/// `all` by group, each group in the order they came, and split after the
-/// `chosen` one. Members alone need no heading.
-fn runs<'a>(all: &'a [Member], chosen: Option<&String>) -> Vec<Run<'a>> {
+/// With more members than this, one can look for some of them.
+const MANY: usize = 10;
+
+/// Whether someone looked for by `query`, in lowercase, is this one.
+fn is_found(member: &Member, query: &str) -> bool {
+    member.name.to_lowercase().contains(query) || member.id.to_lowercase().contains(query)
+}
+
+/// Those of `all` whose name or address has `query`, by group, each group in
+/// the order they came, and split after the `chosen` one. Members alone need
+/// no heading.
+fn runs<'a>(all: &'a [Member], query: &str, chosen: Option<&String>) -> Vec<Run<'a>> {
+    let query = query.trim().to_lowercase();
     let mut groups: [Vec<usize>; GROUPS.len()] = Default::default();
     for (ix, member) in all.iter().enumerate() {
-        groups[group_of(member)].push(ix);
+        if query.is_empty() || is_found(member, &query) {
+            groups[group_of(member)].push(ix);
+        }
     }
     let alone = groups.iter().filter(|g| !g.is_empty()).count() == 1 && !groups[3].is_empty();
     let mut runs: Vec<Run> = Vec::new();
@@ -534,7 +569,7 @@ mod tests {
         };
         let chosen = all[1].clone();
         assert_eq!(
-            runs(&all, Some(&"b".to_owned())),
+            runs(&all, "", Some(&"b".to_owned())),
             [
                 run(heading("Requests to join", 1, true), &[4], None),
                 run(heading("Members", 3, false), &[0, 1], Some(&chosen)),
@@ -543,19 +578,25 @@ mod tests {
             ]
         );
         // Members alone need no heading, until one of them is more.
-        assert_eq!(runs(&all[..3], None), [run(None, &[0, 1, 2], None)]);
+        assert_eq!(runs(&all[..3], "", None), [run(None, &[0, 1, 2], None)]);
         all[2].power = 100;
         assert_eq!(
-            runs(&all[..3], None),
+            runs(&all[..3], "", None),
             [
                 run(heading("Admins", 1, true), &[2], None),
                 run(heading("Members", 2, false), &[0, 1], None),
             ]
         );
+        // Only those looked for, by name or address, whatever group they are in.
+        assert_eq!(
+            runs(&all, "C", None),
+            [run(heading("Admins", 1, true), &[2], None)]
+        );
+        assert!(runs(&all, "nobody", None).is_empty());
         // One there for the room's service is no admin to turn to.
         all[2].serves = true;
         assert_eq!(
-            runs(&all[..3], None),
+            runs(&all[..3], "", None),
             [
                 run(heading("Members", 2, true), &[0, 1], None),
                 run(heading("Bots and bridges", 1, false), &[2], None),

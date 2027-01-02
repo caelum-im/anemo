@@ -387,7 +387,14 @@ impl CaelumApp {
                 window,
                 cx,
             ),
-            SideTab::Members => self.panes.members(narrow, window),
+            SideTab::Members => {
+                let beside = (!narrow).then(|| self.side_width(window, cx));
+                self.panes.members(beside, window)
+            }
+            SideTab::Files => {
+                let beside = (!narrow).then(|| self.side_width(window, cx));
+                self.panes.files(beside, window)
+            }
         });
         if narrow {
             // On phones the conversation slides in over the list, and what is
@@ -476,6 +483,7 @@ impl CaelumApp {
         let room = details
             .and_then(|d| d.room.as_ref())
             .filter(|_| !in_thread && !pending);
+        let pins = !in_thread && !pending;
         let visit = conversation.visit;
         let drop_wash = palette.brand_wash;
         div()
@@ -504,6 +512,7 @@ impl CaelumApp {
             .children(self.render_live_share(palette, cx))
             .children(self.render_scheduled(palette, cx))
             .children(self.render_room_banners(room, palette, cx))
+            .children(pins.then(|| self.render_pinned_bar(palette, cx)).flatten())
             .children(self.render_panels(conversation, own_verified, palette, cx))
             .child(self.panes.timeline(window))
             .children(typing.map(|typing| self.render_typing(typing, palette, cx)))
@@ -653,7 +662,6 @@ impl CaelumApp {
         );
         let pending = conversation.pending();
         let timeline = self.chat.read(cx).active_timeline();
-        let loading = timeline.is_some_and(|t| t.loading_older);
         let at_start = timeline.is_some_and(|t| t.at_start);
         let empty = timeline.is_none_or(|t| t.is_empty());
         // Its own bar goes back to the newest.
@@ -681,13 +689,24 @@ impl CaelumApp {
                     ),
             )
             .child(self.look_around(cx))
-            .when(loading && !pending, |d| d.child(loading_history(palette)))
-            .when_some(
-                self.messages.unread_above().filter(|_| !loading),
-                |d, count| d.child(self.render_jump_to_unread(count, palette, cx)),
-            )
-            .when(empty && !loading && !pending, |d| {
-                d.child(self.render_nothing_yet(conversation, at_start, palette))
+            .when_some(self.messages.unread_above(), |d, count| {
+                d.child(self.render_jump_to_unread(count, palette, cx))
+            })
+            .when(empty && !pending, |d| {
+                let (gutter, _) = self.message_columns();
+                d.child(match at_start {
+                    true => render_nothing_yet(conversation, palette).into_any_element(),
+                    false => div()
+                        .absolute()
+                        .inset_0()
+                        .child(crate::skeleton::messages(
+                            t("messages-loading"),
+                            gutter,
+                            palette,
+                            cx,
+                        ))
+                        .into_any_element(),
+                })
             })
             .when(self.messages.away_from_end && !empty && !past, |d| {
                 d.child(self.render_jump_to_end(palette, cx))
@@ -713,23 +732,6 @@ impl CaelumApp {
                 )
                 .child(self.render_emoji_picker(palette, shown, window, cx))
             })
-    }
-
-    /// What stands in for messages when there are none to show.
-    fn render_nothing_yet(
-        &self,
-        conversation: &Conversation,
-        at_start: bool,
-        palette: &Palette,
-    ) -> gpui::Div {
-        let (glyph, title, text) = nothing_yet(conversation, at_start);
-        div()
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(empty_state(glyph, title, text, Vec::new(), palette))
     }
 
     /// Whether older messages are to load for the list to fill. Without
@@ -1083,7 +1085,7 @@ impl CaelumApp {
                     .overflow_y_scroll()
                     .children(entries)
                     .when(list.loading, |d| {
-                        d.child(div().p_4().t_small().child(t("threads-loading")))
+                        d.child(crate::skeleton::threads(t("threads-loading"), palette, cx))
                     })
                     .when(
                         list.entries.is_empty()
@@ -1219,36 +1221,6 @@ pub(super) fn typing_line(users: &[String]) -> Option<String> {
     })
 }
 
-/// Says that older messages are on their way, over the newer ones.
-fn loading_history(palette: &Palette) -> gpui::Div {
-    div()
-        .absolute()
-        .top_2()
-        .left_0()
-        .right_0()
-        .flex()
-        .justify_center()
-        .child(
-            // Floats over the messages, so it stands apart from
-            // them rather than mixing with their text.
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_3()
-                .py_1()
-                .rounded_full()
-                .bg(palette.elevated)
-                .border_1()
-                .border_color(palette.border)
-                .shadow(palette.popover_shadow())
-                .t_meta()
-                .text_color(palette.muted_foreground)
-                .child(icon(Icon::Loader, 12., palette.muted_foreground))
-                .child(t("history-loading")),
-        )
-}
-
 /// Under the header while the account is offline, as phones show the list
 /// and how the account is connected elsewhere.
 fn render_offline(account: &crate::state::Account, palette: &Palette) -> Option<gpui::Div> {
@@ -1263,26 +1235,34 @@ fn render_offline(account: &crate::state::Account, palette: &Palette) -> Option<
     )
 }
 
-/// The words, and their icon, for a conversation without messages.
-fn nothing_yet(conversation: &Conversation, at_start: bool) -> (Icon, String, String) {
-    let name = conversation.name.as_str();
-    if at_start {
-        (
+/// What stands in for messages in a conversation that has none.
+fn render_nothing_yet(conversation: &Conversation, palette: &Palette) -> gpui::Div {
+    let (title, text) = nothing_yet(conversation);
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(empty_state(
             Icon::MessageCircle,
-            tr!("messages-start", name = name),
-            if conversation.kind == ConversationKind::Group {
-                t("messages-start-room").to_owned()
-            } else {
-                tr!("messages-start-chat", name = name)
-            },
-        )
-    } else {
-        (
-            Icon::Loader,
-            t("messages-loading").to_owned(),
-            t("messages-loading-about").to_owned(),
-        )
-    }
+            title,
+            text,
+            Vec::new(),
+            palette,
+        ))
+}
+
+/// The words for a conversation without messages.
+fn nothing_yet(conversation: &Conversation) -> (String, String) {
+    let name = conversation.name.as_str();
+    (
+        tr!("messages-start", name = name),
+        match conversation.kind {
+            ConversationKind::Group => t("messages-start-room").to_owned(),
+            ConversationKind::Direct => tr!("messages-start-chat", name = name),
+        },
+    )
 }
 
 #[cfg(test)]
@@ -1292,7 +1272,8 @@ mod tests {
     #[test]
     fn an_empty_conversation_says_why() {
         let ana = Conversation::new("ana@example.org", "Ana", ConversationKind::Direct);
-        assert_eq!(nothing_yet(&ana, false).1, "Loading messages");
-        assert_eq!(nothing_yet(&ana, true).1, "This is the start of Ana");
+        let (title, text) = nothing_yet(&ana);
+        assert_eq!(title, "This is the start of Ana");
+        assert_eq!(text, "Messages you send to Ana show here.");
     }
 }

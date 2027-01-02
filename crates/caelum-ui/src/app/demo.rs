@@ -31,6 +31,35 @@ impl CaelumApp {
         self.follow_room_form(window, cx);
     }
 
+    /// Opens a room whose messages and members did not load yet.
+    pub fn demo_waiting(&mut self, cx: &mut Context<Self>) {
+        let room = caelum_core::Conversation::new(
+            "!release:example.org",
+            "Release notes",
+            ConversationKind::Group,
+        );
+        let id = room.id.clone();
+        self.chat.update(cx, |chat, cx| {
+            let event = caelum_core::RoomEvent::ConversationUpserted(room);
+            chat.demo_event(Protocol::Matrix, event.into(), cx);
+        });
+        self.open_conversation(id, cx);
+    }
+
+    /// Takes a conversation off the list.
+    pub fn demo_close(
+        &mut self,
+        id: caelum_core::ConversationId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let account = self.chat.read(cx).active();
+        let chat = account.and_then(|a| a.conversations.get(&id)).cloned();
+        if let Some(chat) = chat {
+            self.close_chat(&chat, window, cx);
+        }
+    }
+
     /// Shows the calendar to go to a day from.
     pub fn demo_days(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pick_day(window, cx);
@@ -191,6 +220,14 @@ impl CaelumApp {
     /// Opens the details of the open conversation.
     pub fn demo_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle_details(window, cx);
+    }
+
+    /// Shows the pictures of the open conversation, or its files.
+    pub fn demo_files(&mut self, pictures: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_side(SideTab::Files, window, cx);
+        if !pictures {
+            self.open.files_shown = super::info::files::FileKind::Files;
+        }
     }
 
     /// Shows who is in the open conversation.
