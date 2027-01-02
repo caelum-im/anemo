@@ -160,7 +160,7 @@ impl ChatState {
     }
 
     /// Ends the search of every conversation, if there is one.
-    fn stop_searching_everywhere(&mut self) {
+    pub(super) fn stop_searching_everywhere(&mut self) {
         if self.pages.messages.take().is_some_and(|s| s.loading) {
             self.send_active(ConversationCommand::SearchEverywhere {
                 query: String::new(),

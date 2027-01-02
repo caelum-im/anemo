@@ -970,6 +970,11 @@ async fn all_rooms_are_searched_at_once() {
         anemo.handle.send(ConversationCommand::SearchEverywhere {
             query: query.into(),
         });
+        // As when the user has been to one of the messages found.
+        let visited = id(&kitchen);
+        anemo
+            .handle
+            .send(ConversationCommand::CloseConversation(visited));
         anemo
             .expect("what was found", |e| match e {
                 BackendEvent::Timeline(TimelineEvent::FoundEverywhere {

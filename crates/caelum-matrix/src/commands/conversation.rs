@@ -272,7 +272,7 @@ impl Session {
 
     /// Searches all rooms the user is in.
     fn search_everywhere(&mut self, query: String) {
-        self.stop_searching();
+        self.stop_searching_everywhere();
         if query.trim().is_empty() {
             return;
         }
@@ -282,7 +282,7 @@ impl Session {
         let reach = self.history.borrow().reach_of_all(&client.joined_rooms());
         let reach = reach.unwrap_or_else(|| *self.index_reach.borrow());
         let texts = self.texts.clone();
-        self.searching = Some(caelum_core::rt::spawn(async move {
+        self.searching_everywhere = Some(caelum_core::rt::spawn(async move {
             let send = |messages, done, error| {
                 events.send(TimelineEvent::FoundEverywhere {
                     query: query.clone(),
@@ -346,6 +346,13 @@ impl Session {
 
     pub(crate) fn stop_searching(&mut self) {
         if let Some(searching) = self.searching.take() {
+            searching.abort();
+        }
+    }
+
+    /// The search of all rooms goes on while one it found is open.
+    pub(crate) fn stop_searching_everywhere(&mut self) {
+        if let Some(searching) = self.searching_everywhere.take() {
             searching.abort();
         }
     }

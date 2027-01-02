@@ -2463,6 +2463,38 @@ fn a_new_device_takes_the_place_of_a_removed_one(cx: &mut TestAppContext) {
     });
 }
 
+/// What was found is the other account's.
+#[gpui::test]
+fn signing_in_to_another_account_ends_the_search_of_all_rooms(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::new(dir.path(), false).unwrap();
+    let chat = cx.new(|cx| ChatState::new(storage, cx));
+    chat.update(cx, |chat, cx| {
+        let add = |chat: &mut ChatState, user: &str, cx: &mut _| {
+            chat.add_offline_account(Protocol::Matrix, user, vec![], cx)
+        };
+        let (first, commands) = add(chat, "@me:example.org", cx);
+        let (second, _commands) = add(chat, "@me:example.com", cx);
+        chat.account_mut(&second).unwrap().signing_in = true;
+        chat.active_account = Some(first.clone());
+        chat.search_everywhere("soup".into(), cx);
+        while commands.try_recv().is_ok() {}
+
+        let user_id = "@me:example.com".to_owned();
+        chat.apply(second.clone(), BackendEvent::LoggedIn { user_id }, cx);
+        assert_eq!(chat.active_account.as_ref(), Some(&second));
+        assert!(!chat.page_open());
+        let ends = |command| {
+            matches!(command, BackendCommand::Conversation(
+                caelum_core::ConversationCommand::SearchEverywhere { query }
+            ) if query.is_empty())
+        };
+        assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(ends));
+        chat.select_account(first, cx);
+        assert!(!chat.page_open());
+    });
+}
+
 /// It can hold for weeks, so it does not come back with every start.
 #[gpui::test]
 fn a_hidden_server_notice_stays_hidden(cx: &mut TestAppContext) {

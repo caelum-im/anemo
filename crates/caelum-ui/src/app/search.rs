@@ -304,10 +304,14 @@ impl CaelumApp {
     /// Scrolls to a message of the open conversation and marks it, loading
     /// the history back to it first where it is older than what is loaded.
     pub(super) fn go_to(&mut self, message: &Message, cx: &mut Context<Self>) {
-        let id = message.event_id.as_ref().unwrap_or(&message.id);
+        // One of its files stands for the message, which has the row.
+        let id = match &message.event_id {
+            Some(id) => id,
+            None => caelum_core::file_of(&message.id).0,
+        };
         self.go_to_message(
             Seeking {
-                id: id.clone(),
+                id: id.to_owned(),
                 sent_ms: Some(message.timestamp_ms),
                 ..Default::default()
             },

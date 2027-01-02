@@ -1010,8 +1010,10 @@ struct Session {
     history_loading: Option<JoinHandle<()>>,
     /// The rooms with a timeline.
     open_rooms: tokio::sync::watch::Sender<HashSet<OwnedRoomId>>,
-    /// Going on with a search through older history.
+    /// The search of a room, or of what is older there.
     searching: Option<JoinHandle<()>>,
+    /// The search of all rooms.
+    searching_everywhere: Option<JoinHandle<()>>,
     texts: search::Texts,
 }
 
@@ -1279,6 +1281,7 @@ impl Session {
             history_loading: None,
             open_rooms: Default::default(),
             searching: None,
+            searching_everywhere: None,
             texts,
         })
     }
@@ -2253,6 +2256,7 @@ impl Session {
         self.grant = None;
         self.while_away.stop();
         self.stop_searching();
+        self.stop_searching_everywhere();
         if let Some(filling) = self.index_filling.take() {
             filling.abort();
         }

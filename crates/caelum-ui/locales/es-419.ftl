@@ -19,7 +19,7 @@ list-mentioned = { $name }, te mencionó
 
 search-reach-loaded = Se buscó en los mensajes cargados en este dispositivo.
 search-reach-filling = Se buscó en los mensajes cargados en este dispositivo. Los de los últimos tres meses aún se están cargando.
-search-reach-months = Se buscó en los mensajes de los últimos tres meses, más o menos.
+search-reach-months = Se buscó en los mensajes de los últimos tres meses, más o menos, o de menos tiempo en salas con mucha actividad.
 search-reach-newest = Se buscó en los { $thousands },000 mensajes más recientes de este chat, más o menos.
 search-reach-everything = Se buscó en todos los mensajes de tus chats, salvo los más antiguos de los muy largos.
 search-searched-whole-conversation = Se buscó en toda la conversación.

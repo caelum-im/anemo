@@ -172,6 +172,21 @@ pub(crate) async fn search(
     query: &str,
     own: &UserId,
     texts: &Texts,
+    report: impl FnMut(Vec<Message>),
+) -> anyhow::Result<Vec<Message>> {
+    newest_of(room, query, own, texts, LIMIT, |_| (), report).await
+}
+
+/// The newest `limit` messages of `room` that match, without what `sift`
+/// leaves out.
+#[cfg(target_family = "wasm")]
+async fn newest_of(
+    room: &Room,
+    query: &str,
+    own: &UserId,
+    texts: &Texts,
+    limit: usize,
+    sift: impl Fn(&mut Vec<Message>),
     mut report: impl FnMut(Vec<Message>),
 ) -> anyhow::Result<Vec<Message>> {
     /// How often it is told.
@@ -214,8 +229,10 @@ pub(crate) async fn search(
             if let Some((message, text)) = describe(room, &cache, &event_id, own).await
                 && holds(&text, &query)
             {
-                messages.push(message);
-                if messages.len() == LIMIT {
+                let mut found = vec![message];
+                sift(&mut found);
+                messages.append(&mut found);
+                if messages.len() == limit {
                     return Ok(messages);
                 }
             }
@@ -257,9 +274,16 @@ pub(crate) async fn everywhere(
     let mut rooms = HashMap::new();
     let mut found = Found::new();
     let mut pages = std::pin::pin!(client.search_messages(every_word(&query)).build());
-    while let Some(page) = pages.next().await {
-        let before = found.len();
-        for (id, _, event_id) in page? {
+    // The index gives the newest first too, an edited message by its latest
+    // edit.
+    let mut done = false;
+    while !done && let Some(page) = pages.next().await {
+        let mut news = false;
+        for (id, at, event_id) in page? {
+            done = complete(&found, at.0.into());
+            if done {
+                break;
+            }
             if !rooms.contains_key(&id) {
                 let Some(room) = client.get_room(&id) else {
                     continue;
@@ -274,15 +298,24 @@ pub(crate) async fn everywhere(
                 continue;
             };
             keep(&mut found, room, sieve, vec![message]);
+            news = true;
         }
-        if found.len() > before {
+        if news {
             report(&found);
-        }
-        if found.len() == LIMIT_EVERYWHERE {
-            break;
         }
     }
     Ok(())
+}
+
+/// Whether nothing that is indexed at `at_ms` or before belongs in `found`,
+/// which has all it may and nothing older. A message is never indexed at a
+/// time before its own.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
+fn complete(found: &Found, at_ms: i64) -> bool {
+    found.len() == LIMIT_EVERYWHERE
+        && found
+            .last()
+            .is_some_and(|(_, oldest)| oldest.timestamp_ms >= at_ms)
 }
 
 /// The same in the browser, one room after the other, the ones active last
@@ -304,7 +337,10 @@ pub(crate) async fn everywhere(
     let mut found = Found::new();
     for room in rooms {
         // One room that cannot be read does not keep the others from it.
-        let messages = match search(&room, query, own, texts, |_| ()).await {
+        let sieve = sieve(&room);
+        let sift = |messages: &mut Vec<Message>| sieve.keep(messages);
+        let found_here = newest_of(&room, query, own, texts, LIMIT_EVERYWHERE, sift, |_| ()).await;
+        let messages = match found_here {
             Ok(messages) => messages,
             Err(e) => {
                 log::warn!("searching {}: {e:#}", room.room_id());
@@ -312,7 +348,7 @@ pub(crate) async fn everywhere(
             }
         };
         if !messages.is_empty() {
-            keep(&mut found, &room, &sieve(&room), messages);
+            keep(&mut found, &room, &sieve, messages);
             report(&found);
         }
     }
@@ -705,6 +741,13 @@ mod tests {
         add(&mut found, (10..108).map(|at| said("c", at)));
         assert_eq!(found.len(), LIMIT_EVERYWHERE);
         assert_eq!(found.last().unwrap().1.id, "$a5");
+        // Old messages that were edited lately are found before newer ones.
+        assert!(!complete(&found, 6));
+        add(&mut found, [said("d", 6)]);
+        assert_eq!(found.last().unwrap().1.id, "$d6");
+        assert!(complete(&found, 6));
+        found.pop();
+        assert!(!complete(&found, 0));
     }
 
     #[test]

@@ -226,7 +226,7 @@ search-show = { $sender }: { $text }. Show in the conversation
 search-in = in { $place }
 search-reach-loaded = Searched the messages this device has loaded.
 search-reach-filling = Searched the messages this device has loaded. It is still loading those of the last three months.
-search-reach-months = Searched the messages of about the last three months.
+search-reach-months = Searched the messages of about the last three months, or less in very busy rooms.
 # "thousands" is 20 or 100.
 search-reach-newest = Searched about the newest { $thousands },000 messages of this chat.
 search-reach-everything = Searched all messages of your chats, but for the oldest of very long ones.

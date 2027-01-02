@@ -238,20 +238,26 @@ impl ChatState {
 
     pub fn select_account(&mut self, id: AccountId, cx: &mut Context<Self>) {
         if self.active_account.as_ref() != Some(&id) {
-            self.close_conversation(cx);
-            self.active_account = Some(id);
-            self.space = None;
-            self.pages.space_rooms = None;
-            self.pages.previewed = None;
-            self.pages.previewed_person = None;
-            self.pages.room_form = None;
-            self.pages.policy_rules = None;
-            self.pages.directory = None;
-            self.pages.messages = None;
-            self.pages.before = None;
-            self.list_filter = ListFilter::All;
+            self.show_account(id, cx);
             cx.notify();
         }
+    }
+
+    /// Shows an account in the place of another, with nothing open and none
+    /// of the other's pages.
+    pub(super) fn show_account(&mut self, id: AccountId, cx: &mut Context<Self>) {
+        self.stop_searching_everywhere();
+        self.close_conversation(cx);
+        self.active_account = Some(id);
+        self.space = None;
+        self.pages.space_rooms = None;
+        self.pages.previewed = None;
+        self.pages.previewed_person = None;
+        self.pages.room_form = None;
+        self.pages.policy_rules = None;
+        self.pages.directory = None;
+        self.pages.before = None;
+        self.list_filter = ListFilter::All;
     }
 
     /// Lists the sessions of an account, afresh.

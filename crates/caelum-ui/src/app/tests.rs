@@ -6359,6 +6359,13 @@ fn all_conversations_can_be_searched(cx: &mut TestAppContext) {
         assert_eq!(chat.active_conversation.as_ref().unwrap().0, b);
         assert!(!chat.page_open());
     });
+    // So does one of its files, by the message's id while it is being sent.
+    app.update(&mut cx, |app, cx| {
+        let id = caelum_core::file_id("own", 2);
+        app.go_to(&Message::text(id, "@me:example.org", "", 10), cx);
+        assert_eq!(app.open.seeking.as_ref().unwrap().id, "own");
+        app.open.seeking = None;
+    });
 
     // The search of one conversation goes on in all of them, and closing
     // the page ends it.

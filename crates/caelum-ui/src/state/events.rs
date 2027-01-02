@@ -45,8 +45,7 @@ impl ChatState {
                 account.connection = Connection::Online;
                 if account.signing_in {
                     account.signing_in = false;
-                    self.close_conversation(cx);
-                    self.active_account = Some(id.clone());
+                    self.show_account(id.clone(), cx);
                     let replaces = self.account_mut(&id).and_then(|a| a.replaces.take());
                     if let Some(old) = replaces {
                         self.replace_account(&old, &id);
