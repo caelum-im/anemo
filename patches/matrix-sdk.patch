@@ -35,7 +35,7 @@ index 57160f9..ddbd524 100644
                              trace!("Token refresh: the refresh request itself failed.");
                          }
 diff --git a/src/client/mod.rs b/src/client/mod.rs
-index 9d6a916..d4e93c9 100644
+index 9d6a916..40b1030 100644
 --- a/src/client/mod.rs
 +++ b/src/client/mod.rs
 @@ -33,7 +33,7 @@ use futures_core::Stream;
@@ -150,7 +150,22 @@ index 9d6a916..d4e93c9 100644
      /// The [`HttpClient`] used by this client, with its [`RequestConfig`]
      /// retry and concurrency limits.
      ///
-@@ -864,6 +923,17 @@ impl Client {
+@@ -797,6 +856,14 @@ impl Client {
+         self.inner.http_client.request_config
+     }
+ 
++    /// Caelum patch: the config of requests to join a room or to knock on it.
++    /// The homeserver asks others for these, which can take it minutes in a
++    /// large room. It goes on with that when nobody waits for its answer, and
++    /// takes a request made again for the same one.
++    fn joining_config(&self) -> RequestConfig {
++        self.request_config().timeout(Duration::from_secs(2 * 60)).retry_limit(5)
++    }
++
+     /// Check whether the client has been activated.
+     ///
+     /// A client is considered active when:
+@@ -864,6 +931,17 @@ impl Client {
          self.base_client().subscribe_to_global_profile_updates()
      }
  
@@ -168,7 +183,7 @@ index 9d6a916..d4e93c9 100644
      /// Observe updates to the current user's global profile.
      ///
      /// Emits the current value immediately, then again whenever the user's
-@@ -1755,6 +1825,17 @@ impl Client {
+@@ -1755,6 +1833,17 @@ impl Client {
          self.base_client().get_room(room_id).map(|room| Room::new(self.clone(), room))
      }
  
@@ -186,6 +201,36 @@ index 9d6a916..d4e93c9 100644
      /// Gets the preview of a room, whether the current user has joined it or
      /// not.
      pub async fn get_room_preview(
+@@ -2120,7 +2209,8 @@ impl Client {
+         let pre_join_info = self.prepare_join_room_by_id(room_id).await;
+ 
+         let request = join_room_by_id::v3::Request::new(room_id.to_owned());
+-        let response = self.send(request).await?;
++        // Caelum patch: with more patience.
++        let response = self.send(request).with_request_config(self.joining_config()).await?;
+         self.finish_join_room(&response.room_id, pre_join_info).await
+     }
+ 
+@@ -2148,7 +2238,8 @@ impl Client {
+         let request = assign!(join_room_by_id_or_alias::v3::Request::new(alias.to_owned()), {
+             via: server_names.to_owned(),
+         });
+-        let response = self.send(request).await?;
++        // Caelum patch: with more patience.
++        let response = self.send(request).with_request_config(self.joining_config()).await?;
+         self.finish_join_room(&response.room_id, pre_join_info).await
+     }
+ 
+@@ -4342,7 +4433,8 @@ impl Client {
+     ) -> Result<Room> {
+         let request =
+             assign!(knock_room::v3::Request::new(room_id_or_alias), { reason, via: server_names });
+-        let response = self.send(request).await?;
++        // Caelum patch: with more patience.
++        let response = self.send(request).with_request_config(self.joining_config()).await?;
+         let base_room = self.inner.base_client.room_knocked(&response.room_id).await?;
+         Ok(Room::new(self.clone(), base_room))
+     }
 diff --git a/src/encryption/dehydrated_devices.rs b/src/encryption/dehydrated_devices.rs
 index 6aa58e2..0bf5a2b 100644
 --- a/src/encryption/dehydrated_devices.rs

@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use caelum_core::rt::time::timeout;
-use matrix_sdk::ruma::{OwnedRoomId, RoomOrAliasId};
+use matrix_sdk::ruma::{OwnedRoomId, RoomId, RoomOrAliasId};
 use matrix_sdk::{Client, Room, RoomState};
 use matrix_sdk_base::RoomInfoNotableUpdateReasons;
 use tokio::sync::watch;
@@ -75,17 +75,29 @@ impl Joining {
     }
 
     /// Whether a room is being joined.
-    pub fn is_joining(&self, room: &matrix_sdk::ruma::RoomId) -> bool {
+    pub fn is_joining(&self, room: &RoomId) -> bool {
         self.0.borrow().iter().any(|joining| joining == room)
     }
 
     /// Waits while a room is being joined.
-    async fn settled(&self, room: &matrix_sdk::ruma::RoomId) {
+    async fn settled(&self, room: &RoomId) {
         let mut joining = self.0.subscribe();
         // The sender lives as long as this does.
         let _ = joining
             .wait_for(|rooms| rooms.iter().all(|joining| joining != room))
             .await;
+    }
+}
+
+impl Entering {
+    /// Also track the room once its alias has been resolved.
+    pub fn track(&mut self, room: &RoomId) {
+        if !self.rooms.iter().any(|joining| joining == room) {
+            self.rooms.push(room.to_owned());
+            self.joining
+                .0
+                .send_modify(|joining| joining.push(room.to_owned()));
+        }
     }
 }
 
@@ -124,6 +136,18 @@ mod tests {
     use matrix_sdk::ruma::room_id;
 
     use super::*;
+
+    #[test]
+    fn tracks_a_resolved_room_until_its_join_ends() {
+        let joining = Joining::default();
+        let room = room_id!("!resolved:x");
+        let mut entering = joining.start(Vec::new());
+        assert!(!joining.is_joining(room));
+        entering.track(room);
+        assert!(joining.is_joining(room));
+        drop(entering);
+        assert!(!joining.is_joining(room));
+    }
 
     #[tokio::test(start_paused = true)]
     async fn only_messages_to_a_room_being_joined_wait() {
