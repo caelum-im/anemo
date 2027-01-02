@@ -8659,21 +8659,25 @@ fn gifs_are_saved_and_sent_again(cx: &mut TestAppContext) {
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(1));
     draw(&mut cx);
+    let asked = std::iter::from_fn(|| rx.try_recv().ok()).filter(
+        |c| matches!(c, BackendCommand::Media(MediaCommand::FetchGif(link)) if link == GIF_LINK),
+    );
+    assert_eq!(asked.count(), 1);
     press(&mut cx, "gif-0-0");
-    let path = std::iter::from_fn(|| rx.try_recv().ok()).find_map(|c| match c {
-        BackendCommand::Message(MessageCommand::SendFile { path, .. }) => Some(path),
+    let body = std::iter::from_fn(|| rx.try_recv().ok()).find_map(|c| match c {
+        BackendCommand::Message(MessageCommand::SendText { body, .. }) => Some(body),
         _ => None,
     });
-    let path = path.expect("it is sent");
-    assert!(path.starts_with(dir.path().join("media")), "a copy");
-    assert_eq!(std::fs::read(path).unwrap(), GIF);
+    assert_eq!(body.as_deref(), Some(GIF_LINK));
     assert!(app.read_with(&cx, |app, _| app.open.emoji.is_none()));
+    assert!(!dir.path().join("saved-gifs").exists(), "no copy of it");
 }
 
-/// One of which only a small copy shows is downloaded to be saved.
+/// One that was uploaded is saved and sent as what the server has it by,
+/// without its file.
 #[gpui::test]
-fn a_gif_that_is_not_here_whole_is_downloaded_to_save_it(cx: &mut TestAppContext) {
-    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+fn an_uploaded_gif_is_saved_as_a_link(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, dir, id) = chat_fixture(cx);
     let mut message = photo();
     let file = message.attachment.as_mut().unwrap();
     file.name = "cat.gif".into();
@@ -8683,21 +8687,97 @@ fn a_gif_that_is_not_here_whole_is_downloaded_to_save_it(cx: &mut TestAppContext
         draw(cx);
     };
     apply(timeline_of(vec![message.clone()]), &mut cx);
+    let is_gif = |message: &Message, cx: &VisualTestContext| {
+        chat.read_with(cx, |chat, _| chat.is_gif(message))
+    };
+    assert!(!is_gif(&message, &cx), "not on the server yet");
+    message.attachment.as_mut().unwrap().link = Some("the link".into());
+    assert!(is_gif(&message, &cx));
+    apply(timeline_of(vec![message.clone()]), &mut cx);
     while rx.try_recv().is_ok() {}
     app.update(&mut cx, |app, cx| app.toggle_gif(&message, cx));
-    let asked = saves(&rx);
-    assert_eq!(asked.len(), 1);
-    std::fs::write(&asked[0], GIF).unwrap();
-    apply(
-        BackendEvent::Media(MediaEvent::Saved(asked[0].clone())),
-        &mut cx,
-    );
-    assert_eq!(chat.read_with(&cx, |chat, _| chat.saved_gifs().len()), 1);
-    app.update(&mut cx, |app, cx| {
-        assert!(app.saved_gif(&message, cx).is_some());
-        app.toggle_gif(&message, cx);
+    assert_eq!(saves(&rx), Vec::<std::path::PathBuf>::new());
+    assert!(chat.read_with(&cx, |chat, _| chat.saved_gif(&message).is_some()));
+    assert!(!dir.path().join("saved-gifs").exists());
+
+    let open = |cx: &mut VisualTestContext| {
+        app.update_in(cx, |app, window, cx| {
+            app.toggle_emoji(super::emoji::EmojiTarget::Composer, window, cx);
+            app.toggle_gifs(window, cx);
+        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        draw(cx);
+    };
+    let sent = || {
+        std::iter::from_fn(|| rx.try_recv().ok()).find_map(|c| match c {
+            BackendCommand::Message(MessageCommand::SendGif { link, .. }) => Some(link),
+            _ => None,
+        })
+    };
+    let loaded = |result| {
+        let key = "the link".into();
+        BackendEvent::Media(MediaEvent::Avatar { key, result })
+    };
+    open(&mut cx);
+    apply(loaded(Ok(std::sync::Arc::new(GIF.to_vec()))), &mut cx);
+    press(&mut cx, "gif-0-0");
+    assert_eq!(sent().as_deref(), Some("the link"));
+    let account = |cx: &VisualTestContext| {
+        chat.read_with(cx, |chat, _| {
+            let known = &chat.active().unwrap().pictures.known;
+            known.contains_key("the link")
+        })
+    };
+    assert!(!account(&cx), "its picture is let go of");
+
+    // One that does not load is not sent, and what it would have answered
+    // waits for what is sent instead.
+    open(&mut cx);
+    apply(loaded(Err("gone".into())), &mut cx);
+    app.update_in(&mut cx, |app, window, cx| {
+        app.reply_to(&message, window, cx)
     });
+    press(&mut cx, "gif-0-0");
+    assert_eq!(sent(), None);
+    assert!(chat.read_with(&cx, |chat, _| chat.error.is_some()));
+    assert!(app.read_with(&cx, |app, _| app.writing.along.replying_to.is_some()));
+
+    // A failure that comes after the picker closed does not last.
+    apply(loaded(Err("gone".into())), &mut cx);
+    open(&mut cx);
+    let asked = std::iter::from_fn(|| rx.try_recv().ok())
+        .filter(|c| matches!(c, BackendCommand::Media(MediaCommand::FetchGif(_))));
+    assert_eq!(asked.count(), 1);
+    press(&mut cx, "gif-0-0");
+    assert_eq!(sent().as_deref(), Some("the link"));
+    assert!(app.read_with(&cx, |app, _| app.writing.along.replying_to.is_none()));
+
+    app.update(&mut cx, |app, cx| app.toggle_gif(&message, cx));
     assert_eq!(chat.read_with(&cx, |chat, _| chat.saved_gifs().len()), 0);
+}
+
+/// Those that earlier versions saved as files still show and are sent.
+#[gpui::test]
+fn gifs_saved_as_files_still_work(cx: &mut TestAppContext) {
+    let (mut cx, _app, chat, rx, dir, _id) = chat_fixture(cx);
+    std::fs::create_dir_all(dir.path().join("saved-gifs")).unwrap();
+    std::fs::write(dir.path().join("saved-gifs/1.gif"), GIF).unwrap();
+    let list = r#"[{"file":"1.gif","name":"cat.gif"},{"file":"gone.gif","name":"b.gif"}]"#;
+    std::fs::write(dir.path().join("saved-gifs.json"), list).unwrap();
+    let storage = Storage::new(dir.path(), false).unwrap();
+    let again = cx.new(|cx| ChatState::new(storage, cx));
+    let saved = again.read_with(&cx, |chat, _| chat.saved_gifs().to_vec());
+    assert_eq!(saved.len(), 1);
+    while rx.try_recv().is_ok() {}
+    chat.update(&mut cx, |chat, cx| chat.send_gif(&saved[0], None, cx));
+    let path = std::iter::from_fn(|| rx.try_recv().ok()).find_map(|c| match c {
+        BackendCommand::Message(MessageCommand::SendFile { path, .. }) => Some(path),
+        _ => None,
+    });
+    let path = path.expect("it is sent");
+    assert!(path.starts_with(dir.path().join("media")), "a copy");
+    assert_eq!(std::fs::read(path).unwrap(), GIF);
 }
 
 /// The rows of the conversation list, as what they are of.

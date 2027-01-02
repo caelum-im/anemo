@@ -2358,6 +2358,44 @@ fn ended_account(
     (id, commands)
 }
 
+/// A saved GIF loads with the account it was saved with, until that is signed
+/// out.
+#[gpui::test]
+fn saved_gifs_load_with_an_account_that_is_signed_in(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::new(dir.path(), false).unwrap();
+    let chat = cx.new(|cx| ChatState::new(storage, cx));
+    chat.update(cx, |chat, cx| {
+        let account = |chat: &mut ChatState, user: &str, cx: &mut Context<ChatState>| {
+            chat.add_offline_account(Protocol::Matrix, user, Vec::new(), cx)
+        };
+        let (first, first_asked) = account(chat, "@me:example.org", cx);
+        let (second, second_asked) = account(chat, "@me:example.com", cx);
+        let asked = |commands: &async_channel::Receiver<BackendCommand>| {
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .filter(|c| matches!(c, BackendCommand::Media(MediaCommand::FetchGif(_))))
+                .count()
+        };
+        chat.active_account = Some(first.clone());
+        let mut message = Message::text("1", "@me:example.org", "", 100);
+        message.attachment = Some(caelum_core::Attachment {
+            name: "cat.gif".into(),
+            link: Some("the link".into()),
+            ..Default::default()
+        });
+        chat.save_gif(&message, cx);
+        let gif = chat.saved_gifs()[0].clone();
+        chat.active_account = Some(second);
+        chat.load_gif(&gif);
+        assert_eq!((asked(&first_asked), asked(&second_asked)), (1, 0));
+        chat.forget_gif_pictures();
+        let ended = BackendEvent::SessionEnded(caelum_core::SessionEnd::DeviceKept);
+        chat.apply(first, ended, cx);
+        chat.load_gif(&gif);
+        assert_eq!((asked(&first_asked), asked(&second_asked)), (0, 1));
+    });
+}
+
 fn signing_in(password: &str) -> LoginRequest {
     LoginRequest {
         protocol: Protocol::Matrix,

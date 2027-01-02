@@ -17,6 +17,11 @@ pub fn is_picture(url: &str) -> bool {
     name.ends_with(".gif") || name.ends_with(".webp")
 }
 
+/// Whether `link` is a web address.
+pub fn is_web(link: &str) -> bool {
+    link.starts_with("https://") || link.starts_with("http://")
+}
+
 /// The last part of the path of `url`, which may be empty.
 pub fn file_name(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);

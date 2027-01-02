@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use caelum_core::Message;
@@ -19,7 +19,7 @@ use super::emoji::{EmojiRow, EmojiTarget, STICKER_CELL};
 use crate::icons::{Icon, icon};
 use crate::images::Picture;
 use crate::motion::HoverFadeExt as _;
-use crate::state::{Preview, SavedGif};
+use crate::state::{Avatar, SavedGif};
 use crate::theme::Palette;
 use crate::widgets::{Button, icon_button_in};
 use crate::zoom::px;
@@ -32,12 +32,11 @@ const STAR: f32 = 28.;
 /// What the app knows of GIFs beyond the list of saved ones.
 #[derive(Default)]
 pub(super) struct GifState {
-    /// Those the picker shows, by their files, once read; `None` until then
-    /// or if they cannot be.
+    /// Those on this device that the picker shows, by their files, once read;
+    /// `None` until then or if they cannot be.
     pictures: HashMap<PathBuf, Option<Picture>>,
-    /// Those saved from a file in the media cache, as their messages only show
-    /// a smaller copy that does not tell.
-    from: HashMap<PathBuf, SavedGif>,
+    /// The picker asked for others.
+    loaded: bool,
 }
 
 /// The star of a GIF that is saved.
@@ -61,76 +60,13 @@ pub(super) fn gif_rows(query: &str, saved: &[SavedGif], columns: usize) -> Vec<E
 }
 
 impl CaelumApp {
-    /// A message's picture, if the timeline has it whole.
-    fn whole_picture(&self, message: &Message, cx: &Context<Self>) -> Option<Picture> {
-        match self.chat.read(cx).preview(&message.id)? {
-            Preview::Ready {
-                image, whole: true, ..
-            } => Some(image.clone()),
-            _ => None,
-        }
-    }
-
-    /// Where the file of a message's GIF is cached.
-    fn gif_cache(&self, message: &Message, cx: &Context<Self>) -> Option<PathBuf> {
-        let mime = super::media::openable_mime(message.attachment.as_ref()?)?;
-        Some(self.media_path(&self.media_key(message, cx)?, &mime, cx))
-    }
-
-    /// The saved GIF that a message's file is.
-    pub(super) fn saved_gif(&self, message: &Message, cx: &Context<Self>) -> Option<SavedGif> {
-        let chat = self.chat.read(cx);
-        if let Some(picture) = self.whole_picture(message, cx) {
-            return chat.saved_gif(&picture).cloned();
-        }
-        let gif = self.gifs.from.get(&self.gif_cache(message, cx)?)?;
-        chat.saved_gifs().contains(gif).then(|| gif.clone())
-    }
-
-    /// Saves the GIF of a message, downloading it first where only a smaller
-    /// copy is here, or takes it out of the saved ones.
+    /// Saves the GIF of a message, or takes it out of the saved ones.
     pub(super) fn toggle_gif(&mut self, message: &Message, cx: &mut Context<Self>) {
-        if let Some(gif) = self.saved_gif(message, cx) {
-            self.chat.update(cx, |chat, cx| chat.remove_gif(&gif, cx));
-            cx.notify();
-            return;
-        }
-        let Some(attachment) = &message.attachment else {
-            return;
-        };
-        let name = attachment.name.clone();
-        if let Some(picture) = self.whole_picture(message, cx) {
-            let (_, bytes) = picture.data();
-            self.chat
-                .update(cx, |chat, cx| chat.save_gif(name, &bytes, cx));
-            cx.notify();
-            return;
-        }
-        let (Some(key), Some(path)) = (self.media_key(message, cx), self.gif_cache(message, cx))
-        else {
-            return;
-        };
-        if caelum_core::fs::is_file(&path) {
-            self.keep_gif(name, &path, cx);
-        } else {
-            self.fetch(&key, path, super::media::Then::KeepGif(name), cx);
-        }
-    }
-
-    /// Saves the GIF in the media cache at `path`.
-    pub(super) fn keep_gif(&mut self, name: String, path: &Path, cx: &mut Context<Self>) {
-        let read = caelum_core::fs::read(path);
-        let gif = self.chat.update(cx, |chat, cx| match read {
-            Ok(bytes) => chat.save_gif(name, &bytes, cx),
-            Err(e) => {
-                chat.error = Some(format!("Could not save the GIF: {e}"));
-                cx.notify();
-                None
-            }
-        });
-        if let Some(gif) = gif {
-            self.gifs.from.insert(path.to_owned(), gif);
-        }
+        self.chat
+            .update(cx, |chat, cx| match chat.saved_gif(message).cloned() {
+                Some(gif) => chat.remove_gif(&gif, cx),
+                None => chat.save_gif(message, cx),
+            });
         cx.notify();
     }
 
@@ -142,39 +78,63 @@ impl CaelumApp {
     }
 
     /// Lets go of the pictures the picker showed.
-    pub(super) fn forget_gif_pictures(&mut self) {
+    pub(super) fn forget_gif_pictures(&mut self, cx: &mut Context<Self>) {
         self.gifs.pictures = HashMap::new();
+        if std::mem::take(&mut self.gifs.loaded) {
+            self.chat.update(cx, |chat, _| chat.forget_gif_pictures());
+        }
     }
 
     /// Sends a saved GIF, which answers the message that the composer replies
     /// to, as a sticker does.
     fn pick_gif(&mut self, gif: &SavedGif, cx: &mut Context<Self>) {
         self.open.emoji = None;
-        self.forget_gif_pictures();
-        let reply_to = match self.open.editing {
-            Some(_) => None,
-            None => self.writing.along.replying_to.take().map(|(id, _)| id),
-        };
-        self.chat
+        let replying_to = self.writing.along.replying_to.as_ref();
+        let replying_to = replying_to.filter(|_| self.open.editing.is_none());
+        let reply_to = replying_to.map(|(id, _)| id.clone());
+        let answers = reply_to.is_some();
+        let sent = self
+            .chat
             .update(cx, |chat, cx| chat.send_gif(gif, reply_to, cx));
+        if sent && answers {
+            self.writing.along.replying_to = None;
+        }
+        self.forget_gif_pictures(cx);
         self.messages.jump_to_end();
         cx.notify();
     }
 
-    /// Reads the GIFs in these rows of the picker that were not yet.
+    /// Reads or loads the GIFs in these rows of the picker that were not yet.
     pub(super) fn read_gifs(&mut self, rows: Range<usize>, cx: &mut Context<Self>) {
+        // It still shows while it fades away.
+        if self.open.emoji.is_none() {
+            return;
+        }
         let chat = self.chat.read(cx);
         let shown = self.picker.rows.get(rows).unwrap_or_default();
-        let wanted: Vec<PathBuf> = shown
-            .iter()
-            .filter_map(|row| match row {
-                EmojiRow::Gifs(gifs) => Some(gifs),
-                _ => None,
-            })
+        let shown = shown.iter().filter_map(|row| match row {
+            EmojiRow::Gifs(gifs) => Some(gifs),
+            _ => None,
+        });
+        let (here, elsewhere): (Vec<_>, Vec<_>) = shown
             .flatten()
-            .map(|gif| chat.gif_path(gif))
+            .partition(|gif| chat.gif_path(gif).is_some());
+        let elsewhere: Vec<SavedGif> = elsewhere
+            .into_iter()
+            .filter(|gif| chat.gif_picture(gif).is_none())
+            .cloned()
+            .collect();
+        let wanted: Vec<PathBuf> = here
+            .into_iter()
+            .filter_map(|gif| chat.gif_path(gif))
             .filter(|path| !self.gifs.pictures.contains_key(path))
             .collect();
+        if !elsewhere.is_empty() {
+            self.gifs.loaded = true;
+            self.chat.update(cx, |chat, _| {
+                elsewhere.iter().for_each(|gif| chat.load_gif(gif))
+            });
+        }
         for path in wanted {
             self.gifs.pictures.insert(path.clone(), None);
             let file = path.clone();
@@ -209,14 +169,18 @@ impl CaelumApp {
             .h(px(STICKER_CELL))
             .flex()
             .children(gifs.iter().enumerate().map(|(n, gif)| {
-                let path = self.chat.read(cx).gif_path(gif);
-                let picture = match self.gifs.pictures.get(&path) {
-                    Some(Some(picture)) => picture
-                        .clone()
-                        .cover(GIF, GIF)
-                        .rounded(px(8.))
-                        .into_any_element(),
-                    _ => icon(Icon::ImagePlay, 22., palette.muted_foreground).into_any_element(),
+                let chat = self.chat.read(cx);
+                let (picture, failed) = match (chat.gif_path(gif), chat.gif_picture(gif)) {
+                    (Some(path), _) => (self.gifs.pictures.get(&path).cloned().flatten(), false),
+                    (None, Some(Avatar::Ready(picture))) => (Some(picture.clone()), false),
+                    (None, picture) => (None, matches!(picture, Some(Avatar::Failed))),
+                };
+                let picture = match picture {
+                    Some(picture) => picture.cover(GIF, GIF).rounded(px(8.)).into_any_element(),
+                    None => {
+                        let glyph = if failed { Icon::Ban } else { Icon::ImagePlay };
+                        icon(glyph, 22., palette.muted_foreground).into_any_element()
+                    }
                 };
                 let (sent, removed) = (gif.clone(), gif.clone());
                 div()
@@ -263,6 +227,11 @@ impl CaelumApp {
     /// Switches between emoji and saved GIFs.
     pub(super) fn toggle_gifs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.picker.gifs = !self.picker.gifs;
+        if self.picker.gifs {
+            // One that came, or failed to, after the picker closed the last
+            // time is asked for anew.
+            self.chat.update(cx, |chat, _| chat.forget_gif_pictures());
+        }
         self.picker.stickers = false;
         self.picker.editor = None;
         self.show_picker_page(window, cx);

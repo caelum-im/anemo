@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context as _, Result, anyhow};
 use caelum_core::{ConversationId, LocalFile, Member, MessageCommand};
 use matrix_sdk::attachment::{AttachmentInfo, BaseAudioInfo};
 use matrix_sdk::room::edit::EditedContent;
@@ -312,6 +312,24 @@ impl Session {
                     in_reply_to,
                 )
                 .await?;
+            }
+            MessageCommand::SendGif {
+                conversation,
+                link,
+                reply_to,
+                thread,
+            } => {
+                let image = MessageType::Image(crate::convert::linked_image(&link)?);
+                let timeline = self.send_timeline(&conversation, thread).await?;
+                let in_reply_to = match reply_to {
+                    Some(id) => Some(replied_to(&timeline, &id).await?),
+                    None => None,
+                };
+                let content = RoomMessageEventContentWithoutRelation::new(image)
+                    .add_mentions(Mentions::new());
+                send_with_extra(&timeline, content, in_reply_to, None)
+                    .await
+                    .context("sending the GIF")?;
             }
         }
         Ok(())

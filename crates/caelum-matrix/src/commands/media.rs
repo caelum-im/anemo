@@ -28,6 +28,7 @@ impl Session {
             MediaCommand::SaveAvatar { key, path } => self.save_avatar(&key, path),
             MediaCommand::FetchImage(key) => self.fetch_picture(key, convert::image_request),
             MediaCommand::FetchPicture(key) => self.fetch_picture(key, convert::text_picture),
+            MediaCommand::FetchGif(link) => self.fetch_gif(link),
             MediaCommand::FetchLinkPreview {
                 conversation,
                 url,

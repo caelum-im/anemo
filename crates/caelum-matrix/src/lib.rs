@@ -124,7 +124,7 @@ use matrix_sdk::encryption::secret_storage::SecretStorageError;
 use matrix_sdk::encryption::verification::{VerificationRequest, VerificationRequestState};
 use matrix_sdk::encryption::{BackupDownloadStrategy, EncryptionSettings};
 use matrix_sdk::event_handler::EventHandlerHandle;
-use matrix_sdk::media::MediaRequestParameters;
+use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
 use matrix_sdk::room::reply::{EnforceThread, Reply};
 use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
 use matrix_sdk::ruma::api::client::session::logout_all;
@@ -2021,6 +2021,30 @@ impl Session {
                 None => Err("not a Matrix media address".into()),
             };
             events.send(MediaEvent::Avatar { key, result });
+        });
+    }
+
+    /// Loads a saved GIF, by what [`convert::image_link`] gave or its web
+    /// address.
+    fn fetch_gif(&self, link: String) {
+        if !caelum_core::links::is_web(&link) {
+            return self.fetch_picture(link, |link| {
+                let source = convert::linked_image(link).ok()?.source;
+                let format = MediaFormat::File;
+                Some(MediaRequestParameters { source, format })
+            });
+        }
+        let client = self.client.clone();
+        let events = self.ctx.events.clone();
+        let fetches = self.avatar_fetches.clone();
+        caelum_core::rt::spawn(async move {
+            let _permit = fetches.acquire().await;
+            let result = match preview::fetch(&client, &link).await {
+                caelum_core::LinkPreviewResult::Picture(picture) => Ok(picture),
+                caelum_core::LinkPreviewResult::Failed(e) => Err(e),
+                _ => Err("the link no longer leads to a picture".to_owned()),
+            };
+            events.send(MediaEvent::Avatar { key: link, result });
         });
     }
 

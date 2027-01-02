@@ -363,7 +363,7 @@ impl CaelumApp {
     /// the picker shows.
     pub(super) fn follow_image_packs(&mut self, cx: &mut Context<Self>) {
         if self.open.emoji.is_none() || !self.picker.gifs {
-            self.forget_gif_pictures();
+            self.forget_gif_pictures(cx);
         }
         if self.open.emoji.is_some()
             && self.chat.read(cx).image_packs() != self.picker.packs.as_slice()

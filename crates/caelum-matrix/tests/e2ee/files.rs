@@ -84,6 +84,31 @@ async fn send_and_fetch_files() {
     assert_eq!(file.attachment.as_ref().unwrap().kind, AttachmentKind::File);
     assert_eq!(file.body, "");
 
+    // The picture loads and goes again by its link, as the same upload.
+    let link = attachment.link.clone().expect("a link to it");
+    anemo.handle.send(MediaCommand::FetchGif(link.clone()));
+    let loaded = anemo
+        .expect("the picture by its link", |e| match e {
+            BackendEvent::Media(MediaEvent::Avatar { key, result }) if *key == link => {
+                Some(result.clone())
+            }
+            _ => None,
+        })
+        .await;
+    assert_eq!(*loaded.unwrap(), PNG);
+    anemo.handle.send(MessageCommand::SendGif {
+        conversation: room_id.clone(),
+        link: link.clone(),
+        reply_to: Some(file.id.clone()),
+        thread: None,
+    });
+    let again = expect_timeline(&anemo, "the picture again", &room_id, |messages| {
+        let again = |m: &&Message| m.state == MessageState::Sent && m.reply_to.is_some();
+        messages.iter().find(again).cloned()
+    })
+    .await;
+    assert_eq!(again.attachment.unwrap().link, Some(link));
+
     // A caption is formatted like a message, and a file can be a reply.
     let captioned = dir.path().join("captioned.txt");
     std::fs::write(&captioned, "more").unwrap();
