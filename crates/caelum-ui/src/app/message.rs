@@ -552,7 +552,7 @@ impl CaelumApp {
         div()
             .id(gpui::ElementId::Name(format!("text-{}", message.id).into()))
             .debug_selector(|| format!("msg-text-{}", message.id))
-            .when(cfg!(not(target_os = "android")), |d| d.focusable())
+            .when(!caelum_core::MOBILE, |d| d.focusable())
             .min_w_0()
             .max_w(px(LINE))
             .t_body()

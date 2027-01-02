@@ -234,6 +234,29 @@ pub fn show_main_window(cx: &mut App) -> Task<anyhow::Result<()>> {
     })
 }
 
+/// Fills the main window with the demo's data, for a picture of it, and opens
+/// one of its rooms if asked.
+#[cfg(feature = "demo")]
+pub fn show_demo(room: bool, cx: &mut App) {
+    let Some(main) = cx.try_global::<MainWindow>() else {
+        return;
+    };
+    let (chat, shown) = (main.chat.clone(), &main.shown);
+    let &Shown::Yes(window) = shown else {
+        return;
+    };
+    let opened = crate::demo::populate(&chat, cx);
+    let Some(root) = window.downcast::<gpui_base::Root>() else {
+        return;
+    };
+    let app = root.read_with(cx, |root, _| root.view().clone().downcast::<CaelumApp>());
+    if let Ok(Ok(app)) = app
+        && room
+    {
+        app.update(cx, |app, cx| app.demo_open(opened, cx));
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn chat(cx: &App) -> Entity<ChatState> {
     cx.global::<MainWindow>().chat.clone()

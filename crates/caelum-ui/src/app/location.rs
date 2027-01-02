@@ -98,7 +98,7 @@ impl CaelumApp {
             place: place.clone(),
         });
         // On a phone, the device is the likelier way to say where.
-        if self.hooks.locate.is_none() || cfg!(not(target_os = "android")) {
+        if self.hooks.locate.is_none() || !caelum_core::MOBILE {
             place.update(cx, |s, cx| s.focus(window, cx));
         }
         cx.notify();

@@ -1564,10 +1564,9 @@ impl CaelumApp {
         let sending = message.state == MessageState::Sending;
         let portrait = portrait_of(&message.id).is_some();
         let forwardable = !sending && !portrait && message.state != MessageState::Failed;
-        // Android has no dialog to ask where; it saves to the downloads.
-        let can_save = !sending
-            && !portrait
-            && (self.hooks.save_download.is_some() || !cfg!(target_os = "android"));
+        // Phones have no dialog to ask where; they save to the downloads.
+        let can_save =
+            !sending && !portrait && (self.hooks.save_download.is_some() || !caelum_core::MOBILE);
         let when = format!(
             "{}, {}",
             super::format_day(message.timestamp_ms),

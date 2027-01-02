@@ -382,8 +382,8 @@ impl CaelumApp {
                 }),
             ));
         }
-        // Android has no dialog to ask where; it saves to the downloads.
-        let can_save = self.hooks.save_download.is_some() || !cfg!(target_os = "android");
+        // Phones have no dialog to ask where; they save to the downloads.
+        let can_save = self.hooks.save_download.is_some() || !caelum_core::MOBILE;
         let linked = self.chat.read(cx).linked_picture(&message);
         if message.state != MessageState::Sending {
             let files = std::iter::once(message.clone()).chain(message.further_files());

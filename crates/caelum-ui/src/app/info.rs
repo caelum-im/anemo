@@ -62,7 +62,7 @@ pub(super) fn render_topic(
     let shown = crate::rich::render(&topic, colors, mono, false, clicks, &Pictures::new(), 0);
     let cell = div()
         .id("topic-text")
-        .when(cfg!(not(target_os = "android")), |d| d.focusable())
+        .when(!caelum_core::MOBILE, |d| d.focusable())
         .min_w_0()
         .max_w_full()
         .text_color(palette.foreground)

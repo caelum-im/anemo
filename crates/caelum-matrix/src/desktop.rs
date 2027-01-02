@@ -116,7 +116,7 @@ pub fn follow(client: &Client, queue: NotificationQueue) -> Desktop {
     // A push may be processed before the first incremental sync, which
     // also omits unchanged account data.
     let account = client.account();
-    if cfg!(target_os = "android") {
+    if caelum_core::MOBILE {
         let activity = queue.clone();
         client.add_event_handler(
             move |event: GlobalAccountDataEvent<DesktopActivityEventContent>| {

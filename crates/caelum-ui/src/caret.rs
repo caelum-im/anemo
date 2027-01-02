@@ -235,7 +235,7 @@ impl Drawn {
     }
 }
 
-#[cfg(all(test, not(target_os = "android")))]
+#[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
 mod tests {
     use super::*;
     use gpui::{AppContext as _, ParentElement as _, TestAppContext, VisualTestContext};

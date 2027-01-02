@@ -81,9 +81,9 @@ pub struct RichColors {
 const INDENT: f32 = 18.;
 const INDENTS: usize = 5;
 
-/// Selecting text across a message works on desktops; Android has its own
+/// Selecting text across a message works on desktops; phones have their own
 /// way of copying a message.
-const SELECTABLE: bool = cfg!(not(target_os = "android"));
+const SELECTABLE: bool = !caelum_core::MOBILE;
 
 /// `rich` as blocks one under another. Custom emoji and pictures show as
 /// such where `pictures` has them, else as their text. The blocks are at

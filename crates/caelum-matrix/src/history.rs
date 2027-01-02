@@ -25,7 +25,7 @@ const PAGE: u16 = 100;
 const PAUSE: Duration = Duration::from_secs(1);
 /// Of a room with more events than this, only the newest are loaded, as
 /// they are in memory meanwhile.
-const MOST: usize = if cfg!(any(target_os = "android", target_family = "wasm")) {
+const MOST: usize = if caelum_core::MOBILE || cfg!(target_family = "wasm") {
     20_000
 } else {
     100_000

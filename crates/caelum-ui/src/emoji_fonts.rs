@@ -61,7 +61,7 @@ pub(crate) fn twemoji() -> FontFallbacks {
 /// The system's emoji fonts. Without Twemoji: these systems leave no emoji
 /// undrawn, and the platform code prefers a font that the app brings wherever
 /// it is among the fallbacks.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
 fn system_families(_: &App) -> Vec<String> {
     FAMILIES[2..].iter().copied().map(String::from).collect()
 }
@@ -74,7 +74,12 @@ fn system_families(_: &App) -> Vec<String> {
 
 /// The system's emoji fonts, then Twemoji for what they lack or if there are
 /// none.
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_family = "wasm")))]
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "windows",
+    target_family = "wasm"
+)))]
 fn system_families(cx: &App) -> Vec<String> {
     let preferred = crate::theme::desktop_font("emoji");
     in_system_order(preferred, cx.text_system().all_font_names())
@@ -84,7 +89,12 @@ fn system_families(cx: &App) -> Vec<String> {
 /// such as a phone's maker, and then the well-known ones.
 #[cfg(any(
     test,
-    not(any(target_os = "macos", target_os = "windows", target_family = "wasm"))
+    not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "windows",
+        target_family = "wasm"
+    ))
 ))]
 fn in_system_order(preferred: Option<String>, installed: Vec<String>) -> Vec<String> {
     let [ours, known @ ..] = FAMILIES;

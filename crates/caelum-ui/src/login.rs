@@ -186,12 +186,14 @@ impl LoginView {
                 cx.subscribe(&chat, |this, _, event: &ChatEvent, cx| match event {
                     ChatEvent::LoginFailed(reason) => {
                         this.pending = false;
+                        this.close_browser(cx);
                         this.leave_steps();
                         this.error = Some(reason.clone());
                         cx.notify();
                     }
                     ChatEvent::LoginSucceeded(_) => {
                         this.pending = false;
+                        this.close_browser(cx);
                         this.leave_steps();
                         this.error = None;
                         cx.notify();
@@ -394,6 +396,14 @@ impl LoginView {
         self.again
             .as_ref()
             .is_none_or(|again| again.end != SessionEnd::DeviceKept)
+    }
+
+    /// Closes the page that signing in went on in, where it lies over the app:
+    /// on iOS, where GPUI does so when the app is to be in front.
+    fn close_browser(&self, cx: &mut Context<Self>) {
+        if cfg!(target_os = "ios") && (self.browser_url.is_some() || self.step_url.is_some()) {
+            cx.activate(true);
+        }
     }
 
     /// Stops a sign-in in progress and returns to the form.

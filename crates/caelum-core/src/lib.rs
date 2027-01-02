@@ -70,3 +70,7 @@ pub use ringing::RingingCalls;
 pub use storage::{SecretSealer, Storage, StoredAccount, secret_keys};
 pub use store::{ConversationList, Timeline, Timelines};
 pub use tags::{call_thread, called, notification_tag, parse_notification_tag, read_between};
+
+/// Whether this is the app for phones and tablets, which have a finger for a
+/// pointer, little memory, and may end the app while it is not in front.
+pub const MOBILE: bool = cfg!(any(target_os = "android", target_os = "ios"));
