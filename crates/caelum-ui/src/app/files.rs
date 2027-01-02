@@ -287,13 +287,17 @@ impl CaelumApp {
         let published = cx.background_executor().spawn(async move {
             let result = publish(&path, &name);
             let _ = caelum_core::fs::remove_file(&path);
-            result.map(|place| tr!("files-saved-to", name = name, place = place))
+            // Told here, where the language is known.
+            result.map(|place| (name, place))
         });
         cx.spawn(async move |this, cx| {
             let result = published.await;
             let _ = this.update(cx, |this, cx| {
                 this.chat.update(cx, |chat, cx| match result {
-                    Ok(notice) => chat.set_notice(notice, cx),
+                    Ok((name, place)) => {
+                        let notice = tr!("files-saved-to", name = name, place = place);
+                        chat.set_notice(notice, cx)
+                    }
                     Err(e) => {
                         chat.error = Some(tr!("could-not-save-file", error = e.to_string()));
                         cx.notify();

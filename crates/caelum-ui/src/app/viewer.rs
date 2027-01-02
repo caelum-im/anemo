@@ -647,16 +647,15 @@ impl CaelumApp {
         let key = key.clone();
         let file = source.clone();
         let work = async move {
-            let bytes = file.read()?;
-            let unreadable = || tr!("viewer-cannot-show-picture-whole", app = crate::app_name());
-            let kind = imagesize::image_type(&bytes).map_err(|_| unreadable())?;
+            let bytes = file.read().map_err(Unshown::Unread)?;
+            let kind = imagesize::image_type(&bytes).map_err(|_| Unshown::Unknown)?;
             #[cfg(not(target_family = "wasm"))]
             let levels = caelum_image::decode_levels_now(kind, &bytes, LARGEST);
             #[cfg(target_family = "wasm")]
             let levels = caelum_image::decode_levels(kind, &bytes, LARGEST).await;
             levels.map_err(|e| {
                 log::debug!("viewer: {e:#}");
-                unreadable()
+                Unshown::Unknown
             })
         };
         // The browser build's only thread decodes, in slices.
@@ -680,7 +679,7 @@ impl CaelumApp {
                         source,
                         detail: Detail::None,
                     },
-                    Err(reason) => Whole::Failed(Some(reason)),
+                    Err(why) => Whole::Failed(Some(why.told())),
                 };
                 cx.notify();
             });
@@ -1756,13 +1755,31 @@ impl From<caelum_image::Tile> for Tile {
     }
 }
 
+/// Why a picture does not show whole. It is told on the window's thread, which
+/// knows the language, and not where pictures are read.
+enum Unshown {
+    Unread(String),
+    Unknown,
+}
+
+impl Unshown {
+    fn told(self) -> String {
+        match self {
+            Unshown::Unread(error) => tr!("viewer-could-not-read-picture", error = error),
+            Unshown::Unknown => {
+                tr!("viewer-cannot-show-picture-whole", app = crate::app_name())
+            }
+        }
+    }
+}
+
 impl Source {
     fn read(&self) -> Result<Arc<Vec<u8>>, String> {
         match self {
             Source::Bytes(bytes) => Ok(bytes.clone()),
             Source::File(path) => caelum_core::fs::read(path)
                 .map(Arc::new)
-                .map_err(|e| tr!("viewer-could-not-read-picture", error = e.to_string())),
+                .map_err(|e| e.to_string()),
         }
     }
 }
