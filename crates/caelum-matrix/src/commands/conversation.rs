@@ -283,7 +283,9 @@ impl Session {
         let reach = reach.unwrap_or_else(|| *self.index_reach.borrow());
         let texts = self.texts.clone();
         self.searching_everywhere = Some(caelum_core::rt::spawn(async move {
-            let send = |messages, done, error| {
+            let sieve = |room: &Room| Sieve::new(room, &retention, &allowed);
+            let send = |mut messages, done, error| {
+                search::sift(&client, &mut messages, sieve);
                 events.send(TimelineEvent::FoundEverywhere {
                     query: query.clone(),
                     messages,
@@ -292,7 +294,6 @@ impl Session {
                     error,
                 });
             };
-            let sieve = |room: &Room| Sieve::new(room, &retention, &allowed);
             let mut found = Vec::new();
             let searched = search::everywhere(&client, &query, &texts, sieve, |messages| {
                 found.clone_from(messages);

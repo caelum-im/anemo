@@ -167,10 +167,9 @@ pub(crate) async fn search(
             if let Some((message, _)) = describe(room, &cache, event_id, own).await
                 // New messages move those already read to the next page.
                 && messages.iter().all(|m: &Message| m.id != message.id)
+                && sieve.passes(&message)
             {
-                let mut found = vec![message];
-                sieve.keep(&mut found);
-                messages.append(&mut found);
+                messages.push(message);
                 keep_newest(&mut messages, LIMIT);
             }
         }
@@ -252,13 +251,10 @@ async fn newest_of(
                 && seen.insert(text.message.clone())
                 && let Some((message, now)) = describe(room, &cache, &text.message, own).await
                 && holds(&now, &query)
+                && sieve.passes(&message)
             {
-                let mut found = vec![message];
-                sieve.keep(&mut found);
-                if !found.is_empty() {
-                    reading.found(text.message.clone());
-                    messages.append(&mut found);
-                }
+                reading.found(text.message.clone());
+                messages.push(message);
             }
             if reading.reaches(text, limit) {
                 keep_newest(&mut messages, limit);
@@ -306,7 +302,21 @@ impl Reading {
 }
 
 /// What a search of all rooms found, newest first.
-type Found = Vec<(ConversationId, Message)>;
+pub(crate) type Found = Vec<(ConversationId, Message)>;
+
+/// Leaves out of `found` what the `sieve` of its room does by now, which may
+/// have changed since the search found it.
+pub(crate) fn sift(client: &matrix_sdk::Client, found: &mut Found, sieve: impl Fn(&Room) -> Sieve) {
+    let mut sieves = std::collections::HashMap::new();
+    found.retain(|(id, message)| {
+        let sieve = sieves.entry(id.clone()).or_insert_with(|| {
+            let id = matrix_sdk::ruma::RoomId::parse(&id.0).ok()?;
+            Some(sieve(&client.get_room(&id)?))
+        });
+        // Of a room that was left meanwhile, nothing is known any more.
+        sieve.as_ref().is_some_and(|sieve| sieve.passes(message))
+    });
+}
 
 /// The newest messages of all joined rooms that match `query`, newest first,
 /// each with its latest edit, and without what the `sieve` of their room

@@ -46,15 +46,10 @@ pub(crate) struct Retention {
 }
 
 impl Retention {
-    /// Leaves out the messages that have expired.
-    pub(crate) fn keep_current(&self, messages: &mut Vec<Message>) {
-        if !self.expired.is_empty() {
-            messages.retain(|m| {
-                m.event_id
-                    .as_ref()
-                    .is_none_or(|id| !self.expired.contains(id))
-            });
-        }
+    /// Whether a message has not expired.
+    pub(crate) fn is_current(&self, message: &Message) -> bool {
+        let id = message.event_id.as_ref();
+        id.is_none_or(|id| !self.expired.contains(id))
     }
 
     /// How long `room` keeps messages, where it limits that.
@@ -339,7 +334,7 @@ mod tests {
             // Still sending: no event ID yet.
             message("3", None),
         ];
-        retention.keep_current(&mut messages);
+        messages.retain(|message| retention.is_current(message));
         let ids: Vec<&str> = messages.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, ["2", "3"]);
     }

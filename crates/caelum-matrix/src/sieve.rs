@@ -40,8 +40,13 @@ impl Sieve {
     }
 
     pub(crate) fn keep(&self, messages: &mut Vec<Message>) {
-        self.retention.borrow().keep_current(messages);
-        messages.retain(|message| message.own || !self.shuns(&message.sender_id));
+        messages.retain(|message| self.passes(message));
+    }
+
+    /// Whether the user gets to see a message.
+    pub(crate) fn passes(&self, message: &Message) -> bool {
+        self.retention.borrow().is_current(message)
+            && (message.own || !self.shuns(&message.sender_id))
     }
 
     /// Whether what someone does here is left out.
