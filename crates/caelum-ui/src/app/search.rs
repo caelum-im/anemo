@@ -19,7 +19,7 @@ use gpui_base::InputBase;
 use gpui_base::input::Input;
 
 use super::open::Seeking;
-use super::{CaelumApp, choice_chip, format_day, format_time, local};
+use super::{CaelumApp, choice_chip, format_day, format_time};
 use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::layout::chip_row;
@@ -82,6 +82,9 @@ pub(super) fn match_ranges(text: &str, query: &str) -> Vec<Range<usize>> {
     merged
 }
 
+/// How many results the first answer has at most.
+const FULL: usize = 50;
+
 /// How far a search of the messages on this device went.
 pub(super) fn went(reach: SearchReach) -> String {
     let said = match reach {
@@ -97,9 +100,6 @@ pub(super) fn went(reach: SearchReach) -> String {
     said.to_owned()
 }
 
-/// How many results the first answer has at most.
-const FULL: usize = 50;
-
 /// What is said about how far a search went.
 fn reach_note(search: &Search) -> Option<String> {
     if search.whole {
@@ -107,16 +107,16 @@ fn reach_note(search: &Search) -> Option<String> {
     }
     let Some(ms) = search.back_to_ms else {
         return if search.further {
-            Some("Searching older messages…".into())
+            Some(t("search-searching-older-messages").into())
         } else {
             search.reach.map(went)
         };
     };
-    let day = local(ms)?.format("%B %-d, %Y");
+    let day = crate::times::format_date(ms);
     Some(if search.further {
-        format!("Searching older messages, now at {day}…")
+        tr!("search-searching-older-messages-now", day = day)
     } else {
-        format!("Searched back to {day}.")
+        tr!("search-searched-back", day = day)
     })
 }
 
@@ -349,7 +349,7 @@ impl CaelumApp {
             self.open.seeking = Some(message);
             self.chat.update(cx, |chat, cx| {
                 chat.error = None;
-                chat.set_notice("Loading the messages back to that one…".to_owned(), cx);
+                chat.set_notice(t("search-loading-messages-back").to_owned(), cx);
             });
             self.seek_message(cx);
         }
@@ -433,7 +433,7 @@ impl CaelumApp {
             self.open.seeking = None;
             if gone {
                 self.chat.update(cx, |chat, cx| {
-                    chat.set_notice("That message is no longer there.".to_owned(), cx)
+                    chat.set_notice(t("search-message-no-longer").to_owned(), cx)
                 });
             }
             return;
@@ -528,13 +528,16 @@ impl CaelumApp {
                     .child(icon_button(
                         "close-search",
                         Icon::ArrowLeft,
-                        "Back to the conversation",
+                        t("back-to-conversation"),
                         palette,
                         cx.listener(|this, _, _, cx| this.close_search(cx)),
                     ))
                     .child(
                         InputBase::new("search-field")
-                            .accessibility_label(format!("Search {}", conversation.name))
+                            .accessibility_label(tr!(
+                                "search-search",
+                                name = conversation.name.as_str()
+                            ))
                             .focused(focused)
                             .flex_1()
                             .min_w_0()
@@ -568,7 +571,7 @@ impl CaelumApp {
                                         Icon::X,
                                         14.,
                                         palette.muted_foreground,
-                                        "Clear",
+                                        t("clear"),
                                         palette,
                                         cx.listener(|this, _, window, cx| {
                                             this.fields.search.update(cx, |input, cx| {
@@ -644,11 +647,11 @@ impl CaelumApp {
                                         button(
                                             "search-older",
                                             if stops {
-                                                "Stop"
+                                                t("stop")
                                             } else if fetching_older {
-                                                "Loading older messages…"
+                                                t("search-loading-older-messages")
                                             } else {
-                                                "Search older messages"
+                                                t("search-older-messages")
                                             },
                                             ButtonKind::Secondary,
                                             palette,
@@ -677,7 +680,7 @@ impl CaelumApp {
                                 .p_4()
                                 .t_small()
                                 .text_color(palette.muted_foreground)
-                                .child("Searching…"),
+                                .child(t("searching")),
                         )
                     })
                     .when_some(search.error.clone(), |d, error| {
@@ -686,7 +689,7 @@ impl CaelumApp {
                                 .p_4()
                                 .t_small()
                                 .text_color(palette.destructive)
-                                .child(format!("The search failed: {error}")),
+                                .child(tr!("search-failed", error = error)),
                         )
                     })
                     .when(
@@ -699,32 +702,30 @@ impl CaelumApp {
                                     Icon::SearchX
                                 },
                                 if search.whole || search.reach.is_none() {
-                                    "No messages match"
+                                    t("search-no-messages-match")
                                 } else if search.back_to_ms.is_some() {
-                                    "No matches so far"
+                                    t("search-no-matches-far")
                                 } else if search.reach.is_some() {
-                                    "No matches in loaded messages"
+                                    t("search-no-matches-loaded-messages")
                                 } else {
-                                    "No messages match"
+                                    t("search-no-messages-match")
                                 },
                                 if search.reach.is_some() && !search.whole {
                                     if fetching_older {
-                                        "Looking further back. Matches show here as older \
-                                         messages load."
-                                            .to_owned()
+                                        t("search-looking-further-back-matches").to_owned()
                                     } else if !more {
-                                        format!(
-                                            "No results for “{}” in the available history.",
-                                            search.query
+                                        tr!(
+                                            "search-no-results-available-history",
+                                            query = search.query.as_str()
                                         )
                                     } else {
-                                        "Choose “Search older messages” to look further back."
-                                            .to_owned()
+                                        t("search-choose-search-older-messages").to_owned()
                                     }
                                 } else {
-                                    format!(
-                                        "No results for “{}” in {}.",
-                                        search.query, conversation.name
+                                    tr!(
+                                        "search-no-results",
+                                        query = search.query.as_str(),
+                                        name = conversation.name.as_str()
                                     )
                                 },
                                 Vec::new(),
@@ -735,8 +736,8 @@ impl CaelumApp {
                     .when(search.query.is_empty() && !search.loading, |d| {
                         d.child(div().flex().justify_center().pt_10().child(empty_state(
                             Icon::Search,
-                            format!("Search {}", conversation.name),
-                            "Results show as you type. Choose one to see it in the conversation.",
+                            tr!("search-search", name = conversation.name.as_str()),
+                            t("search-results-show-type-choose"),
                             Vec::new(),
                             palette,
                         )))

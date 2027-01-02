@@ -108,18 +108,22 @@ impl CaelumApp {
                     this.chat.update(cx, |chat, _| chat.refuse_invites(from));
                 })
             };
-            let (whose, everyone) = match &server {
+            let (question, everyone) = match &server {
                 Some(server) => (
-                    format!("{inviter}, or from everyone on {server}"),
+                    tr!(
+                        "invite-refuse-person-or-server",
+                        name = inviter.as_str(),
+                        server = server.as_str()
+                    ),
                     Some(button(
                         "invite-refuse-server",
-                        "The whole server",
+                        t("chat-whole-server"),
                         ButtonKind::Danger,
                         palette,
                         refuse(server.clone()),
                     )),
                 ),
-                None => (inviter.clone(), None),
+                None => (tr!("invite-refuse-person", name = inviter.as_str()), None),
             };
             let mut actions = vec![
                 button(
@@ -135,9 +139,9 @@ impl CaelumApp {
                 button(
                     "invite-refuse-person",
                     if server.is_some() {
-                        "Only this person"
+                        t("chat-only-this-person")
                     } else {
-                        "Block invitations"
+                        t("chat-block-invitations")
                     },
                     ButtonKind::Danger,
                     palette,
@@ -145,15 +149,7 @@ impl CaelumApp {
                 ),
             ];
             actions.extend(everyone);
-            (
-                Tone::Warning,
-                Icon::Ban,
-                format!(
-                    "Decline, and see no more invitations from {whose}? You can take them again \
-                     in the settings, under Privacy."
-                ),
-                actions,
-            )
+            (Tone::Warning, Icon::Ban, question, actions)
         } else if let Some(invite) = &conversation.invite {
             let answer = |accept: bool| {
                 cx.listener(move |this: &mut Self, _, _, cx| {
@@ -176,13 +172,15 @@ impl CaelumApp {
             // Strangers can write anything there, so the user asks for it.
             let shown = self.open.shows_reason;
             let text = match &invite.reason {
-                Some(reason) if shown => format!("{text} Their reason: {reason}"),
+                Some(reason) if shown => {
+                    tr!("invite-with-reason", text = text, reason = reason.as_str())
+                }
                 _ => text,
             };
             let reason = invite.reason.as_ref().filter(|_| !shown).map(|_| {
                 button(
                     "invite-show-reason",
-                    "Show reason",
+                    t("chat-show-reason"),
                     ButtonKind::Outline,
                     palette,
                     cx.listener(|this, _, _, cx| {
@@ -245,10 +243,9 @@ impl CaelumApp {
             (
                 Tone::Warning,
                 Icon::ShieldAlert,
-                format!(
-                    "{}'s identity changed since you verified them. Verify them again, or \
-                     withdraw the verification to keep chatting unverified.",
-                    conversation.name
+                tr!(
+                    "chat-identity-changed-since-verified",
+                    name = conversation.name.as_str()
                 ),
                 self.identity_actions(peer, &conversation.name, own_verified, palette, cx),
             )
@@ -273,7 +270,7 @@ impl CaelumApp {
         cx: &Context<Self>,
     ) -> AnyElement {
         let input = &self.rooms.leave_reason;
-        text_field("leave-reason", "Reason", input, palette, window, cx).into_any_element()
+        text_field("leave-reason", t("reason"), input, palette, window, cx).into_any_element()
     }
 
     /// Who sent the conversation's invitation, and their server if it is not
@@ -541,7 +538,7 @@ impl CaelumApp {
         notice(
             Tone::Action,
             Icon::UserRound,
-            "Your server signed this device out.",
+            t("chat-server-signed-device-out"),
             vec![action.into_any_element()],
             palette,
         )
@@ -560,12 +557,12 @@ impl CaelumApp {
     ) -> AnyElement {
         let join = match visit.join_rule {
             Some(JoinRule::Invite) => None,
-            Some(JoinRule::Knock) => Some(t("visit-ask")),
+            Some(JoinRule::Knock) => Some(t("ask-to-join")),
             _ => Some(t("join")),
         };
         let text = match join {
             Some(_) => t("visit-reading"),
-            None => "You are reading this room without being in it. Only people invited can join.",
+            None => t("chat-reading-room-without-being"),
         };
         let asks = visit.join_rule == Some(JoinRule::Knock);
         let join = join.map(|label| {
@@ -674,7 +671,7 @@ impl CaelumApp {
                 div()
                     .id("messages")
                     .role(gpui::Role::List)
-                    .aria_label("Messages")
+                    .aria_label(t("part-messages"))
                     .size_full()
                     .child(
                         list(
@@ -849,7 +846,7 @@ impl CaelumApp {
                             Icon::X,
                             14.,
                             palette.muted_foreground,
-                            "Hide",
+                            t("hide"),
                             palette,
                             cx.listener(|this, _, _, cx| {
                                 this.messages.forget_unread();

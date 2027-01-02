@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use caelum_core::{Conversation, ConversationKind};
 
+use crate::i18n::t;
 use crate::magnifier::Loupe;
 use crate::zoom::px;
 use gpui::{
@@ -1405,7 +1406,7 @@ pub fn save_button(
     save: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> HoverFade<gpui_base::Button> {
     let id = ElementId::Name(id.into());
-    button(id, "Save", ButtonKind::Secondary, palette, save)
+    button(id, t("save"), ButtonKind::Secondary, palette, save)
         .min_w(px(FIELD_ACTION_WIDTH))
         .disabled(!changed)
 }
@@ -1639,7 +1640,7 @@ pub fn composer_field(
 ) -> impl IntoElement {
     let focused = state.read(cx).focus_handle(cx).is_focused(window);
     InputBase::new("composer")
-        .accessibility_label("Message")
+        .accessibility_label(t("write-message"))
         .focused(focused)
         .flex_1()
         .min_w_0()

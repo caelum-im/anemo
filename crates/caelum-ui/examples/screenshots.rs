@@ -1786,7 +1786,8 @@ fn main() -> anyhow::Result<()> {
     let out = PathBuf::from(args.next().unwrap_or_else(|| "screenshots".into()));
     std::fs::create_dir_all(&out)?;
     // `SHOTS=phone-chat,desktop-light` takes only those.
-    // `SYSTEM_EMOJIS=1` takes them with this computer's emoji font.
+    // `SYSTEM_EMOJIS=1` takes them with this computer's emoji font, and
+    // `LANGUAGE_CODE=de` in German.
     let only = std::env::var("SHOTS").ok();
     let wanted = |name: &str| {
         only.as_deref()
@@ -2104,6 +2105,10 @@ fn main() -> anyhow::Result<()> {
         if let Some((view, chat)) = opened {
             cx.update_window(window.into(), |_, window, cx| {
                 open_late(shot.security, &view, &chat, window, cx);
+                // The pages above go by their English names.
+                if let Ok(code) = std::env::var("LANGUAGE_CODE") {
+                    view.update(cx, |view, cx| view.demo_language(&code, cx));
+                }
             })?;
             cx.run_until_parked();
         }

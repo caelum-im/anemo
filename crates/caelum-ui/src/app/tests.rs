@@ -2697,7 +2697,7 @@ fn a_day_is_picked_in_the_calendar(cx: &mut TestAppContext) {
     draw(&mut cx);
     assert!(cx.debug_bounds("days-panel").is_none());
     let from = chat.read_with(&cx, |chat, _| chat.past.as_ref().map(|p| p.from_ms));
-    let from = local(from.expect("the messages from then on show")).unwrap();
+    let from = crate::times::local(from.expect("the messages from then on show")).unwrap();
     let yesterday = chrono::Local::now().date_naive().pred_opt().unwrap();
     assert_eq!(from.date_naive(), yesterday);
 }

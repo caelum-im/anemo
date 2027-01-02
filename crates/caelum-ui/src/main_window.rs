@@ -14,6 +14,7 @@ use gpui::{
     Subscription, Task, TaskExt as _, WindowBounds, WindowOptions, px, size,
 };
 
+use crate::i18n::{t, tr};
 use crate::state::ChatEvent;
 use crate::{
     ANSWER_ACTION, CaelumApp, ChatState, DECLINE_ACTION, GpuiNotifier, MARK_READ_ACTION,
@@ -266,17 +267,11 @@ fn window_closed(cx: &mut App, closed: gpui::WindowId) {
     {
         let mut told = Notification::new(
             caelum_core::ConversationId(String::new()),
-            format!("{} is still running", app_name()),
+            tr!("window-is-still-running", app = app_name()),
             None,
             match (running.state)().icon {
-                true => {
-                    "Messages keep arriving. Its icon opens the window again, and quits. The \
-                     settings change this."
-                }
-                false => {
-                    "Messages keep arriving. Start it again to open its window. The account \
-                     menu quits, and the settings change this."
-                }
+                true => t("window-messages-keep-arriving-icon"),
+                false => t("window-messages-keep-arriving-start"),
             },
             false,
         );

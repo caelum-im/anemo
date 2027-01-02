@@ -95,7 +95,7 @@ impl CaelumApp {
                             gpui::transparent_black()
                         },
                     )
-                    .accessibility_label(format!("{}: details", conversation.name))
+                    .accessibility_label(tr!("header-details", name = conversation.name.as_str()))
                     .flex()
                     .items_center()
                     .justify_start()
@@ -195,7 +195,7 @@ impl CaelumApp {
                     Icon::CalendarDays,
                     18.,
                     palette.muted_foreground,
-                    t("header-go-to-day"),
+                    t("go-to-day"),
                     palette,
                     cx.listener(|this, _, window, cx| match this.open.panel {
                         Some(Panel::Days) => {
@@ -241,7 +241,7 @@ impl CaelumApp {
                         Icon::EllipsisVertical,
                         18.,
                         palette.muted_foreground,
-                        t("header-more"),
+                        t("more"),
                         palette,
                         cx.listener(move |this, _, _, cx| {
                             this.toggle_menu(MenuKind::Room, anchor.bounds(), cx)

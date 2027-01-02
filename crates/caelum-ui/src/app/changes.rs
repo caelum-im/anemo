@@ -13,6 +13,7 @@ use gpui::{
 };
 
 use super::{CaelumApp, day, format_time, message_order};
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::selectable_in_order;
@@ -105,7 +106,7 @@ fn summary(run: &[Message]) -> String {
             .filter(|(_, other)| other == outcome)
             .map(|(member, _)| *member)
             .collect();
-        parts.push(format!("{} {}", names(&who), outcome.words(&who)));
+        parts.extend(outcome.told(&who));
     }
     let room: Vec<&Message> = changes()
         .filter(|(_, change)| change.what == ChangeKind::Room)
@@ -114,7 +115,7 @@ fn summary(run: &[Message]) -> String {
     match room.as_slice() {
         [] => {}
         [one] => parts.push(one.body.clone()),
-        several => parts.push(format!("{} changes to the room", several.len())),
+        several => parts.push(tr!("changes-room", count = several.len())),
     }
     // Others, as of how long messages stay: the last is what goes now.
     let other = run.iter().rev().find(|message| message.change.is_none());
@@ -151,58 +152,75 @@ impl Outcome {
     }
 
     /// What `who` did, or was done to them.
-    fn words(self, who: &[&ChangedMember]) -> String {
-        let were = match who {
-            [one] if !one.own => "was",
-            _ => "were",
-        };
-        let their = match who {
-            [one] if one.own => "your",
-            _ => "their",
-        };
-        match self {
-            Self::CameAndWent => "joined and left".to_owned(),
-            Self::WentAndCame => "left and came back".to_owned(),
-            Self::Once(what) => match what {
-                ChangeKind::Joined => "joined".to_owned(),
-                ChangeKind::Left => "left".to_owned(),
-                ChangeKind::Invited => format!("{were} invited"),
-                ChangeKind::Declined => format!("declined {their} invitation"),
-                ChangeKind::Uninvited => format!("{were} invited no longer"),
-                ChangeKind::Removed => format!("{were} removed"),
-                ChangeKind::Banned => format!("{were} banned"),
-                ChangeKind::Unbanned => format!("{were} unbanned"),
-                ChangeKind::Asked => "asked to join".to_owned(),
-                ChangeKind::NotLetIn => format!("{were} not let in"),
-                ChangeKind::Profile => format!("changed {their} name or picture"),
-                // About nobody.
-                ChangeKind::Created | ChangeKind::Room => String::new(),
-            },
+    fn told(self, who: &[&ChangedMember]) -> Option<String> {
+        if matches!(who, [one] if one.own) {
+            return self.told_to_you().map(str::to_owned);
         }
+        let (count, who) = (who.len(), names(who));
+        Some(match self {
+            Self::CameAndWent => tr!("changes-came-and-went", who = who, count = count),
+            Self::WentAndCame => tr!("changes-went-and-came", who = who, count = count),
+            Self::Once(what) => match what {
+                ChangeKind::Joined => tr!("changes-joined", who = who, count = count),
+                ChangeKind::Left => tr!("changes-left", who = who, count = count),
+                ChangeKind::Invited => tr!("changes-invited", who = who, count = count),
+                ChangeKind::Declined => tr!("changes-declined", who = who, count = count),
+                ChangeKind::Uninvited => tr!("changes-uninvited", who = who, count = count),
+                ChangeKind::Removed => tr!("changes-removed", who = who, count = count),
+                ChangeKind::Banned => tr!("changes-banned", who = who, count = count),
+                ChangeKind::Unbanned => tr!("changes-unbanned", who = who, count = count),
+                ChangeKind::Asked => tr!("changes-asked", who = who, count = count),
+                ChangeKind::NotLetIn => tr!("changes-not-let-in", who = who, count = count),
+                ChangeKind::Profile => tr!("changes-profile", who = who, count = count),
+                // About nobody.
+                ChangeKind::Created | ChangeKind::Room => return None,
+            },
+        })
+    }
+
+    /// The same where it is only the user: many languages have other forms
+    /// for that.
+    fn told_to_you(self) -> Option<&'static str> {
+        Some(match self {
+            Self::CameAndWent => t("changes-you-came-and-went"),
+            Self::WentAndCame => t("changes-you-went-and-came"),
+            Self::Once(what) => match what {
+                ChangeKind::Joined => t("changes-you-joined"),
+                ChangeKind::Left => t("changes-you-left"),
+                ChangeKind::Invited => t("changes-you-invited"),
+                ChangeKind::Declined => t("changes-you-declined"),
+                ChangeKind::Uninvited => t("changes-you-uninvited"),
+                ChangeKind::Removed => t("changes-you-removed"),
+                ChangeKind::Banned => t("changes-you-banned"),
+                ChangeKind::Unbanned => t("changes-you-unbanned"),
+                ChangeKind::Asked => t("changes-you-asked"),
+                ChangeKind::NotLetIn => t("changes-you-not-let-in"),
+                ChangeKind::Profile => t("changes-you-profile"),
+                ChangeKind::Created | ChangeKind::Room => return None,
+            },
+        })
     }
 }
 
 /// "You, Ann and 3 others".
 fn names(who: &[&ChangedMember]) -> String {
     let own = who.iter().any(|member| member.own);
-    let mut names: Vec<&str> = own.then_some("You").into_iter().collect();
+    let mut names: Vec<&str> = own.then_some(t("you")).into_iter().collect();
     names.extend(who.iter().filter(|m| !m.own).map(|m| m.name.as_str()));
-    let named = match names.len() {
-        n if n <= NAMED => n,
-        _ => NAMED - 1,
-    };
-    let rest = match names.len() - named {
-        0 => names[named - 1].to_owned(),
-        others => format!("{others} others"),
-    };
-    let before = &names[..if named == names.len() {
-        named - 1
-    } else {
-        named
-    }];
-    match before {
-        [] => rest,
-        _ => format!("{} and {rest}", before.join(", ")),
+    match names.as_slice() {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [before @ .., last] if names.len() <= NAMED => {
+            tr!("names-and", names = before.join(", "), last = *last)
+        }
+        names => {
+            let (named, others) = names.split_at(NAMED - 1);
+            tr!(
+                "names-others",
+                names = named.join(", "),
+                count = others.len()
+            )
+        }
     }
 }
 

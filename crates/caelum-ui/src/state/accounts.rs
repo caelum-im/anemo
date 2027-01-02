@@ -12,6 +12,7 @@ use gpui::Context;
 use super::{
     Account, ChatEvent, ChatState, Connection, LOST_FOR_LONG, ListFilter, Lost, prefs::Kept,
 };
+use crate::i18n::{t, tr};
 
 impl ChatState {
     /// Starts signing in a new account. Progress arrives as `ChatEvent`s.
@@ -124,14 +125,14 @@ impl ChatState {
         let names = |accounts: Vec<&str>| accounts.join(", ");
         if !restored.accounts.is_empty() {
             let users = restored.accounts.iter().map(|a| a.user_id.as_str());
-            said.push(format!("Restored {}.", names(users.collect())));
+            said.push(tr!("backup-restored", names = names(users.collect())));
         }
         if !restored.skipped.is_empty() {
             let users = restored.skipped.iter().map(String::as_str);
-            said.push(format!("Already signed in: {}.", names(users.collect())));
+            said.push(tr!("backup-already-signed", names = names(users.collect())));
         }
         if said.is_empty() {
-            said.push("There are no accounts in that backup.".into());
+            said.push(t("backup-no-accounts-backup").into());
         }
         let opened = restored.accounts.first().map(|a| a.id.clone());
         for account in restored.accounts {

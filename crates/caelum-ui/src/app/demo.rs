@@ -18,6 +18,13 @@ impl CaelumApp {
             .update(cx, |chat, cx| chat.demo_previews(&image, cx));
     }
 
+    /// Shows the interface in the language with this code.
+    pub fn demo_language(&mut self, code: &str, cx: &mut Context<Self>) {
+        let language = crate::i18n::Language::from_code(code);
+        self.chat
+            .update(cx, |chat, cx| chat.set_language(language, cx));
+    }
+
     /// Shows what each thing in the design review room takes.
     pub fn demo_permissions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.chat.update(cx, |chat, cx| {

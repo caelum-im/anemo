@@ -17,6 +17,7 @@ use caelum_core::{
 use gpui::Task;
 
 use super::Device;
+use crate::i18n::{t, tr};
 use crate::images::Picture;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -399,13 +400,13 @@ impl Account {
     /// How the account is connected, in a few words.
     pub fn connection_line(&self) -> String {
         match &self.connection {
-            Connection::Connecting if self.status.is_empty() => "Connecting…".to_owned(),
+            Connection::Connecting if self.status.is_empty() => t("connecting").to_owned(),
             Connection::Online if self.status.is_empty() => {
                 crate::i18n::t("presence-online").to_owned()
             }
             Connection::Connecting | Connection::Online => self.status.clone(),
-            Connection::Offline(reason) if reason.is_empty() => "Offline".to_owned(),
-            Connection::Offline(reason) => format!("Offline: {reason}"),
+            Connection::Offline(reason) if reason.is_empty() => t("presence-offline").to_owned(),
+            Connection::Offline(reason) => tr!("app-offline", reason = reason),
         }
     }
 

@@ -16,6 +16,7 @@ use gpui_base::input::InputState;
 
 use super::setup::{new_field, on_enter};
 use super::{CaelumApp, choice_chip};
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::ime::Field;
 use crate::layout::chip_row;
@@ -121,16 +122,16 @@ impl CaelumApp {
     fn pick_pack_picture(&mut self, cx: &mut Context<Self>) {
         let pack = self.edited_pack().map(|pack| pack.id.clone());
         let name = self.new_pack_name(cx);
-        self.pick_for_pack("Add", cx, move |this, path, cx| {
+        self.pick_for_pack(t("add"), cx, move |this, path, cx| {
             this.chat.update(cx, |chat, cx| {
                 match (pack, name) {
                     (Some(pack), _) => {
                         chat.change_pack(pack, PackChange::AddPictures(vec![path]));
-                        chat.set_notice("Adding the picture…".into(), cx);
+                        chat.set_notice(t("pack-adding-picture").into(), cx);
                     }
                     (None, Some(name)) => {
                         chat.create_pack(name, vec![path]);
-                        chat.set_notice("Making the pack…".into(), cx);
+                        chat.set_notice(t("pack-making-pack").into(), cx);
                     }
                     (None, None) => {}
                 };
@@ -151,10 +152,10 @@ impl CaelumApp {
         let Some(pack) = self.edited_pack().map(|pack| pack.id.clone()) else {
             return;
         };
-        self.pick_for_pack("Use as picture", cx, move |this, path, cx| {
+        self.pick_for_pack(t("use-picture"), cx, move |this, path, cx| {
             this.chat.update(cx, |chat, cx| {
                 chat.change_pack(pack, PackChange::SetAvatar(Some(path)));
-                chat.set_notice("Changing the picture…".into(), cx);
+                chat.set_notice(t("pack-changing-picture").into(), cx);
             });
         });
     }
@@ -181,7 +182,7 @@ impl CaelumApp {
                     Ok(None) => return,
                     Err(e) => {
                         return this.chat.update(cx, |chat, cx| {
-                            chat.error = Some(format!("Could not open the file: {e:#}"));
+                            chat.error = Some(tr!("could-not-open-file", error = format!("{e:#}")));
                             cx.notify();
                         });
                     }
@@ -247,7 +248,7 @@ impl CaelumApp {
                 Icon::Check,
                 16.,
                 palette.primary,
-                "Save name",
+                t("pack-save-name"),
                 palette,
                 cx.listener(|this, _, _, cx| this.name_pack(cx)),
             )
@@ -263,7 +264,7 @@ impl CaelumApp {
                     Icon::ArrowLeft,
                     18.,
                     palette.muted_foreground,
-                    "Back",
+                    t("back"),
                     palette,
                     cx.listener(|this, _, _, cx| this.close_pack_editor(cx)),
                 )
@@ -276,9 +277,9 @@ impl CaelumApp {
                     .t_name()
                     .text_color(palette.foreground)
                     .child(if pack.is_some() {
-                        "Change pack"
+                        t("change-pack")
                     } else {
-                        "New pack"
+                        t("new-pack")
                     }),
             )
             .child(
@@ -287,7 +288,7 @@ impl CaelumApp {
                     Icon::X,
                     16.,
                     palette.muted_foreground,
-                    "Close",
+                    t("close"),
                     palette,
                     cx.listener(|this, _, _, cx| {
                         this.open.emoji = None;
@@ -298,10 +299,10 @@ impl CaelumApp {
                 .rounded(px(10.)),
             );
         let hint = (pack.is_none()).then(|| {
-            div().t_small().text_color(palette.muted_foreground).child(
-                "Name the pack, then pick the first picture for it. You can add more after. \
-                     Everyone in this room can use them.",
-            )
+            div()
+                .t_small()
+                .text_color(palette.muted_foreground)
+                .child(t("pack-name-pack-pick-first"))
         });
         let pictures = pack.into_iter().flat_map(|pack| {
             pack.images
@@ -312,9 +313,9 @@ impl CaelumApp {
         let add = button(
             "pack-add",
             if pack.is_some() {
-                "Add a picture"
+                t("add-picture")
             } else {
-                "Pick a picture"
+                t("pack-pick-picture")
             },
             ButtonKind::Outline,
             palette,
@@ -328,7 +329,7 @@ impl CaelumApp {
                 d.child(
                     button(
                         "pack-remove",
-                        "Remove pack",
+                        t("pack-remove-pack"),
                         ButtonKind::Outline,
                         palette,
                         cx.listener(|this, _, _, cx| {
@@ -351,7 +352,7 @@ impl CaelumApp {
                     div()
                         .t_small()
                         .text_color(palette.foreground)
-                        .child(format!("Remove “{}” and its pictures?", pack.name)),
+                        .child(tr!("pack-remove-pictures", name = pack.name.as_str())),
                 )
                 .child(
                     div()
@@ -360,7 +361,7 @@ impl CaelumApp {
                         .child(
                             button(
                                 "pack-keep",
-                                "Keep",
+                                t("pack-keep"),
                                 ButtonKind::Secondary,
                                 palette,
                                 cx.listener(|this, _, _, cx| {
@@ -375,7 +376,7 @@ impl CaelumApp {
                         .child(
                             button(
                                 "pack-remove-confirm",
-                                "Remove",
+                                t("remove"),
                                 ButtonKind::Danger,
                                 palette,
                                 cx.listener(|this, _, _, cx| {
@@ -399,7 +400,7 @@ impl CaelumApp {
             .child(head)
             .child(text_field_with(
                 "pack-name",
-                "Name",
+                t("name"),
                 &editor.name,
                 save,
                 false,
@@ -449,9 +450,9 @@ impl CaelumApp {
                 button(
                     "pack-avatar",
                     if pack.own_avatar {
-                        "Change picture"
+                        t("change-picture")
                     } else {
-                        "Set picture"
+                        t("pack-set-picture")
                     },
                     ButtonKind::Outline,
                     palette,
@@ -463,7 +464,7 @@ impl CaelumApp {
                 d.child(
                     button(
                         "pack-avatar-remove",
-                        "Remove picture",
+                        t("pack-remove-picture"),
                         ButtonKind::Outline,
                         palette,
                         cx.listener(|this, _, _, cx| {
@@ -475,9 +476,9 @@ impl CaelumApp {
             });
         let usage = pack.usage;
         let uses = [
-            (PackUsage::Both, "Emoji and stickers"),
-            (PackUsage::Emoji, "Emoji"),
-            (PackUsage::Stickers, "Stickers"),
+            (PackUsage::Both, t("pack-emoji-stickers")),
+            (PackUsage::Emoji, t("emoji")),
+            (PackUsage::Stickers, t("stickers")),
         ];
         let uses = chip_row().children(uses.into_iter().enumerate().map(|(ix, (to, label))| {
             choice_chip(
@@ -543,7 +544,7 @@ impl CaelumApp {
                 Icon::Check,
                 16.,
                 palette.primary,
-                "Save name",
+                t("pack-save-name"),
                 palette,
                 cx.listener(|this, _, _, cx| this.rename_picture(cx)),
             )
@@ -551,7 +552,7 @@ impl CaelumApp {
             return row
                 .child(div().flex_1().min_w_0().child(bare_text_field(
                     "picture-name",
-                    "Name of the picture",
+                    t("pack-name-picture"),
                     field,
                     Some(save),
                     false,
@@ -562,7 +563,7 @@ impl CaelumApp {
                 .into_any_element();
         }
         let (rename, remove) = (image.shortcode.clone(), image.shortcode.clone());
-        let (rename_id, glyph, label) = small("picture-rename", Icon::Pencil, "Rename");
+        let (rename_id, glyph, label) = small("picture-rename", Icon::Pencil, t("rename"));
         let row = row
             .child(
                 div()
@@ -584,7 +585,7 @@ impl CaelumApp {
                     this.start_renaming_picture(rename.clone(), window, cx)
                 }),
             ));
-        let (remove_id, glyph, label) = small("picture-remove", Icon::Trash2, "Remove");
+        let (remove_id, glyph, label) = small("picture-remove", Icon::Trash2, t("remove"));
         row.child(icon_button_in(
             remove_id,
             glyph,

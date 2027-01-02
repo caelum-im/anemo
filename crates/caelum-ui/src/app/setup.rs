@@ -15,6 +15,8 @@ use super::messages::MessageList;
 use super::overlays::Switcher;
 use super::{CaelumApp, Detail, ENTER_SENDS, media, rooms};
 use crate::about::AboutPanel;
+use crate::hints::{Hint, hint};
+use crate::i18n::t;
 use crate::ime::Field;
 use crate::login::LoginView;
 use crate::security::SecurityPanel;
@@ -54,21 +56,33 @@ impl Fields {
         let mut field = |placeholder: &'static str, kind: Field| {
             new_field(placeholder, kind, hooks, window, cx)
         };
-        Self {
+        let fields = Self {
             join: field("#room:example.org", Field::Address),
             contact: field(super::add::PERSON_HINT, Field::Address),
             create_name: field("Book club", Field::Prose),
             create_invite: field(super::add::PERSON_HINT, Field::Address),
-            folder_name: field(crate::i18n::t("folder-name-hint"), Field::Prose),
+            folder_name: field("", Field::Prose),
             rename: field("", Field::Prose),
-            topic: field("What it is about", Field::Prose),
+            topic: field("", Field::Prose),
             invite: field(super::add::PERSON_HINT, Field::Address),
-            search: field(crate::i18n::t("search-hint"), Field::Prose),
-            search_all: field(crate::i18n::t("search-hint"), Field::Prose),
-            list_filter: field(crate::i18n::t("list-find"), Field::Prose),
-            member_filter: field(crate::i18n::t("members-find"), Field::Prose),
+            search: field("", Field::Prose),
+            search_all: field("", Field::Prose),
+            list_filter: field("", Field::Prose),
+            member_filter: field("", Field::Prose),
             member_filter_of: None,
+        };
+        let hints: [Hint; 6] = [
+            (&fields.folder_name, || t("folder-name-hint")),
+            (&fields.topic, || t("what-it-is-about")),
+            (&fields.search, || t("search-hint")),
+            (&fields.search_all, || t("search-hint")),
+            (&fields.list_filter, || t("list-find")),
+            (&fields.member_filter, || t("members-find")),
+        ];
+        for (field, text) in hints {
+            hint(field, text, window, cx);
         }
+        fields
     }
 
     fn subscriptions(&self, window: &mut Window, cx: &mut Context<CaelumApp>) -> Vec<Subscription> {
@@ -179,7 +193,7 @@ impl CaelumApp {
             TextareaState::new(window, cx)
                 .auto_grow(1, 6)
                 .submit_on_enter(ENTER_SENDS)
-                .placeholder("Message")
+                .placeholder(t("write-message"))
         });
         hooks.bind_input(&composer, Field::Prose, window, cx);
 
@@ -577,6 +591,7 @@ impl CaelumApp {
             // Each conversation and thread keeps its own unsent text.
             cx.observe_in(chat, window, |this, _, window, cx| {
                 this.quiet_for_call(cx);
+                crate::hints::follow_language(window, cx);
                 this.follow_composer(window, cx);
                 this.follow_member_filter(window, cx);
                 this.hint_composer(window, cx);

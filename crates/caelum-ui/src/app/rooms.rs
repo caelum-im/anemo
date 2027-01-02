@@ -4,11 +4,12 @@
 //! Managing a Matrix room from its details: how the user files it
 //! (favourite, low priority, marked unread, in a folder), its pinned
 //! messages, what moderators do to members, its addresses, who may join
-//! and read it, encryption and upgrades. Also the banners a replaced room
-//! and pinned messages put over the timeline, and the report dialog.
+//! and read it, encryption and upgrades. Also the banners that a replaced
+//! room and a list of people put over the timeline, and the report dialog.
 
 use crate::dialog::dialog;
-use crate::i18n::t;
+use crate::hints::{Hint, hint};
+use crate::i18n::{t, tr};
 use crate::layout::{Edge as _, chip_row, reach, word_chip_row};
 use crate::zoom::px;
 use caelum_core::{
@@ -124,21 +125,37 @@ impl RoomUi {
         let new = |placeholder: &'static str, window: &mut Window, cx: &mut Context<CaelumApp>| {
             cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
         };
-        let reason = new("Reason (optional)", window, cx);
+        let reason = new("", window, cx);
         let level = new("", window, cx);
-        let alias = new("#name:server, or just a name", window, cx);
+        let alias = new("", window, cx);
         let policy_server = new("policy.example.org", window, cx);
         let rule_entity = new("@spammer:example.org", window, cx);
-        let rule_reason = new("Optional", window, cx);
-        let why_reason = new("What is wrong", window, cx);
-        let invite_reason = new("Optional", window, cx);
-        let leave_reason = new("Optional", window, cx);
-        let join_reason = new("Optional", window, cx);
-        let space_name = new("Name", window, cx);
-        let space_topic = new("What it is about", window, cx);
+        let rule_reason = new("", window, cx);
+        let why_reason = new("", window, cx);
+        let invite_reason = new("", window, cx);
+        let leave_reason = new("", window, cx);
+        let join_reason = new("", window, cx);
+        let space_name = new("", window, cx);
+        let space_topic = new("", window, cx);
         let space_invite = new("@friend:example.org", window, cx);
-        let directory_query = new("Search rooms", window, cx);
-        let directory_server = new("Your server", window, cx);
+        let directory_query = new("", window, cx);
+        let directory_server = new("", window, cx);
+        let hints: [Hint; 11] = [
+            (&reason, || t("reason-optional")),
+            (&alias, || t("rooms-alias")),
+            (&rule_reason, || t("optional")),
+            (&why_reason, || t("rooms-what-is-wrong")),
+            (&invite_reason, || t("optional")),
+            (&leave_reason, || t("optional")),
+            (&join_reason, || t("optional")),
+            (&space_name, || t("name")),
+            (&space_topic, || t("what-it-is-about")),
+            (&directory_query, || t("rooms-search-rooms")),
+            (&directory_server, || t("rooms-server")),
+        ];
+        for (field, text) in hints {
+            hint(field, text, window, cx);
+        }
         for input in [
             &reason,
             &rule_reason,
@@ -320,7 +337,7 @@ impl CaelumApp {
     ) -> Option<AnyElement> {
         address.read(cx).value().contains(':').then(|| {
             let input = &self.rooms.invite_reason;
-            text_field("invite-reason", "Reason", input, palette, window, cx).into_any_element()
+            text_field("invite-reason", t("reason"), input, palette, window, cx).into_any_element()
         })
     }
 
@@ -425,7 +442,7 @@ impl CaelumApp {
                         .py_1()
                         .t_meta()
                         .text_color(palette.muted_foreground)
-                        .child("People found"),
+                        .child(t("rooms-people-found")),
                 )
                 .children(rows)
                 .into_any_element(),
@@ -464,8 +481,8 @@ impl CaelumApp {
 
     pub(super) fn ask_why(&mut self, why: Why, window: &mut Window, cx: &mut Context<Self>) {
         let hint = match why {
-            Why::Report(..) => "What is wrong",
-            Why::Delete { .. } | Why::Join(_) => "Optional",
+            Why::Report(..) => t("rooms-what-is-wrong"),
+            Why::Delete { .. } | Why::Join(_) => t("optional"),
         };
         self.rooms.why = Some(why);
         self.rooms.why_reason.update(cx, |input, cx| {
@@ -570,7 +587,7 @@ impl CaelumApp {
             toggle(
                 "info-favourite".into(),
                 Icon::Star,
-                "Favorite".into(),
+                t("rooms-favorite").into(),
                 favourite,
             )
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -587,7 +604,7 @@ impl CaelumApp {
             toggle(
                 "info-low".into(),
                 Icon::ChevronsDown,
-                "Low priority".into(),
+                t("list-low-priority").into(),
                 low,
             )
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -602,7 +619,7 @@ impl CaelumApp {
             toggle(
                 "info-unread".into(),
                 Icon::CircleDot,
-                "Marked unread".into(),
+                t("rooms-marked-unread").into(),
                 marked,
             )
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -724,7 +741,7 @@ impl CaelumApp {
                                 Icon::PinOff,
                                 15.,
                                 palette.muted_foreground,
-                                "Unpin",
+                                t("unpin"),
                                 palette,
                                 cx.listener(move |this, _, _, cx| {
                                     let event_id = event_id.clone();
@@ -743,19 +760,19 @@ impl CaelumApp {
             );
         }
         if missing > 0 {
-            list = list.child(div().t_meta().text_color(palette.muted_foreground).child(
-                match missing {
-                    1 => "1 more is loading or cannot be shown.".to_owned(),
-                    n => format!("{n} more are loading or cannot be shown."),
-                },
-            ));
+            list = list.child(
+                div()
+                    .t_meta()
+                    .text_color(palette.muted_foreground)
+                    .child(tr!("pinned-missing", count = missing)),
+            );
         }
         if total > PINNED_SHOWN && !self.open.all_pinned {
             list = list.child(
                 word_chip_row().pt_1().child(
                     action_chip(
                         "info-all-pinned".into(),
-                        "Show all",
+                        t("rooms-show"),
                         Some(icon(Icon::ChevronDown, 14., palette.foreground)),
                         palette,
                     )
@@ -791,7 +808,7 @@ impl CaelumApp {
 
     /// Lets the user pick a picture for a room or a space.
     pub(super) fn pick_picture_of(&mut self, target: ConversationId, cx: &mut Context<Self>) {
-        let picked = crate::pick_file(&self.hooks, "Use as picture", cx);
+        let picked = crate::pick_file(&self.hooks, t("use-picture"), cx);
         cx.spawn(async move |this, cx| {
             let path = match picked.await {
                 Ok(Some(path)) => path,
@@ -799,7 +816,8 @@ impl CaelumApp {
                 Err(e) => {
                     let _ = this.update(cx, |this, cx| {
                         this.chat.update(cx, |chat, cx| {
-                            chat.error = Some(format!("Could not open the picture: {e:#}"));
+                            chat.error =
+                                Some(tr!("could-not-open-picture", error = format!("{e:#}")));
                             cx.notify();
                         })
                     });
@@ -857,15 +875,18 @@ impl CaelumApp {
             .bg(palette.muted)
             .child(text_field(
                 "member-level",
-                "Level",
+                t("rooms-level"),
                 &self.rooms.level,
                 palette,
                 window,
                 cx,
             ))
-            .child(div().t_meta().text_color(palette.muted_foreground).child(
-                "A whole number, up to your own level. Moderators usually have 50, admins 100.",
-            ))
+            .child(
+                div()
+                    .t_meta()
+                    .text_color(palette.muted_foreground)
+                    .child(t("rooms-whole-number-up-own")),
+            )
             .child(
                 div()
                     .flex()
@@ -873,7 +894,7 @@ impl CaelumApp {
                     .child(
                         button(
                             "member-level-cancel",
-                            "Cancel",
+                            t("cancel"),
                             ButtonKind::Outline,
                             palette,
                             cx.listener(|this, _, _, cx| {
@@ -886,7 +907,7 @@ impl CaelumApp {
                     .child(
                         button(
                             "member-level-set",
-                            "Set level",
+                            t("rooms-set-level"),
                             ButtonKind::Primary,
                             palette,
                             cx.listener(|this, _, _, cx| this.set_member_level(cx)),
@@ -931,13 +952,13 @@ impl CaelumApp {
         if let Some(confirm) = confirming {
             let (question, label, ban) = match &confirm {
                 Confirm::Ban { name, .. } => (
-                    format!("Ban {name}? They are removed and cannot join again until unbanned."),
-                    "Ban",
+                    tr!("rooms-ban-removed-cannot-join", name = name),
+                    t("ban"),
                     true,
                 ),
                 Confirm::Kick { name, .. } => (
-                    format!("Remove {name}? They can join again."),
-                    "Remove",
+                    tr!("rooms-remove-join-again", name = name),
+                    t("remove"),
                     false,
                 ),
                 _ => unreachable!(),
@@ -957,7 +978,7 @@ impl CaelumApp {
                 )
                 .child(text_field(
                     "member-reason",
-                    "Reason",
+                    t("reason"),
                     &self.rooms.reason,
                     palette,
                     window,
@@ -970,7 +991,7 @@ impl CaelumApp {
                         .child(
                             button(
                                 "member-confirm-cancel",
-                                "Cancel",
+                                t("cancel"),
                                 ButtonKind::Outline,
                                 palette,
                                 cx.listener(|this, _, _, cx| {
@@ -1024,7 +1045,7 @@ impl CaelumApp {
         }
         // Why they ask to join, or were banned.
         actions = actions.children(member.reason.clone().map(|reason| {
-            selectable("member-given-reason", format!("Reason: {reason}"))
+            selectable("member-given-reason", tr!("rooms-reason", reason = reason))
                 .w_full()
                 .px_2()
                 .t_small()
@@ -1043,7 +1064,7 @@ impl CaelumApp {
                 actions = actions.child(
                     action_chip(
                         format!("member-let-in-{user}"),
-                        "Let in",
+                        t("rooms-let"),
                         Some(icon(Icon::UserPlus, 14., palette.foreground)),
                         palette,
                     )
@@ -1063,7 +1084,7 @@ impl CaelumApp {
                 actions = actions.child(
                     action_chip(
                         format!("member-decline-{user}"),
-                        "Decline",
+                        t("decline"),
                         Some(icon(Icon::UserMinus, 14., palette.destructive)),
                         palette,
                     )
@@ -1085,7 +1106,7 @@ impl CaelumApp {
                         .px_2()
                         .t_small()
                         .text_color(palette.muted_foreground)
-                        .child("A member with the right to invite can let them in."),
+                        .child(t("rooms-member-right-invite-let")),
                 );
             }
             let earlier = settings
@@ -1106,7 +1127,7 @@ impl CaelumApp {
                 actions = actions.child(
                     action_chip(
                         format!("member-unban-{user}"),
-                        "Unban",
+                        t("rooms-unban"),
                         Some(icon(Icon::Ban, 14., palette.foreground)),
                         palette,
                     )
@@ -1127,7 +1148,7 @@ impl CaelumApp {
             actions = actions.child(
                 action_chip(
                     format!("member-message-{id}"),
-                    "Message",
+                    t("message-them"),
                     Some(icon(Icon::MessageCircle, 14., palette.foreground)),
                     palette,
                 )
@@ -1146,7 +1167,7 @@ impl CaelumApp {
             actions = actions.child(
                 action_chip(
                     format!("member-picture-{}", member.id),
-                    "Show picture",
+                    t("show-picture"),
                     Some(icon(Icon::Image, 14., palette.foreground)),
                     palette,
                 )
@@ -1160,7 +1181,7 @@ impl CaelumApp {
             actions = actions.child(
                 action_chip(
                     format!("member-link-{}", member.id),
-                    "Copy link",
+                    t("copy-link"),
                     Some(icon(Icon::Link, 14., palette.foreground)),
                     palette,
                 )
@@ -1195,7 +1216,7 @@ impl CaelumApp {
             actions = actions.child(
                 action_chip(
                     format!("member-report-{id}"),
-                    "Report",
+                    t("report"),
                     Some(icon(Icon::Flag, 14., palette.foreground)),
                     palette,
                 )
@@ -1208,9 +1229,9 @@ impl CaelumApp {
             // The usual roles, each the user may give.
             if member.power != OWNER_POWER && settings.can_change_power_of(member.power, own) {
                 for (level, label) in [
-                    (100, "Make admin"),
-                    (50, "Make moderator"),
-                    (0, "Make member"),
+                    (100, t("rooms-make-admin")),
+                    (50, t("rooms-make-moderator")),
+                    (0, t("rooms-make-member")),
                 ] {
                     if member.power == level
                         || level > settings.own_power
@@ -1243,7 +1264,7 @@ impl CaelumApp {
                     actions = actions.child(
                         action_chip(
                             format!("member-level-{user}"),
-                            "Other level",
+                            t("rooms-other-level"),
                             Some(icon(Icon::UserCog, 14., palette.foreground)),
                             palette,
                         )
@@ -1265,7 +1286,7 @@ impl CaelumApp {
                 actions = actions.child(
                     action_chip(
                         format!("member-kick-{user}"),
-                        "Remove",
+                        t("remove"),
                         Some(icon(Icon::UserMinus, 14., palette.destructive)),
                         palette,
                     )
@@ -1284,7 +1305,7 @@ impl CaelumApp {
                 actions = actions.child(
                     action_chip(
                         format!("member-ban-{user}"),
-                        "Ban",
+                        t("ban"),
                         Some(icon(Icon::Ban, 14., palette.destructive)),
                         palette,
                     )
@@ -1321,9 +1342,9 @@ impl CaelumApp {
             .iter()
             .find(|(user, _)| *user == member.id)
             .map_or(NotifyLevel::Default, |(_, level)| *level);
-        let choices = [(NotifyLevel::Default, "As for others")]
+        let choices = [(NotifyLevel::Default, t("rooms-as-for-others"))]
             .into_iter()
-            .chain(crate::settings::PERSON_LEVELS)
+            .chain(crate::settings::person_levels())
             .map(|(level, name)| {
                 let user = member.id.clone();
                 choice_chip(
@@ -1354,7 +1375,7 @@ impl CaelumApp {
                     div()
                         .t_small()
                         .text_color(palette.muted_foreground)
-                        .child("Notifications of their messages, in rooms on the default level"),
+                        .child(t("rooms-notifications-messages-rooms-default")),
                 )
                 .child(chip_row().children(choices)),
         )
@@ -1374,8 +1395,8 @@ impl CaelumApp {
         let mut banners = Vec::new();
         if let Some((_, reason)) = &settings.successor {
             let text = match reason.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
-                Some(reason) => format!("This room was replaced by a new one: {reason}"),
-                None => "This room was replaced by a new one. New messages go there.".to_owned(),
+                Some(reason) => tr!("rooms-room-replaced-new", reason = reason),
+                None => t("rooms-room-replaced-new-new").to_owned(),
             };
             banners.push(
                 notice(
@@ -1385,7 +1406,7 @@ impl CaelumApp {
                     vec![
                         button(
                             "go-successor",
-                            "Go to the new room",
+                            t("rooms-go-new-room"),
                             ButtonKind::Primary,
                             palette,
                             cx.listener(|this, _, _, cx| {
@@ -1407,7 +1428,7 @@ impl CaelumApp {
         if let Some((list, follows)) = list {
             let rules = button(
                 "list-rules",
-                "See its rules",
+                t("rooms-see-rules"),
                 ButtonKind::Secondary,
                 palette,
                 cx.listener(|this, _, window, cx| {
@@ -1417,7 +1438,7 @@ impl CaelumApp {
             );
             let follow = button(
                 "follow-list",
-                "Follow it",
+                t("rooms-follow"),
                 ButtonKind::Secondary,
                 palette,
                 cx.listener(move |this, _, _, cx| {
@@ -1433,11 +1454,9 @@ impl CaelumApp {
                     Tone::Info,
                     Icon::ShieldAlert,
                     if follows {
-                        "This room is a list of people, servers and rooms to keep away from. You \
-                         follow it."
+                        t("rooms-room-list-people-servers")
                     } else {
-                        "This room is a list of people, servers and rooms to keep away from. \
-                         Follow it to not see them."
+                        t("rooms-room-list-people-servers-rooms")
                     },
                     std::iter::once(rules.into_any_element())
                         .chain((!follows).then(|| follow.into_any_element()))
@@ -1461,29 +1480,25 @@ impl CaelumApp {
         let (title, text, action, kind) = match self.rooms.why.as_ref()? {
             Why::Report(target, what) => (
                 match target {
-                    ReportTarget::Message { .. } => "Report message".to_owned(),
-                    ReportTarget::Room(_) | ReportTarget::User(_) => format!("Report {what}"),
+                    ReportTarget::Message { .. } => t("rooms-report-message").to_owned(),
+                    ReportTarget::Room(_) | ReportTarget::User(_) => {
+                        tr!("report-name", name = what.as_str())
+                    }
                 },
                 report_text(target, what),
-                "Report",
+                t("report"),
                 ButtonKind::Danger,
             ),
             Why::Delete { sender, .. } => (
-                "Delete message".to_owned(),
-                format!(
-                    "Delete this message from {sender} for everyone? If you give a reason, \
-                     everyone here sees it."
-                ),
-                "Delete",
+                t("rooms-delete-message").to_owned(),
+                tr!("rooms-delete-message-everyone-give", sender = sender),
+                t("delete"),
                 ButtonKind::Danger,
             ),
             Why::Join(name) => (
-                "Ask to join".to_owned(),
-                format!(
-                    "The members of {name} decide whether to let you in. If you give a reason, \
-                     they see it."
-                ),
-                "Ask to join",
+                t("ask-to-join").to_owned(),
+                tr!("rooms-members-decide-whether-let", name = name),
+                t("ask-to-join"),
                 ButtonKind::Primary,
             ),
         };
@@ -1522,7 +1537,7 @@ impl CaelumApp {
                     )
                     .child(text_field(
                         "why-reason",
-                        "Reason",
+                        t("reason"),
                         &self.rooms.why_reason,
                         palette,
                         window,
@@ -1535,7 +1550,7 @@ impl CaelumApp {
                             .gap_2()
                             .child(button(
                                 "why-cancel",
-                                "Cancel",
+                                t("cancel"),
                                 ButtonKind::Ghost,
                                 palette,
                                 cx.listener(|this, _, _, cx| {
@@ -1563,15 +1578,10 @@ impl CaelumApp {
 /// Who a report goes to, and what they see of it.
 fn report_text(target: &ReportTarget, what: &str) -> String {
     match target {
-        ReportTarget::Message { .. } => format!(
-            "Tell your server's administrators about this message from {what}. They see the \
-             message and your reason."
-        ),
-        ReportTarget::Room(_) => {
-            "Tell your server's administrators about this room. They see your reason.".to_owned()
-        }
+        ReportTarget::Message { .. } => tr!("report-message-about", name = what),
+        ReportTarget::Room(_) => t("rooms-tell-servers-administrators-about").to_owned(),
         ReportTarget::User(_) => {
-            format!("Tell your server's administrators about {what}. They see your reason.")
+            tr!("report-user-about", name = what)
         }
     }
 }
@@ -1660,7 +1670,7 @@ pub(super) fn confirm_box(
                 .child(
                     button(
                         format!("{action}-cancel"),
-                        "Cancel",
+                        t("cancel"),
                         ButtonKind::Outline,
                         palette,
                         cx.listener(|this, _, _, cx| {
@@ -1713,7 +1723,7 @@ impl CaelumApp {
             (ListFilter::Unread, t("list-only-unread").to_owned()),
         ];
         if any_low || *chosen == ListFilter::LowPriority {
-            filters.push((ListFilter::LowPriority, "Low priority".to_owned()));
+            filters.push((ListFilter::LowPriority, t("list-low-priority").to_owned()));
         }
         // It clips what it scrolls, so what a finger reaches past the chips
         // is inside it.
@@ -1803,8 +1813,8 @@ fn with_last_replaced(typed: &str, address: &str) -> String {
 
 pub(super) fn ignore_label(ignored: bool) -> &'static str {
     match ignored {
-        false => "Ignore",
-        true => "Stop ignoring",
+        false => t("rooms-ignore"),
+        true => t("stop-ignoring"),
     }
 }
 

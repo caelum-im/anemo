@@ -7,6 +7,7 @@
 
 use std::rc::Rc;
 
+use crate::i18n::t;
 use crate::layout::target_size;
 use crate::theme::space;
 use crate::zoom::px;
@@ -99,20 +100,20 @@ pub(super) enum EmojiRow {
 fn section_name(section: Section, packs: &[ImagePack]) -> SharedString {
     use emojis::Group::*;
     match section {
-        Section::Recent => "Recently used".into(),
+        Section::Recent => t("emoji-recently-used").into(),
         Section::Pack(ix) => packs
             .get(ix)
-            .map_or_else(|| "Custom emoji".into(), |pack| pack.name.clone().into()),
+            .map_or_else(|| t("custom-emoji").into(), |pack| pack.name.clone().into()),
         Section::Group(group) => match group {
-            SmileysAndEmotion => "Smileys and emotion",
-            PeopleAndBody => "People and body",
-            AnimalsAndNature => "Animals and nature",
-            FoodAndDrink => "Food and drink",
-            TravelAndPlaces => "Travel and places",
-            Activities => "Activities",
-            Objects => "Objects",
-            Symbols => "Symbols",
-            Flags => "Flags",
+            SmileysAndEmotion => t("emoji-smileys-emotion"),
+            PeopleAndBody => t("emoji-people-body"),
+            AnimalsAndNature => t("emoji-animals-nature"),
+            FoodAndDrink => t("emoji-food-drink"),
+            TravelAndPlaces => t("emoji-travel-places"),
+            Activities => t("emoji-activities"),
+            Objects => t("emoji-objects"),
+            Symbols => t("emoji-symbols"),
+            Flags => t("emoji-flags"),
         }
         .into(),
     }
@@ -272,7 +273,7 @@ pub(super) struct EmojiPicker {
 impl EmojiPicker {
     pub fn new(hooks: &PlatformHooks, window: &mut Window, cx: &mut Context<CaelumApp>) -> Self {
         Self {
-            input: new_field("Search emoji", Field::Prose, hooks, window, cx),
+            input: new_field(t("emoji-search-emoji"), Field::Prose, hooks, window, cx),
             rows: Default::default(),
             packs: Default::default(),
             stickers: false,
@@ -310,7 +311,7 @@ impl CaelumApp {
             self.chat.update(cx, |chat, _| chat.list_image_packs());
             self.picker.input.update(cx, |input, cx| {
                 input.set_value("", window, cx);
-                input.set_placeholder("Search emoji", window, cx);
+                input.set_placeholder(t("emoji-search-emoji"), window, cx);
                 // On a phone the keyboard would cover the emojis.
                 if !cfg!(target_os = "android") {
                     input.focus(window, cx);
@@ -396,11 +397,11 @@ impl CaelumApp {
     /// Lists what the picker was switched to.
     pub(super) fn show_picker_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let placeholder = if self.picker.gifs {
-            "Search GIFs"
+            t("emoji-search-gifs")
         } else if self.picker.stickers {
-            "Search stickers"
+            t("emoji-search-stickers")
         } else {
-            "Search emoji"
+            t("emoji-search-emoji")
         };
         self.picker.input.update(cx, |input, cx| {
             input.set_placeholder(placeholder, window, cx)
@@ -514,10 +515,10 @@ impl CaelumApp {
             && self.picker.input.read(cx).value().trim().is_empty();
         let no_gifs = self.picker.gifs && self.chat.read(cx).saved_gifs().is_empty();
         let label = match self.open.emoji {
-            _ if self.picker.gifs => "Search GIFs",
-            _ if self.picker.stickers => "Search stickers",
-            Some(EmojiTarget::Reaction(_)) => "Search emoji to react with",
-            _ => "Search emoji",
+            _ if self.picker.gifs => t("emoji-search-gifs"),
+            _ if self.picker.stickers => t("emoji-search-stickers"),
+            Some(EmojiTarget::Reaction(_)) => t("emoji-search-emoji-react"),
+            _ => t("emoji-search-emoji"),
         };
         let focused = self
             .picker
@@ -646,7 +647,7 @@ impl CaelumApp {
                             Icon::Plus,
                             18.,
                             palette.muted_foreground,
-                            "New pack",
+                            t("new-pack"),
                             palette,
                             cx.listener(|this, _, window, cx| this.edit_pack(None, window, cx)),
                         )
@@ -656,9 +657,9 @@ impl CaelumApp {
                 })
                 .when(self.offers_stickers(cx), |d| {
                     let (glyph, tip) = if self.picker.stickers {
-                        (Icon::FaceSlightlySmiling, "Emoji")
+                        (Icon::FaceSlightlySmiling, t("emoji"))
                     } else {
-                        (Icon::Sticker, "Stickers")
+                        (Icon::Sticker, t("stickers"))
                     };
                     d.child(
                         icon_button_in(
@@ -676,9 +677,9 @@ impl CaelumApp {
                 })
                 .when(self.offers_gifs(cx), |d| {
                     let (glyph, tip) = if self.picker.gifs {
-                        (Icon::FaceSlightlySmiling, "Emoji")
+                        (Icon::FaceSlightlySmiling, t("emoji"))
                     } else {
-                        (Icon::ImagePlay, "Saved GIFs")
+                        (Icon::ImagePlay, t("emoji-saved-gifs"))
                     };
                     d.child(
                         icon_button_in(
@@ -698,7 +699,7 @@ impl CaelumApp {
                 .when(!self.picker.stickers && !self.picker.gifs, |d| {
                     d.child(with_tooltip(
                         crate::widgets::Button::new("skin-tone")
-                            .accessibility_label("Skin tone")
+                            .accessibility_label(t("emoji-skin-tone"))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -710,7 +711,7 @@ impl CaelumApp {
                             .hover_fade(gpui::transparent_black(), hover)
                             .on_click(cx.listener(|this, _, _, cx| this.cycle_skin_tone(cx)))
                             .child(TONES[tone.min(5)]),
-                        "Skin tone",
+                        t("emoji-skin-tone"),
                     ))
                 })
                 .child(
@@ -719,7 +720,7 @@ impl CaelumApp {
                         Icon::X,
                         16.,
                         palette.muted_foreground,
-                        "Close",
+                        t("close"),
                         palette,
                         cx.listener(|this, _, _, cx| {
                             this.open.emoji = None;
@@ -772,19 +773,17 @@ impl CaelumApp {
                             .text_center()
                             .text_color(palette.muted_foreground)
                             .child(if no_gifs {
-                                "You have no saved GIFs. Save one from its menu, or with the \
-                                 star when you look at it."
+                                t("emoji-no-saved-gifs-save")
                             } else if self.picker.gifs {
-                                "No GIF has that name."
+                                t("emoji-no-gif-name")
                             } else if no_stickers && !listed {
-                                "Loading your stickers…"
+                                t("emoji-loading-stickers")
                             } else if no_stickers {
-                                "This room has no stickers yet. Make a pack of pictures, for \
-                                 everyone in it to use."
+                                t("emoji-room-no-stickers-yet")
                             } else if self.picker.stickers {
-                                "No sticker has that name."
+                                t("emoji-no-sticker-name")
                             } else {
-                                "No emoji has that name."
+                                t("emoji-no-emoji-name")
                             }),
                     )
                     .into_any_element()
@@ -898,8 +897,8 @@ impl CaelumApp {
     ) -> AnyElement {
         let (id, on) = (pack.id.clone(), pack.everywhere);
         let (color, label) = match on {
-            true => (palette.primary, "Stop using in all rooms"),
-            false => (palette.muted_foreground, "Use in all rooms"),
+            true => (palette.primary, t("emoji-stop-using-rooms")),
+            false => (palette.muted_foreground, t("emoji-use-rooms")),
         };
         let everywhere = icon_button_in(
             ("pack-everywhere", ix),
@@ -923,7 +922,7 @@ impl CaelumApp {
                 Icon::Pencil,
                 16.,
                 palette.muted_foreground,
-                "Change pack",
+                t("change-pack"),
                 palette,
                 cx.listener(move |this, _, window, cx| {
                     let packs = this.picker.packs.clone();

@@ -325,8 +325,7 @@ async fn moderators_manage_members_addresses_and_access() {
     });
     alice_anemo
         .members("Bob a moderator", &room, |m| {
-            m.iter()
-                .any(|m| m.id == bob_id && m.power == 50 && m.role() == Some("Moderator"))
+            m.iter().any(|m| m.id == bob_id && m.power == 50)
         })
         .await;
     alice_anemo.handle.send(RoomCommand::SetPowerLevel {

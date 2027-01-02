@@ -15,6 +15,7 @@ use gpui::{
 use super::CaelumApp;
 use super::video::render_image;
 use crate::dialog::dialog;
+use crate::i18n::t;
 use crate::icons::{Icon, icon};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{ButtonKind, button};
@@ -109,7 +110,7 @@ impl CaelumApp {
                 window.focus(&focus, cx);
                 self.open.menu = None;
                 self.camera = Some(CameraLayer {
-                    text: "Starting the camera…".into(),
+                    text: t("scan-starting-camera").into(),
                     picture: None,
                     last: None,
                     focus,
@@ -123,7 +124,7 @@ impl CaelumApp {
                 let Some(picture) = render_image(frame) else {
                     return;
                 };
-                layer.text = "Point the camera at the code on your other device.".into();
+                layer.text = t("scan-point-camera-code-other").into();
                 let before = layer.picture.replace(picture);
                 if let Some(unused) = std::mem::replace(&mut layer.last, before) {
                     cx.drop_image(unused, None);
@@ -216,7 +217,7 @@ impl CaelumApp {
                         div()
                             .t_title()
                             .text_color(palette.foreground)
-                            .child("Scan a QR code"),
+                            .child(t("scan-qr-code")),
                     )
                     .child(picture)
                     .child(
@@ -227,14 +228,14 @@ impl CaelumApp {
                     )
                     .child(div().flex().justify_end().child(button(
                         "camera-cancel",
-                        "Cancel",
+                        t("cancel"),
                         ButtonKind::Secondary,
                         palette,
                         cx.listener(|this, _, _, _| this.close_camera()),
                     ))),
             );
         Some(
-            dialog("camera-overlay", "Scan a QR code", over)
+            dialog("camera-overlay", t("scan-qr-code"), over)
                 .about(layer.text.clone())
                 .focus(&layer.focus)
                 .into_any_element(),

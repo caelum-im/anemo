@@ -16,6 +16,7 @@ use gpui::{
 
 use super::CaelumApp;
 use super::emoji::{EmojiRow, EmojiTarget, STICKER_CELL};
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::images::Picture;
 use crate::motion::HoverFadeExt as _;
@@ -123,7 +124,7 @@ impl CaelumApp {
         let gif = self.chat.update(cx, |chat, cx| match read {
             Ok(bytes) => chat.save_gif(name, &bytes, cx),
             Err(e) => {
-                chat.error = Some(format!("Could not save the GIF: {e}"));
+                chat.error = Some(tr!("gifs-could-not-save-gif", error = e.to_string()));
                 cx.notify();
                 None
             }
@@ -243,7 +244,7 @@ impl CaelumApp {
                                 Icon::Star,
                                 16.,
                                 starred(),
-                                "Remove from saved GIFs",
+                                t("menu-remove-gif"),
                                 palette,
                                 cx.listener(move |this, _, _, cx| {
                                     this.chat

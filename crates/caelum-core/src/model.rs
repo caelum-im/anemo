@@ -939,17 +939,6 @@ impl Member {
     pub fn is_everyone(&self) -> bool {
         self.id == EVERYONE
     }
-
-    /// What their power level makes them, as people call it.
-    pub fn role(&self) -> Option<&'static str> {
-        match self.power {
-            OWNER_POWER => Some("Owner"),
-            p if p >= 100 => Some("Admin"),
-            p if p >= 50 => Some("Moderator"),
-            p if p > 0 => Some("Custom role"),
-            _ => None,
-        }
-    }
 }
 
 /// What people write to mention everyone in a group chat.

@@ -237,7 +237,7 @@ impl CaelumApp {
                         .pb_2()
                         .child(chip(
                             "files-pictures",
-                            t("files-pictures"),
+                            t("part-pictures"),
                             FileKind::Pictures,
                         ))
                         .child(chip("files-others", t("files-others"), FileKind::Files)),

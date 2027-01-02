@@ -15,6 +15,7 @@ use super::CaelumApp;
 use super::choice_chip;
 use super::setup::new_field;
 use crate::dialog::dialog;
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::ime::Field;
 use crate::layout::{chip_row, form_row};
@@ -192,7 +193,7 @@ impl CaelumApp {
         let line = |text: String, color| div().t_small().text_color(color).child(text);
         let body = match (&state.form, &self.rooms.form) {
             (Some(Err(error)), _) => div().child(line(
-                format!("Couldn’t load the settings: {error}"),
+                tr!("room-form-couldnt-load-settings", error = error),
                 palette.destructive,
             )),
             (Some(Ok(_)), Some(ui)) => div()
@@ -211,11 +212,11 @@ impl CaelumApp {
                     },
                 )),
             _ => div().child(line(
-                "Loading the settings…".into(),
+                t("room-form-loading-settings").into(),
                 palette.muted_foreground,
             )),
         };
-        let title = format!("Permissions in {name}");
+        let title = tr!("room-form-permissions", name = name);
         let ready = self.rooms.form.as_ref().is_some_and(|f| f.editable());
         let saving = state.saving;
         let overlay = div()
@@ -262,7 +263,7 @@ impl CaelumApp {
                     )
                     .children(state.error.clone().map(|error| {
                         line(
-                            format!("The changes were not saved: {error}"),
+                            tr!("room-form-changes-not-saved", error = error),
                             palette.destructive,
                         )
                         .flex_none()
@@ -275,7 +276,7 @@ impl CaelumApp {
                             .gap_2()
                             .child(button(
                                 "room-form-cancel",
-                                if ready { "Cancel" } else { "Close" },
+                                if ready { t("cancel") } else { t("close") },
                                 ButtonKind::Ghost,
                                 palette,
                                 cx.listener(|this, _, _, cx| {
@@ -286,7 +287,7 @@ impl CaelumApp {
                                 d.child(
                                     button(
                                         "room-form-save",
-                                        if saving { "Saving…" } else { "Save" },
+                                        if saving { t("saving") } else { t("save") },
                                         ButtonKind::Primary,
                                         palette,
                                         cx.listener(|this, _, _, cx| this.save_room_form(cx)),
@@ -346,8 +347,8 @@ impl CaelumApp {
                     label,
                     chip_row()
                         .flex_nowrap()
-                        .child(side(true, "On"))
-                        .child(side(false, "Off"))
+                        .child(side(true, t("room-form-on")))
+                        .child(side(false, t("room-form-off")))
                         .into_any_element(),
                 )
             }
@@ -393,7 +394,12 @@ impl CaelumApp {
                     window,
                     cx,
                 ))
-                .child(div().t_meta().text_color(muted).child("One on each line")),
+                .child(
+                    div()
+                        .t_meta()
+                        .text_color(muted)
+                        .child(t("room-form-one-on-each-line")),
+                ),
             // A text of the server's, such as a heading.
             _ => div()
                 // Nearer to what it is over than to what is before it.

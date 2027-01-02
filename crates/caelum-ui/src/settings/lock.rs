@@ -11,7 +11,7 @@ use gpui::{
 use gpui_base::input::InputState;
 
 use super::SettingsPanel;
-use crate::i18n::t;
+use crate::i18n::{t, tr};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{ButtonKind, button, radio_list, switch_row, text_field};
 use crate::{DeviceAnswer, PlatformHooks, app_name};
@@ -103,8 +103,8 @@ impl SettingsPanel {
     fn ask_device(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.app_lock.asking = true;
         let why = match on {
-            true => format!("Lock {}", app_name()),
-            false => format!("Stop locking {}", app_name()),
+            true => tr!("lock-lock", app = app_name()),
+            false => tr!("lock-stop-locking", app = app_name()),
         };
         let answer = self.hooks.ask_device(&why);
         cx.spawn_in(window, async move |this, cx| {
@@ -181,21 +181,23 @@ impl SettingsPanel {
     ) -> anyhow::Result<&'static str> {
         if form != Form::TurnOff {
             if new.chars().count() < SHORTEST {
-                anyhow::bail!("Choose a password of at least {SHORTEST} characters.");
+                anyhow::bail!(tr!("lock-password-short", count = SHORTEST));
             }
             if new != repeat {
-                anyhow::bail!("The new passwords do not match.");
+                anyhow::bail!(t("new-passwords-not-match"));
             }
         }
         if form != Form::TurnOn && !self.chat.read(cx).is_app_password(current)? {
-            anyhow::bail!("That is not the current app password.");
+            anyhow::bail!(t("lock-not-current-app-password"));
         }
         self.chat.update(cx, |chat, cx| match form {
-            Form::TurnOn => chat.lock_with_password(new, cx).map(|()| "The lock is on."),
+            Form::TurnOn => chat
+                .lock_with_password(new, cx)
+                .map(|()| t("lock-the-lock-is-on")),
             Form::Change => chat
                 .lock_with_password(new, cx)
-                .map(|()| "The app password is changed."),
-            Form::TurnOff => chat.remove_lock(cx).map(|()| "The lock is off."),
+                .map(|()| t("lock-app-password-changed")),
+            Form::TurnOff => chat.remove_lock(cx).map(|()| t("lock-off")),
         })
     }
 
@@ -229,13 +231,14 @@ impl SettingsPanel {
         let kind = self.chat.read(cx).lock_kind();
         let asks_for = match (&self.hooks.device_lock, kind) {
             (Some(device), None | Some(LockKind::Device | LockKind::Damaged)) => device.asks_for,
-            _ => "your app password",
+            _ => t("lock-app-password"),
         };
         let seconds = crate::state::LOCK_GRACE.as_secs();
-        let meaning = format!(
-            "{} asks for {asks_for} when it starts, and when you come back to it after more \
-             than {seconds} seconds. Notifications still show messages.",
-            app_name()
+        let meaning = tr!(
+            "lock-asks-starts-come-back",
+            app = app_name(),
+            method = asks_for,
+            seconds = seconds
         );
         let form = self.app_lock.open;
         let mut column = div().flex().flex_col().gap_3().child(
@@ -252,17 +255,17 @@ impl SettingsPanel {
         );
         if let Some(form) = form {
             if form != Form::TurnOff {
-                column = column.child(div().t_small().text_color(palette.muted_foreground).child(
-                    format!(
-                        "{} cannot tell you this password, nor set a new one without it.",
-                        app_name()
-                    ),
-                ));
+                column = column.child(
+                    div()
+                        .t_small()
+                        .text_color(palette.muted_foreground)
+                        .child(tr!("lock-cannot-tell-password-nor", app = app_name())),
+                );
             }
             let fields = [
-                ("app-lock-current", "Current app password"),
-                ("app-lock-new", "New app password"),
-                ("app-lock-repeat", "New app password again"),
+                ("app-lock-current", t("lock-current-app-password")),
+                ("app-lock-new", t("lock-new-app-password")),
+                ("app-lock-repeat", t("lock-new-app-password-again")),
             ];
             let wanted = match form {
                 Form::TurnOn => 1..3,
@@ -289,9 +292,9 @@ impl SettingsPanel {
                     .child(button(
                         "app-lock-submit",
                         match form {
-                            Form::TurnOn => "Turn on",
-                            Form::Change => "Change password",
-                            Form::TurnOff => "Turn off",
+                            Form::TurnOn => t("turn-on"),
+                            Form::Change => t("change-password"),
+                            Form::TurnOff => t("turn-off"),
                         },
                         ButtonKind::Secondary,
                         palette,
@@ -310,7 +313,7 @@ impl SettingsPanel {
             None => column.when(kind == Some(LockKind::Password), |d| {
                 d.child(buttons.child(button(
                     "app-lock-change",
-                    "Change password",
+                    t("change-password"),
                     ButtonKind::Secondary,
                     palette,
                     cx.listener(|this, _, window, cx| {
@@ -332,10 +335,7 @@ impl SettingsPanel {
             switch_row(
                 "block-screenshots",
                 t("screenshots-toggle"),
-                format!(
-                    "{} is black in screenshots, recordings, shared screens and the recent apps",
-                    app_name()
-                ),
+                tr!("lock-black-screenshots-recordings-shared", app = app_name()),
                 blocked,
                 palette,
             )

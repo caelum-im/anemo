@@ -11,6 +11,7 @@ use gpui_base::input::InputState;
 
 use super::CaelumApp;
 use super::setup::{new_field, on_enter};
+use crate::i18n::{t, tr};
 use crate::images::FilePicture;
 use crate::ime::Field;
 
@@ -59,7 +60,7 @@ impl CaelumApp {
         let Some(target) = self.chat.read(cx).draft_key() else {
             return;
         };
-        let picked = crate::pick_files(&self.hooks, "Attach", cx);
+        let picked = crate::pick_files(&self.hooks, t("write-attach"), cx);
         cx.spawn(async move |this, cx| {
             let paths = match picked.await {
                 Ok(paths) if paths.is_empty() => return,
@@ -67,7 +68,7 @@ impl CaelumApp {
                 Err(e) => {
                     let _ = this.update(cx, |this, cx| {
                         this.chat.update(cx, |chat, cx| {
-                            chat.error = Some(format!("Could not open the file: {e:#}"));
+                            chat.error = Some(tr!("could-not-open-file", error = format!("{e:#}")));
                             cx.notify();
                         });
                     });
@@ -77,8 +78,7 @@ impl CaelumApp {
             let _ = this.update(cx, |this, cx| {
                 if this.chat.read(cx).draft_key().as_ref() != Some(&target) {
                     this.chat.update(cx, |chat, cx| {
-                        let files = if paths.len() > 1 { "Files" } else { "File" };
-                        chat.set_notice(format!("Chat changed. {files} not attached."), cx)
+                        chat.set_notice(tr!("files-not-attached", count = paths.len()), cx)
                     });
                     return;
                 }
@@ -94,7 +94,7 @@ impl CaelumApp {
         self.writing.along.hides_attached = match self.writing.along.hides_attached {
             Some(_) => None,
             None => {
-                let reason = new_field("Reason (optional)", Field::Prose, &self.hooks, window, cx);
+                let reason = new_field(t("reason-optional"), Field::Prose, &self.hooks, window, cx);
                 // The text comes next.
                 let write = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                     this.composer.update(cx, |s, cx| s.focus(window, cx));
@@ -193,7 +193,8 @@ impl CaelumApp {
                     match written {
                         Ok(()) => paths.push(path),
                         Err(e) => self.chat.update(cx, |chat, cx| {
-                            chat.error = Some(format!("Could not paste the picture: {e}"));
+                            chat.error =
+                                Some(tr!("files-could-not-paste-picture", error = e.to_string()));
                             cx.notify();
                         }),
                     }
@@ -223,7 +224,7 @@ impl CaelumApp {
                     chat.save_media(id, path, false);
                 }
                 Err(e) => {
-                    chat.error = Some(format!("Could not save the file: {e}"));
+                    chat.error = Some(tr!("could-not-save-file", error = e.to_string()));
                     cx.notify();
                 }
             });
@@ -255,7 +256,7 @@ impl CaelumApp {
                         {
                             chat.save_media(id, path, false);
                         } else {
-                            chat.set_notice("Chat changed. File not saved.".into(), cx);
+                            chat.set_notice(t("files-chat-changed-file-not").into(), cx);
                         }
                     });
                 });
@@ -278,14 +279,15 @@ impl CaelumApp {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            self.chat
-                .update(cx, |chat, cx| chat.set_notice(format!("Saved {name}"), cx));
+            self.chat.update(cx, |chat, cx| {
+                chat.set_notice(tr!("files-saved", name = name), cx)
+            });
             return;
         };
         let published = cx.background_executor().spawn(async move {
             let result = publish(&path, &name);
             let _ = caelum_core::fs::remove_file(&path);
-            result.map(|place| format!("Saved {name} to {place}"))
+            result.map(|place| tr!("files-saved-to", name = name, place = place))
         });
         cx.spawn(async move |this, cx| {
             let result = published.await;
@@ -293,7 +295,7 @@ impl CaelumApp {
                 this.chat.update(cx, |chat, cx| match result {
                     Ok(notice) => chat.set_notice(notice, cx),
                     Err(e) => {
-                        chat.error = Some(format!("Could not save the file: {e}"));
+                        chat.error = Some(tr!("could-not-save-file", error = e.to_string()));
                         cx.notify();
                     }
                 });

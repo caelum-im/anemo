@@ -16,6 +16,7 @@ use caelum_core::{
 use caelum_core::links::{file_name, is_picture};
 
 use super::ChatState;
+use crate::i18n::{t, tr};
 use crate::images::Picture;
 
 /// How many bytes the linked pictures of conversations that are not open may
@@ -62,14 +63,14 @@ impl Preview {
     pub fn decode(bytes: Arc<Vec<u8>>) -> Preview {
         use imagesize::ImageType;
         let Ok(kind) = imagesize::image_type(&bytes) else {
-            return Preview::Failed("This image format cannot be shown".into());
+            return Preview::Failed(t("app-image-format-cannot-shown").into());
         };
         let Some(size) = imagesize::blob_size(&bytes)
             .ok()
             .and_then(|s| Some((u32::try_from(s.width).ok()?, u32::try_from(s.height).ok()?)))
             .filter(|&(w, h)| w > 0 && h > 0)
         else {
-            return Preview::Failed("The image is damaged".to_owned());
+            return Preview::Failed(t("app-image-damaged").to_owned());
         };
         let image = match kind {
             ImageType::Jpeg
@@ -79,7 +80,7 @@ impl Preview {
             | ImageType::Webp
             | ImageType::Png
             | ImageType::Heif(imagesize::Compression::Av1) => Picture::new(kind, bytes),
-            _ => return Preview::Failed("This image format cannot be shown".into()),
+            _ => return Preview::Failed(t("app-image-format-cannot-shown").into()),
         };
         Preview::Ready {
             image,
@@ -281,8 +282,8 @@ impl ChatState {
     /// how far it has come, where that is known.
     pub fn uploading(&self, message_id: &str) -> String {
         match self.files.uploads.get(message_id) {
-            Some((sent, total)) => format!("Uploading… {}%", sent * 100 / total),
-            None => "Uploading…".to_owned(),
+            Some((sent, total)) => tr!("app-uploading", percent = sent * 100 / total),
+            None => t("message-uploading").to_owned(),
         }
     }
 
@@ -319,7 +320,7 @@ impl ChatState {
             Ok(()) => MediaEvent::Saved(path),
             Err(e) => MediaEvent::SaveFailed {
                 path,
-                error: format!("Could not save the file: {e}"),
+                error: tr!("could-not-save-file", error = e.to_string()),
             },
         };
         let _ = self.events.try_send((account, BackendEvent::Media(event)));

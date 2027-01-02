@@ -24,6 +24,7 @@ use gpui_base::slider::{
 
 use super::CaelumApp;
 use super::viewer::bar_button;
+use crate::i18n::t;
 use crate::icons::Icon;
 use crate::theme::{Palette, Type as _};
 use crate::zoom::px;
@@ -177,7 +178,7 @@ impl CaelumApp {
         window: AnyWindowHandle,
         cx: &mut Context<Self>,
     ) -> Result<Film, String> {
-        let device = self.hooks.video.clone().ok_or("There is no player")?;
+        let device = self.hooks.video.clone().ok_or(t("video-no-player"))?;
         // One sound at a time.
         self.stop_audio(cx);
         let (player, arriving) = match reel {
@@ -345,14 +346,14 @@ pub(super) fn controls(
     };
     let playback = film.status.playback;
     let (play, play_label) = if film.playing() {
-        (Icon::Pause, "Pause")
+        (Icon::Pause, t("pause"))
     } else {
-        (Icon::Play, "Play")
+        (Icon::Play, t("play"))
     };
     let (sound, sound_label) = if film.status.muted {
-        (Icon::VolumeX, "Unmute")
+        (Icon::VolumeX, t("video-unmute"))
     } else {
-        (Icon::Volume2, "Mute")
+        (Icon::Volume2, t("mute"))
     };
     let time = |ms: u64| {
         div()
@@ -394,7 +395,7 @@ fn seek_bar(film: &Film, seekable: bool, cx: &App) -> impl IntoElement {
     Slider::new(slider)
         .horizontal()
         .disabled(!seekable)
-        .accessibility_label("Position")
+        .accessibility_label(t("video-position"))
         .track_focus(&film.slider_focus)
         .flex_1()
         .min_w_0()

@@ -153,9 +153,9 @@ impl SettingsPanel {
         let locked = storage.has_passphrase();
         let [current, new, repeat] = [0, 1, 2].map(|n| self.lock[n].read(cx).value().to_string());
         let problem = if on && new.chars().count() < 8 {
-            Some("Choose a passphrase of at least 8 characters.")
+            Some(t("device-choose-passphrase-least-characters"))
         } else if on && new != repeat {
-            Some("The new passphrases do not match.")
+            Some(t("device-new-passphrases-not-match"))
         } else {
             None
         };
@@ -172,17 +172,17 @@ impl SettingsPanel {
                             changed();
                         }
                         let text = if on {
-                            format!(
-                                "{} asks for the passphrase the next time it opens.",
-                                app_name()
-                            )
+                            tr!("device-asks-passphrase-next-time", app = app_name())
                         } else {
-                            format!("{} opens without a passphrase.", app_name())
+                            tr!("device-opens-without-passphrase", app = app_name())
                         };
                         (text, false)
                     }
-                    Ok(false) => ("That is not the current passphrase.".to_owned(), true),
-                    Err(e) => (format!("The passphrase is not changed: {e:#}"), true),
+                    Ok(false) => (t("device-not-current-passphrase").to_owned(), true),
+                    Err(e) => (
+                        tr!("device-passphrase-not-changed", error = format!("{e:#}")),
+                        true,
+                    ),
                 }
             }
         });
@@ -219,25 +219,15 @@ impl SettingsPanel {
                 .t_small()
                 .text_color(palette.muted_foreground)
                 .child(if locked {
-                    format!(
-                        "{} asks for your passphrase each time it opens here. If you forget it, \
-                         you have to sign in to all your accounts again.",
-                        app_name()
-                    )
+                    tr!("device-asks-passphrase-time-opens", app = app_name())
                 } else {
-                    format!(
-                        "This browser keeps your passwords, sign-ins and encryption keys where \
-                         others who use its profile can read them. With a passphrase they are \
-                         encrypted, and {} asks for it each time it opens. It goes for all your \
-                         accounts here.",
-                        app_name()
-                    )
+                    tr!("device-browser-keeps-passwords-sign", app = app_name())
                 }),
         );
         let fields = [
-            ("lock-current", "Current passphrase"),
-            ("lock-new", "New passphrase"),
-            ("lock-repeat", "New passphrase again"),
+            ("lock-current", t("device-current-passphrase")),
+            ("lock-new", t("device-new-passphrase")),
+            ("lock-repeat", t("device-new-passphrase-again")),
         ];
         for ((id, label), input) in fields.into_iter().zip(&self.lock).skip(!locked as usize) {
             column = column.child(text_field(id, label, input, palette, window, cx));
@@ -258,9 +248,9 @@ impl SettingsPanel {
                 .child(button(
                     "lock-set",
                     if locked {
-                        "Change passphrase"
+                        t("device-change-passphrase")
                     } else {
-                        "Set passphrase"
+                        t("device-set-passphrase")
                     },
                     ButtonKind::Secondary,
                     palette,
@@ -269,7 +259,7 @@ impl SettingsPanel {
                 .when(locked, |d| {
                     d.child(button(
                         "lock-off",
-                        "Turn off",
+                        t("turn-off"),
                         ButtonKind::Outline,
                         palette,
                         cx.listener(|this, _, window, cx| this.set_passphrase(false, window, cx)),
@@ -287,10 +277,8 @@ impl SettingsPanel {
     ) -> gpui::Div {
         self.render_switch(
             "loads-history",
-            "Load all older messages",
-            "In the background, for searches to find them. This can take days, and uses data and \
-             space on this device. Otherwise, those from before the last three months are loaded \
-             when you ask for them in a search.",
+            t("device-load-older-messages"),
+            t("device-background-searches-find-take"),
             account.loads_history,
             palette,
             cx,

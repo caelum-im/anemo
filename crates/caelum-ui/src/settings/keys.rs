@@ -10,6 +10,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{Context, ParentElement as _, Styled as _, Window, div};
 
 use super::{SettingsPanel, answers};
+use crate::i18n::{t, tr};
 use crate::state::{Account, KeyFile};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{ButtonKind, button, text_field};
@@ -69,7 +70,7 @@ impl SettingsPanel {
     /// Lets the user pick the file of message keys to read.
     fn pick_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let account = self.open.clone();
-        let picked = crate::pick_file(&self.hooks, "Import", cx);
+        let picked = crate::pick_file(&self.hooks, t("key-file-import"), cx);
         cx.spawn_in(window, async move |this, cx| {
             let picked = picked.await;
             let _ = this.update_in(cx, |this, window, cx| match picked {
@@ -78,7 +79,7 @@ impl SettingsPanel {
                 }
                 Ok(_) => {}
                 Err(e) => this.chat.update(cx, |chat, cx| {
-                    chat.error = Some(format!("Could not open the file: {e:#}"));
+                    chat.error = Some(tr!("could-not-open-file", error = format!("{e:#}")));
                     cx.notify();
                 }),
             });
@@ -93,12 +94,12 @@ impl SettingsPanel {
         };
         let passphrase = self.key_passphrase.read(cx).value().to_string();
         let export = transfer == KeyTransfer::Export;
-        self.key_problem = if passphrase.is_empty() {
-            Some("Enter the file's passphrase.")
+        self.key_problem = if !export && passphrase.is_empty() {
+            Some(t("key-file-import-about"))
         } else if export && passphrase.chars().count() < 8 {
-            Some("Choose a passphrase of at least 8 characters.")
+            Some(t("device-choose-passphrase-least-characters"))
         } else if export && passphrase != *self.key_repeat.read(cx).value() {
-            Some("The passphrases do not match.")
+            Some(t("security-passphrases-not-match"))
         } else {
             None
         };
@@ -114,7 +115,7 @@ impl SettingsPanel {
                     Ok(path) => path,
                     Err(e) => {
                         self.chat.update(cx, |chat, cx| {
-                            chat.error = Some(format!("Could not save the file: {e}"));
+                            chat.error = Some(tr!("could-not-save-file", error = e.to_string()));
                             cx.notify();
                         });
                         return;
@@ -174,9 +175,11 @@ impl SettingsPanel {
             let result = published.await;
             let _ = this.update(cx, |this, cx| {
                 this.chat.update(cx, |chat, cx| match result {
-                    Ok(place) => chat.set_notice(format!("Saved {} to {place}", key_file()), cx),
+                    Ok(place) => {
+                        chat.set_notice(tr!("files-saved-to", name = key_file(), place = place), cx)
+                    }
                     Err(e) => {
-                        chat.error = Some(format!("Could not save the file: {e}"));
+                        chat.error = Some(tr!("could-not-save-file", error = e.to_string()));
                         cx.notify();
                     }
                 })
@@ -198,34 +201,24 @@ impl SettingsPanel {
         let muted = palette.muted_foreground;
         let mut column = div().flex().flex_col().gap_3();
         let text = match &self.keys {
-            None => {
-                "A file with the keys of your encrypted messages lets another device or app \
-                 read them, also without recovery."
-            }
-            Some(KeyTransfer::Export) => {
-                "Choose a passphrase to protect the file. Whoever has both can read your \
-                 encrypted messages up to now."
-            }
-            Some(KeyTransfer::Import(_)) => "Enter the passphrase the file was saved with.",
+            None => t("key-file-about"),
+            Some(KeyTransfer::Export) => t("key-file-export-about"),
+            Some(KeyTransfer::Import(_)) => t("key-file-import-about"),
         };
         column = column.child(div().t_small().text_color(muted).child(text));
         let working = account.crypto.key_file == Some(KeyFile::Working);
         let Some(transfer) = &self.keys else {
             let outcome = match &account.crypto.key_file {
-                Some(KeyFile::Working) => Some(("One moment…".to_owned(), muted)),
+                Some(KeyFile::Working) => Some((t("sessions-moment").to_owned(), muted)),
                 Some(KeyFile::Exported(Ok(path))) => {
                     let name = path.file_name().unwrap_or_default().to_string_lossy();
-                    Some((format!("Your keys are in {name}."), palette.brand))
+                    Some((tr!("key-file-saved", name = name.as_ref()), palette.brand))
                 }
-                Some(KeyFile::Imported(Ok(0))) => Some((
-                    "You had all the keys of that file.".to_owned(),
-                    palette.brand,
-                )),
-                Some(KeyFile::Imported(Ok(1))) => {
-                    Some(("Read 1 new key.".to_owned(), palette.brand))
+                Some(KeyFile::Imported(Ok(0))) => {
+                    Some((t("key-file-had-all").to_owned(), palette.brand))
                 }
                 Some(KeyFile::Imported(Ok(new))) => {
-                    Some((format!("Read {new} new keys."), palette.brand))
+                    Some((tr!("key-file-read", count = *new), palette.brand))
                 }
                 Some(KeyFile::Exported(Err(e)) | KeyFile::Imported(Err(e))) => {
                     Some((e.clone(), palette.destructive))
@@ -243,7 +236,7 @@ impl SettingsPanel {
                         .gap_2()
                         .child(button(
                             "keys-export",
-                            "Export keys",
+                            t("key-file-export"),
                             ButtonKind::Secondary,
                             palette,
                             cx.listener(|this, _, window, cx| {
@@ -252,7 +245,7 @@ impl SettingsPanel {
                         ))
                         .child(button(
                             "keys-import",
-                            "Import keys",
+                            t("key-file-import"),
                             ButtonKind::Secondary,
                             palette,
                             cx.listener(|this, _, window, cx| this.pick_keys(window, cx)),
@@ -263,7 +256,7 @@ impl SettingsPanel {
         let export = *transfer == KeyTransfer::Export;
         column = column.child(text_field(
             "keys-passphrase",
-            "Passphrase",
+            t("part-passphrase"),
             &self.key_passphrase,
             palette,
             window,
@@ -272,7 +265,7 @@ impl SettingsPanel {
         if export {
             column = column.child(text_field(
                 "keys-repeat",
-                "Passphrase again",
+                t("security-passphrase-again"),
                 &self.key_repeat,
                 palette,
                 window,
@@ -290,7 +283,7 @@ impl SettingsPanel {
         column.child(answers(vec![
             button(
                 "keys-cancel",
-                "Cancel",
+                t("cancel"),
                 ButtonKind::Outline,
                 palette,
                 cx.listener(|this, _, _, cx| {
@@ -301,7 +294,11 @@ impl SettingsPanel {
             .into_any_element(),
             button(
                 "keys-go",
-                if export { "Save file" } else { "Import" },
+                if export {
+                    t("files-save")
+                } else {
+                    t("key-file-import")
+                },
                 ButtonKind::Primary,
                 palette,
                 cx.listener(|this, _, _, cx| this.transfer_keys(cx)),

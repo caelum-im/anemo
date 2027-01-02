@@ -11,6 +11,7 @@ use gpui::{
 };
 
 use super::CaelumApp;
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::layout::Edge as _;
 use crate::theme::{Palette, Type as _};
@@ -48,23 +49,19 @@ impl CaelumApp {
         let mut banner = div().flex().flex_col().flex_none();
         for (i, change) in changes.into_iter().enumerate() {
             let text = if change.verified_before {
-                format!(
-                    "{}'s identity changed since you verified them.",
-                    change.name
+                tr!(
+                    "identity-changed-since-verified",
+                    name = change.name.as_str()
                 )
             } else {
-                format!(
-                    "{}'s identity was reset. This happens when they set up encryption \
-                     again, or when someone tries to read their messages.",
-                    change.name
-                )
+                tr!("identity-reset-happens-set-up", name = change.name.as_str())
             };
             let mut actions = Vec::new();
             let user = change.user_id.clone();
             if change.verified_before {
                 actions.push(button(
                     ("identity-change-withdraw", i),
-                    "Withdraw verification",
+                    t("identity-withdraw-verification"),
                     ButtonKind::Outline,
                     palette,
                     cx.listener(move |this, _, _, cx| {
@@ -77,7 +74,7 @@ impl CaelumApp {
                     let (user, name) = (change.user_id.clone(), change.name.clone());
                     actions.push(button(
                         ("identity-change-verify", i),
-                        "Verify again",
+                        t("identity-verify-again"),
                         ButtonKind::Primary,
                         palette,
                         cx.listener(move |this, _, _, cx| {
@@ -90,7 +87,7 @@ impl CaelumApp {
             } else {
                 actions.push(button(
                     ("identity-change-ok", i),
-                    "OK",
+                    t("identity-ok"),
                     ButtonKind::Outline,
                     palette,
                     cx.listener(move |this, _, _, cx| {
@@ -130,7 +127,7 @@ impl CaelumApp {
             let user = peer.user_id.clone();
             actions.push(button(
                 "identity-withdraw",
-                "Withdraw verification",
+                t("identity-withdraw-verification"),
                 ButtonKind::Outline,
                 palette,
                 cx.listener(move |this, _, _, cx| {
@@ -145,9 +142,9 @@ impl CaelumApp {
             actions.push(button(
                 "identity-verify",
                 if peer.trust == IdentityTrust::Changed {
-                    "Verify again".to_owned()
+                    t("identity-verify-again").to_owned()
                 } else {
-                    format!("Verify {name}")
+                    tr!("identity-verify", name = name.as_str())
                 },
                 ButtonKind::Primary,
                 palette,
@@ -171,20 +168,21 @@ impl CaelumApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let status = match peer.trust {
-            IdentityTrust::Verified => format!(
-                "You verified {name} ({}). {} will warn you if their identity changes.",
-                peer.user_id,
-                crate::app_name()
+            IdentityTrust::Verified => tr!(
+                "identity-verified-warn-identity-changes",
+                name = name,
+                user = peer.user_id.as_str(),
+                app = crate::app_name()
             ),
-            IdentityTrust::Unverified => format!(
-                "{name} ({}) is not verified. Compare emojis with them, in person or on a \
-                 call, to make sure your messages reach them and no one else.",
-                peer.user_id
+            IdentityTrust::Unverified => tr!(
+                "identity-not-verified-compare-emojis",
+                name = name,
+                user = peer.user_id.as_str()
             ),
-            IdentityTrust::Changed => format!(
-                "{name}'s identity ({}) changed since you verified them. This happens when \
-                 they reset their encryption, or when someone tries to read their messages.",
-                peer.user_id
+            IdentityTrust::Changed => tr!(
+                "identity-changed-since-verified-happens",
+                name = name,
+                user = peer.user_id.as_str()
             ),
         };
         let (mark, color) = match peer.trust {
@@ -231,7 +229,7 @@ impl CaelumApp {
                             Icon::X,
                             16.,
                             palette.muted_foreground,
-                            "Close",
+                            t("close"),
                             palette,
                             cx.listener(|this, _, _, cx| {
                                 this.open.panel = None;
@@ -251,7 +249,7 @@ impl CaelumApp {
                             .pl(px(30.))
                             .t_meta()
                             .text_color(palette.muted_foreground)
-                            .child("Verify this device first; then you can verify others."),
+                            .child(t("identity-verify-device-first-verify")),
                     )
                 },
             )

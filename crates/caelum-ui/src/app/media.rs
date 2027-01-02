@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use web_time::Instant;
 
+use crate::i18n::{t, tr};
 use crate::layout::{Edge as _, slot_bar, target_size, touch_screen};
 use crate::theme::space;
 use crate::zoom::px;
@@ -266,8 +267,11 @@ impl CaelumApp {
         let path = self.media_path(&key, &mime, cx);
         let title = match &message.attachment {
             Some(file) if !file.voice => file.name.clone(),
-            _ if message.own => "Your voice message".to_owned(),
-            _ => format!("Voice message from {}", message.sender_name),
+            _ if message.own => t("media-voice-message").to_owned(),
+            _ => tr!(
+                "media-voice-message-from",
+                name = message.sender_name.as_str()
+            ),
         };
         self.media.playing = Some(Playing {
             key: key.clone(),
@@ -336,7 +340,7 @@ impl CaelumApp {
             Err(e) => {
                 self.media.playing = None;
                 self.chat.update(cx, |chat, cx| {
-                    chat.error = Some(format!("Could not play it: {e}"));
+                    chat.error = Some(tr!("media-could-not-play", error = e.to_string()));
                     cx.notify();
                 });
             }
@@ -422,7 +426,7 @@ impl CaelumApp {
             self.open_path(&path, &mime, cx);
         } else {
             self.chat.update(cx, |chat, cx| {
-                chat.set_notice("Downloading…".to_owned(), cx)
+                chat.set_notice(t("media-downloading").to_owned(), cx)
             });
             self.fetch(&key, path, Then::Open(mime), cx);
         }
@@ -492,7 +496,7 @@ impl CaelumApp {
             && let Err(e) = caelum_core::fs::create_dir_all(dir)
         {
             self.chat.update(cx, |chat, cx| {
-                chat.error = Some(format!("Could not download it: {e}"));
+                chat.error = Some(tr!("media-could-not-download", error = e.to_string()));
                 cx.notify();
             });
             return;
@@ -550,7 +554,7 @@ impl CaelumApp {
         }
         if let Err(e) = caelum_core::fs::rename(partial, &path) {
             self.chat.update(cx, |chat, cx| {
-                chat.error = Some(format!("Could not download it: {e}"));
+                chat.error = Some(tr!("media-could-not-download", error = e.to_string()));
                 cx.notify();
             });
             for then in waiting {
@@ -635,7 +639,7 @@ impl CaelumApp {
             Ok(path) => path,
             Err(e) => {
                 self.chat.update(cx, |chat, cx| {
-                    chat.error = Some(format!("Could not record: {e}"));
+                    chat.error = Some(tr!("media-could-not-record", error = e.to_string()));
                     cx.notify();
                 });
                 return;
@@ -732,14 +736,14 @@ impl CaelumApp {
             Ok(ms) => ms,
             Err(e) => {
                 let _ = caelum_core::fs::remove_file(&recording.path);
-                self.recording_failed(format!("Could not record: {e}"), cx);
+                self.recording_failed(tr!("media-could-not-record", error = e.to_string()), cx);
                 return;
             }
         };
         if duration_ms < SHORTEST_MS {
             let _ = caelum_core::fs::remove_file(&recording.path);
             self.chat.update(cx, |chat, cx| {
-                chat.set_notice("Too short to send".to_owned(), cx)
+                chat.set_notice(t("media-too-short-send").to_owned(), cx)
             });
             return;
         }
@@ -828,7 +832,7 @@ impl CaelumApp {
                     if let Some(why) = audio.problem() {
                         audio.stop();
                         self.chat.update(cx, |chat, cx| {
-                            chat.error = Some(format!("Could not play it: {why}"));
+                            chat.error = Some(tr!("media-could-not-play", error = why));
                             cx.notify();
                         });
                     }
@@ -887,7 +891,7 @@ impl CaelumApp {
         let status = playing.status;
         let going = status.is_some_and(|s| s.playing);
         let time = match status {
-            None => "Downloading…".to_owned(),
+            None => t("media-downloading").to_owned(),
             Some(s) => match s.duration_ms {
                 Some(d) => format!(
                     "{} / {}",
@@ -898,11 +902,11 @@ impl CaelumApp {
             },
         };
         let (mark, says) = match status {
-            None => (Icon::Loader, "Cancel"),
-            Some(_) if going => (Icon::Pause, "Pause"),
-            Some(_) => (Icon::Play, "Play"),
+            None => (Icon::Loader, t("cancel")),
+            Some(_) if going => (Icon::Pause, t("pause")),
+            Some(_) => (Icon::Play, t("play")),
         };
-        let label = format!("Show {}", playing.title);
+        let label = tr!("media-show", title = playing.title.as_str());
         Some(
             slot_bar(palette)
                 .bg(palette.surface)
@@ -952,7 +956,7 @@ impl CaelumApp {
                         Icon::X,
                         16.,
                         palette.muted_foreground,
-                        "Stop",
+                        t("stop"),
                         palette,
                         cx.listener(|this, _, _, cx| this.stop_audio(cx)),
                     )
@@ -990,7 +994,7 @@ impl CaelumApp {
         let download = self.chat.read(cx).download(&message.id);
         let time = match (status, duration) {
             (None, _) if loading && let Some((received, total)) = download => {
-                format!("Downloading… {}", progress(received, total))
+                tr!("message-downloading", progress = progress(received, total))
             }
             (Some(s), Some(d)) if !s.finished => {
                 format!(
@@ -1134,7 +1138,7 @@ impl CaelumApp {
         };
         let time = match recording.started {
             Some(started) => format_duration(started.elapsed().as_millis() as u64),
-            None => "Waiting for the microphone…".to_owned(),
+            None => t("media-waiting-microphone").to_owned(),
         };
         let loudest = recording.levels.iter().copied().fold(QUIET, f32::max);
         let recent = recording.levels.iter().rev().take(BARS).rev();
@@ -1169,7 +1173,7 @@ impl CaelumApp {
                     Icon::Trash,
                     18.,
                     palette.destructive,
-                    "Discard the recording",
+                    t("media-discard-recording"),
                     palette,
                     cx.listener(|this, _, _, cx| this.cancel_recording(cx)),
                 )
@@ -1209,7 +1213,7 @@ impl CaelumApp {
                     Icon::Send,
                     18.,
                     palette.primary_foreground,
-                    "Send the voice message",
+                    t("media-send-voice-message"),
                     palette,
                     cx.listener(|this, _, _, cx| this.send_recording(cx)),
                 )
@@ -1238,7 +1242,7 @@ impl CaelumApp {
             },
             thread: None,
             mime: "audio/ogg".into(),
-            title: "Voice message from Ana".into(),
+            title: "recording.ogg".into(),
             status: Some(PlaybackStatus {
                 position_ms: 4_000,
                 duration_ms: Some(12_000),

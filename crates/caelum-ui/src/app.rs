@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use crate::layout::{Edge as _, reach};
 use crate::theme::space;
-use crate::times::{day_of as day, format_day, format_time, local};
+use crate::times::{day_of as day, format_day, format_time};
 use crate::widgets::Button;
 use crate::zoom::{self, px};
 use caelum_core::{AccountId, ConversationKind};

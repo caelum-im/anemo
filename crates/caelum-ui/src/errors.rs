@@ -3,6 +3,7 @@
 
 //! Error messages as people read them.
 
+use crate::i18n::{t, tr};
 use std::borrow::Cow;
 
 /// How a browser's JavaScript errors appear in a Rust error's text.
@@ -27,7 +28,7 @@ pub(crate) fn told(message: &str) -> String {
     // An address or a file's name stays as it is.
     let is_word = word.chars().all(char::is_alphabetic);
     if is_word && word.ends_with("ing") && !why.is_empty() {
-        return format!("{} did not work: {why}", capitalized(doing));
+        return tr!("did-not-work", what = capitalized(doing), why = why);
     }
     match is_word {
         true => capitalized(&message),
@@ -61,7 +62,7 @@ pub(crate) fn readable(message: &str) -> Cow<'_, str> {
         None => (inner.lines().next().unwrap_or_default(), ""),
     };
     let error = if FETCH_FAILED.contains(&error) {
-        "the server could not be reached, or it does not accept requests from this page (CORS)"
+        t("errors-server-could-not-reached")
     } else {
         error
     };

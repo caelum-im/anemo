@@ -14,6 +14,7 @@ use gpui_base::input::InputState;
 use super::CaelumApp;
 use super::choice_chip;
 use super::setup::{new_field, on_enter};
+use crate::i18n::{t, tr};
 use crate::icons::Icon;
 use crate::ime::Field;
 use crate::layout::chip_row;
@@ -41,7 +42,13 @@ pub(super) struct PollDraft {
 
 impl PollDraft {
     fn new(app: &CaelumApp, window: &mut Window, cx: &mut Context<CaelumApp>) -> Self {
-        let question = new_field("Ask something", Field::Prose, &app.hooks, window, cx);
+        let question = new_field(
+            t("poll-ask-something"),
+            Field::Prose,
+            &app.hooks,
+            window,
+            cx,
+        );
         let mut draft = Self {
             subscriptions: vec![on_enter(&question, CaelumApp::next_poll_field, window, cx)],
             question,
@@ -209,7 +216,7 @@ impl CaelumApp {
                     Icon::X,
                     16.,
                     palette.muted_foreground,
-                    "Remove answer",
+                    t("poll-remove-answer"),
                     palette,
                     cx.listener(move |this, _, _, cx| {
                         if let Some(poll) = &mut this.open.poll
@@ -224,7 +231,7 @@ impl CaelumApp {
             });
             text_field_with(
                 ("poll-answer", ix),
-                format!("Answer {}", ix + 1),
+                tr!("poll-answer", number = ix + 1),
                 answer,
                 remove,
                 false,
@@ -244,12 +251,18 @@ impl CaelumApp {
             )
         };
         let choices = [
-            choice("One answer each", !poll.several, |p| p.several = false),
-            choice("Several answers", poll.several, |p| p.several = true),
+            choice(t("poll-one-answer-each"), !poll.several, |p| {
+                p.several = false
+            }),
+            choice(t("poll-several-answers"), poll.several, |p| {
+                p.several = true
+            }),
         ];
         let results = [
-            choice("Votes show at once", !poll.hidden, |p| p.hidden = false),
-            choice("Votes show at the end", poll.hidden, |p| p.hidden = true),
+            choice(t("poll-votes-show-once"), !poll.hidden, |p| {
+                p.hidden = false
+            }),
+            choice(t("poll-votes-show-end"), poll.hidden, |p| p.hidden = true),
         ];
         let ready = poll.finished(cx).is_some();
         div()
@@ -269,13 +282,13 @@ impl CaelumApp {
                     .t_name()
                     .text_color(palette.foreground)
                     .child(match poll.changes {
-                        Some(_) => "Change poll",
-                        None => "New poll",
+                        Some(_) => t("poll-change-poll"),
+                        None => t("poll-new-poll"),
                     }),
             )
             .child(text_field_with(
                 "poll-question",
-                "Question",
+                t("poll-question"),
                 &poll.question,
                 None,
                 false,
@@ -289,7 +302,7 @@ impl CaelumApp {
                     div().flex().child(
                         button(
                             "poll-add",
-                            "Add answer",
+                            t("poll-add-answer"),
                             ButtonKind::Outline,
                             palette,
                             cx.listener(|this, _, window, cx| this.add_poll_answer(window, cx)),
@@ -307,7 +320,7 @@ impl CaelumApp {
                     .gap_2()
                     .child(button(
                         "poll-cancel",
-                        "Cancel",
+                        t("cancel"),
                         ButtonKind::Secondary,
                         palette,
                         cx.listener(|this, _, _, cx| {
@@ -319,8 +332,8 @@ impl CaelumApp {
                         button(
                             "poll-send",
                             match poll.changes {
-                                Some(_) => "Save",
-                                None => "Start poll",
+                                Some(_) => t("save"),
+                                None => t("poll-start-poll"),
                             },
                             ButtonKind::Primary,
                             palette,

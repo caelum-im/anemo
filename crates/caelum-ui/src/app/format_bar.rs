@@ -135,7 +135,7 @@ impl CaelumApp {
                 .child(button(
                     "format-spoiler",
                     Icon::EyeOff,
-                    t("format-spoiler"),
+                    t("spoiler"),
                     Mark::Spoiler,
                 ))
                 .child(

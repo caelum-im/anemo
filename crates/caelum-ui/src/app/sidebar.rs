@@ -576,7 +576,7 @@ impl CaelumApp {
             rail = rail.child(rail_rule(palette)).child(rail_action(
                 "rail-new-space",
                 Icon::Plus,
-                "New space",
+                t("new-space"),
                 palette,
                 cx.listener(|this, _, window, cx| this.open_add_box(AddBox::Space, window, cx)),
             ));
@@ -694,7 +694,7 @@ impl CaelumApp {
                             true => palette.foreground,
                             false => palette.muted_foreground,
                         },
-                        "All the space's rooms",
+                        t("sidebar-spaces-rooms"),
                         palette,
                         cx.listener(move |this, _, window, cx| match on {
                             true => this.close_page(cx),
@@ -763,8 +763,8 @@ impl CaelumApp {
         } else if rows.is_empty() && top.is_some() {
             sidebar_empty(
                 Icon::LayoutGrid,
-                "None of this space's rooms yet".into(),
-                "Open the space's rooms from the grid above, and join the ones you want.".into(),
+                t("sidebar-none-spaces-rooms-yet").into(),
+                t("sidebar-open-spaces-rooms-grid").into(),
                 Vec::new(),
                 palette,
             )
@@ -795,7 +795,7 @@ impl CaelumApp {
                 Listing::Known => sidebar_empty(
                     Icon::MessageCircle,
                     t("list-empty").into(),
-                    "Start one with someone, or join a room by its address.".into(),
+                    t("sidebar-start-someone-join-room").into(),
                     vec![
                         crate::widgets::button(
                             "empty-start",
@@ -937,18 +937,22 @@ impl CaelumApp {
             .px_3()
         };
         use crate::widgets::ButtonKind;
-        let text = format!(
-            "Stay connected when you close {}? Otherwise you miss new messages until you open it \
-             again.",
-            crate::app_name()
+        let text = tr!(
+            "sidebar-stay-connected-close-otherwise",
+            app = crate::app_name()
         );
         let stay = answer(
             "background-stay",
-            "Stay connected",
+            t("stay-connected"),
             ButtonKind::Primary,
             true,
         );
-        let not = answer("background-not", "Not now", ButtonKind::Outline, false);
+        let not = answer(
+            "background-not",
+            t("sidebar-not-now"),
+            ButtonKind::Outline,
+            false,
+        );
         let answers = vec![stay.into_any_element(), not.into_any_element()];
         Some(sidebar_question(Icon::Bell, text, answers, palette).into_any_element())
     }
@@ -962,11 +966,9 @@ impl CaelumApp {
     ) -> Option<AnyElement> {
         let text = match account.ended? {
             SessionEnd::DeviceKept | SessionEnd::DeviceRemoved => {
-                "Your server signed this device out. Sign in again to go on."
+                t("sidebar-server-signed-device-out")
             }
-            SessionEnd::NotSignedInYet => {
-                "This account came from a backup. Sign in to use it on this device."
-            }
+            SessionEnd::NotSignedInYet => t("sidebar-account-came-backup-sign"),
         };
         let action = self.sign_in_again_button("ended-sign-in", account.id.clone(), palette, cx);
         let actions = vec![action.h(target_size(32.)).px_3().into_any_element()];
@@ -983,20 +985,14 @@ impl CaelumApp {
     ) -> Option<AnyElement> {
         let text = match account.standing {
             Standing::Good => return None,
-            Standing::Suspended => {
-                "Your server suspended this account. You can read, but not write or join rooms, \
-                 until its administrators lift that."
-            }
-            Standing::Locked => {
-                "Your server locked this account. Nothing comes in or goes out until its \
-                 administrators unlock it."
-            }
+            Standing::Suspended => t("sidebar-server-suspended-account-read"),
+            Standing::Locked => t("sidebar-server-locked-account-nothing"),
         };
         let id = account.id.clone();
         let whom = account.support.as_ref().map(|_| {
             crate::widgets::button(
                 "standing-support",
-                "Whom to contact",
+                t("sidebar-whom-contact"),
                 crate::widgets::ButtonKind::Primary,
                 palette,
                 cx.listener(move |this, _, window, cx| {
@@ -1029,7 +1025,7 @@ impl CaelumApp {
         let hidden = id.clone();
         let show = crate::widgets::button(
             "server-notice-show",
-            "Show",
+            t("show"),
             ButtonKind::Primary,
             palette,
             cx.listener(move |this, _, window, cx| {
@@ -1038,7 +1034,7 @@ impl CaelumApp {
         );
         let hide = crate::widgets::button(
             "server-notice-hide",
-            "Hide",
+            t("hide"),
             ButtonKind::Outline,
             palette,
             cx.listener(move |this, _, _, cx| {
@@ -1049,7 +1045,7 @@ impl CaelumApp {
         let actions = [show, hide]
             .map(|button| button.h(target_size(32.)).px_3().into_any_element())
             .into();
-        let text = format!("Your server says: {}", message.body.trim());
+        let text = tr!("sidebar-server-says", text = message.body.trim());
         Some(
             sidebar_question(Icon::Info, text, actions, palette)
                 .debug_selector(|| "server-notice".into())
@@ -1065,14 +1061,12 @@ impl CaelumApp {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         use crate::widgets::ButtonKind;
-        let text = match self.chat.read(cx).news_of_listed(account)? {
-            1 => "Someone on a list you follow is in a room you moderate.".to_owned(),
-            count => format!("{count} people on lists you follow are in rooms you moderate."),
-        };
+        let count = self.chat.read(cx).news_of_listed(account)?;
+        let text = tr!("listed-news", count = count);
         let (shown, hidden) = (account.id.clone(), account.id.clone());
         let show = crate::widgets::button(
             "listed-show",
-            "Show",
+            t("show"),
             ButtonKind::Primary,
             palette,
             cx.listener(move |this, _, window, cx| {
@@ -1083,7 +1077,7 @@ impl CaelumApp {
         );
         let hide = crate::widgets::button(
             "listed-hide",
-            "Hide",
+            t("hide"),
             ButtonKind::Outline,
             palette,
             cx.listener(move |this, _, _, cx| {
@@ -1112,7 +1106,7 @@ impl CaelumApp {
     ) -> HoverFade<gpui_base::Button> {
         let ended = self.chat.read(cx).account(&account).and_then(|a| a.ended);
         let label = match ended {
-            Some(SessionEnd::NotSignedInYet) => "Sign in",
+            Some(SessionEnd::NotSignedInYet) => t("sign-in"),
             _ => t("sign-in-again"),
         };
         crate::widgets::button(
@@ -1179,9 +1173,7 @@ impl CaelumApp {
                 div()
                     .t_small()
                     .text_color(palette.foreground)
-                    .child(format!(
-                        "Sign out of {user_id}? This device forgets the account and its messages."
-                    )),
+                    .child(tr!("sidebar-sign-out-device-forgets", user = user_id)),
             )
             .child(
                 div()
@@ -1252,14 +1244,10 @@ impl CaelumApp {
             .pr(button_inset())
             .child(
                 Button::new("account-panel")
-                    .accessibility_label(format!(
-                        "{name}. Account menu{}",
-                        if accounts > 1 {
-                            " and other accounts"
-                        } else {
-                            ""
-                        }
-                    ))
+                    .accessibility_label(match accounts > 1 {
+                        true => tr!("account-menu-others", name = name.as_str()),
+                        false => tr!("account-menu", name = name.as_str()),
+                    })
                     .flex()
                     .items_center()
                     .gap_2()
@@ -1378,7 +1366,7 @@ impl CaelumApp {
             )
             .when_some(add, |d, add| {
                 let (id, label) = match add {
-                    SectionAdd::Person => ("section-add-person", t("list-start-chat")),
+                    SectionAdd::Person => ("section-add-person", t("start-chat")),
                     SectionAdd::Room => ("section-add-room", t("list-join-room")),
                 };
                 let anchor = Anchor::default();
@@ -1442,8 +1430,8 @@ impl CaelumApp {
         };
         let path = (!within.is_empty()).then(|| format!("{} ›", within.join(" › ")));
         let spoken = match within.last() {
-            Some(outer) => format!("{name}, a space in {outer}"),
-            None => format!("{name}, a space"),
+            Some(outer) => tr!("sidebar-a-space-in", name = name.as_str(), outer = outer),
+            None => tr!("sidebar-space", name = name.as_str()),
         };
         let label =
             Button::new(gpui::ElementId::Name(format!("section-{id}").into()))
@@ -1657,7 +1645,11 @@ impl CaelumApp {
                 ))
             });
         let label = if request {
-            format!("Review request from {}. {preview}", conversation.name)
+            tr!(
+                "sidebar-review-request",
+                name = conversation.name.as_str(),
+                preview = preview.as_str()
+            )
         } else if for_you > 0 && !person {
             tr!("list-mentioned", name = conversation.name.as_str())
         } else if unread {
@@ -1844,8 +1836,8 @@ fn rail_tile(
     };
     let accessible = match (activity.mentions, activity.unread) {
         (0, false) => label.clone(),
-        (0, true) => format!("{label}, unread"),
-        (n, _) => format!("{label}, {n} for you"),
+        (0, true) => tr!("list-unread", name = label.to_string()),
+        (count, _) => tr!("rail-for-you", name = label.to_string(), count = count),
     };
     div()
         .relative()

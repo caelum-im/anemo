@@ -13,6 +13,7 @@ use gpui::{
 
 use super::{CaelumApp, ENTER_SENDS, WIDE_LAYOUT};
 use crate::dialog::dialog;
+use crate::i18n::t;
 use crate::icons::Icon;
 use crate::layout::Edge as _;
 use crate::theme::{Palette, Type as _};
@@ -27,45 +28,54 @@ struct Shortcut {
     does: &'static str,
 }
 
-const fn shortcut(keys: &'static str, does: &'static str) -> Shortcut {
+fn shortcut(keys: &'static str, does: &'static str) -> Shortcut {
     Shortcut { keys, does }
 }
 
-const WINDOW: &[Shortcut] = &[
-    shortcut("secondary-k", "Go to a conversation"),
-    shortcut("alt-down", "Next conversation"),
-    shortcut("alt-up", "Previous conversation"),
-    shortcut("secondary-f", "Search the conversation"),
-    shortcut("secondary-shift-f", "Search all conversations"),
-    shortcut("escape", "Close what is open, or go back to writing"),
-    shortcut("secondary-=", "Make everything larger"),
-    shortcut("secondary--", "Make everything smaller"),
-    shortcut("secondary-0", "Back to the normal size"),
-    shortcut("secondary-/", "Show these shortcuts"),
-    shortcut("secondary-q", "Quit"),
-];
+/// For the whole window.
+fn in_window() -> [Shortcut; 11] {
+    [
+        shortcut("secondary-k", t("go-conversation")),
+        shortcut("alt-down", t("keys-next-conversation")),
+        shortcut("alt-up", t("keys-previous-conversation")),
+        shortcut("secondary-f", t("keys-search-conversation")),
+        shortcut("secondary-shift-f", t("keys-search-conversations")),
+        shortcut("escape", t("keys-close-open-go-back")),
+        shortcut("secondary-=", t("keys-make-everything-larger")),
+        shortcut("secondary--", t("keys-make-everything-smaller")),
+        shortcut("secondary-0", t("keys-back-normal-size")),
+        shortcut("secondary-/", t("keys-show-shortcuts")),
+        shortcut("secondary-q", t("keys-quit")),
+    ]
+}
 
-const WRITING: &[Shortcut] = &[
-    shortcut("enter", "Send"),
-    shortcut("shift-enter", "Start a new line"),
-    shortcut("up", "Edit your last message, with nothing typed"),
-    shortcut("tab", "Pick the person to mention, or the emoji"),
-    shortcut("secondary-v", "Paste text, a picture or files"),
-    shortcut("secondary-b", "Make what is selected bold"),
-    shortcut("secondary-i", "Make it italic"),
-    shortcut("secondary-shift-x", "Strike it through"),
-    shortcut("secondary-e", "Make it code"),
-];
+/// While a message is written.
+fn in_writing() -> [Shortcut; 9] {
+    [
+        shortcut("enter", t("send")),
+        shortcut("shift-enter", t("keys-start-new-line")),
+        shortcut("up", t("keys-edit-last-message-nothing")),
+        shortcut("tab", t("keys-pick-person-mention-emoji")),
+        shortcut("secondary-v", t("keys-paste-text-picture-files")),
+        shortcut("secondary-b", t("keys-make-selected-bold")),
+        shortcut("secondary-i", t("keys-make-italic")),
+        shortcut("secondary-shift-x", t("keys-strike-through")),
+        shortcut("secondary-e", t("keys-make-code")),
+    ]
+}
 
-const PICTURES: &[Shortcut] = &[
-    shortcut("left", "Previous picture"),
-    shortcut("right", "Next picture"),
-    shortcut("+", "Zoom in"),
-    shortcut("-", "Zoom out"),
-    shortcut("0", "Show the whole picture"),
-    shortcut("space", "Play or pause a video"),
-    shortcut("m", "Turn its sound off or on"),
-];
+/// While a picture shows.
+fn in_pictures() -> [Shortcut; 7] {
+    [
+        shortcut("left", t("previous-picture")),
+        shortcut("right", t("next-picture")),
+        shortcut("+", t("zoom-in")),
+        shortcut("-", t("zoom-out")),
+        shortcut("0", t("show-whole-picture")),
+        shortcut("space", t("keys-play-pause-video")),
+        shortcut("m", t("keys-turn-sound-off")),
+    ]
+}
 
 impl Shortcut {
     fn keystroke(&self, cx: &App) -> Option<Keystroke> {
@@ -115,15 +125,18 @@ impl Shortcut {
 }
 
 /// The shortcuts there are here, under what they are for.
-fn groups(cx: &App) -> Vec<(&'static str, Vec<&'static Shortcut>)> {
-    let writing = if ENTER_SENDS { WRITING } else { &[] };
+fn groups(cx: &App) -> Vec<(&'static str, Vec<Shortcut>)> {
+    let writing = ENTER_SENDS.then(in_writing);
     [
-        ("Everywhere", WINDOW),
-        ("Writing a message", writing),
-        ("Looking at a picture", PICTURES),
+        (t("keys-everywhere"), Vec::from(in_window())),
+        (
+            t("keys-writing-message"),
+            writing.map(Vec::from).unwrap_or_default(),
+        ),
+        (t("keys-looking-picture"), Vec::from(in_pictures())),
     ]
     .into_iter()
-    .map(|(about, all)| (about, all.iter().filter(|s| s.works(cx)).collect()))
+    .map(|(about, all)| (about, all.into_iter().filter(|s| s.works(cx)).collect()))
     .filter(|(_, shown): &(_, Vec<_>)| !shown.is_empty())
     .collect()
 }
@@ -157,7 +170,7 @@ fn row(shortcut: &Shortcut, palette: &Palette, cx: &App) -> gpui::Div {
         .child(div().flex().flex_none().gap_1().children(caps))
 }
 
-fn group(about: &'static str, all: &[&Shortcut], palette: &Palette, cx: &App) -> gpui::Div {
+fn group(about: &'static str, all: &[Shortcut], palette: &Palette, cx: &App) -> gpui::Div {
     div()
         .flex()
         .flex_col()
@@ -250,13 +263,13 @@ impl CaelumApp {
                                     .truncate()
                                     .t_title()
                                     .text_color(palette.foreground)
-                                    .child("Keyboard shortcuts"),
+                                    .child(t("keyboard-shortcuts")),
                             )
                             .child(
                                 icon_button(
                                     "shortcuts-close",
                                     Icon::X,
-                                    "Close",
+                                    t("close"),
                                     palette,
                                     cx.listener(|this, _, _, cx| this.show_shortcuts(false, cx)),
                                 )
@@ -285,7 +298,7 @@ impl CaelumApp {
                     .children(crate::motion::inert(!open)),
             );
         Some(
-            dialog("shortcuts-overlay", "Keyboard shortcuts", layer)
+            dialog("shortcuts-overlay", t("keyboard-shortcuts"), layer)
                 .closing(!open)
                 .into_any_element(),
         )
@@ -301,9 +314,9 @@ mod tests {
         cx.update(|cx| {
             gpui_base::init(cx);
             crate::app::bind_keys(cx);
-            let unbound: Vec<_> = [WINDOW, WRITING, PICTURES]
-                .into_iter()
-                .flatten()
+            let (window, writing) = (in_window(), in_writing());
+            let unbound: Vec<_> = (window.iter().chain(&writing))
+                .chain(&in_pictures())
                 .filter(|s| !s.works(cx))
                 .map(|s| s.does)
                 .collect();
@@ -311,10 +324,10 @@ mod tests {
             assert_eq!(unbound, ["Quit"]);
             let all: Vec<_> = groups(cx).into_iter().flat_map(|(_, all)| all).collect();
             assert!(all.iter().all(|s| s.does != "Quit"));
-            assert_eq!(WRITING[1].caps(cx).last().unwrap(), "Enter");
-            assert_eq!(WINDOW[1].caps(cx).last().unwrap(), "↓");
-            assert_eq!(WINDOW[4].caps(cx).len(), 3);
-            assert_eq!(WINDOW[6].caps(cx).len(), 2);
+            assert_eq!(writing[1].caps(cx).last().unwrap(), "Enter");
+            assert_eq!(window[1].caps(cx).last().unwrap(), "↓");
+            assert_eq!(window[4].caps(cx).len(), 3);
+            assert_eq!(window[6].caps(cx).len(), 2);
         });
     }
 }

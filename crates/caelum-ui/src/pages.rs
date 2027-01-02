@@ -116,15 +116,17 @@ impl<P: Copy + PartialEq + 'static> Pages<P> {
         .justify_start()
         .gap_3()
         .w_full()
-        .h(target_size(space::FIELD))
+        .min_h(target_size(space::FIELD))
         .px_2()
+        .py_1()
         .rounded(px(6.))
         .t_name()
         .text_color(palette.foreground)
         .cursor_pointer()
         .on_click(move |_, window, cx| pick(Some(page), window, cx))
         .child(icon(entry.glyph, 18., palette.muted_foreground))
-        .child(div().flex_1().min_w_0().truncate().child(entry.label))
+        // On two lines where a language has longer words.
+        .child(div().flex_1().min_w_0().line_clamp(2).child(entry.label))
         .when(self.narrow, |row| {
             row.child(icon(Icon::ChevronRight, 16., palette.faint))
         })
@@ -202,7 +204,7 @@ impl<P: Copy + PartialEq + 'static> Pages<P> {
                 d.child(icon_button(
                     format!("{}-back", self.id),
                     Icon::ArrowLeft,
-                    "Back",
+                    t("back"),
                     palette,
                     move |_, window, cx| match to_list {
                         true => pick(inside.map(|(_, of)| of), window, cx),
@@ -225,7 +227,7 @@ impl<P: Copy + PartialEq + 'static> Pages<P> {
                     icon_button(
                         format!("{}-close", self.id),
                         Icon::X,
-                        "Close",
+                        t("close"),
                         palette,
                         move |_, window, cx| close(window, cx),
                     )

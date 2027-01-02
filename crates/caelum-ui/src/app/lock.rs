@@ -14,7 +14,7 @@ use gpui_base::input::InputState;
 use web_time::Instant;
 
 use super::CaelumApp;
-use crate::i18n::t;
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{ButtonKind, announced, button, text_field};
@@ -127,7 +127,7 @@ impl CaelumApp {
         }
         self.lock.asking = true;
         self.lock.problem = None;
-        let answer = self.hooks.ask_device(&format!("Unlock {}", app_name()));
+        let answer = self.hooks.ask_device(&tr!("lock-unlock", app = app_name()));
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -145,11 +145,7 @@ impl CaelumApp {
                     }
                     // Whoever takes that away has to unlock the device for it.
                     DeviceAnswer::NotSetUp => this.chat.update(cx, |chat, cx| {
-                        chat.notice = Some(format!(
-                            "This device has nothing set up to unlock {} with, so it opened. \
-                             Settings, App lock changes this.",
-                            app_name()
-                        ));
+                        chat.notice = Some(tr!("lock-device-nothing-set-up", app = app_name()));
                         chat.unlock(cx);
                     }),
                     DeviceAnswer::Unavailable(why) => this.lock_refused(Some(why), cx),
@@ -199,7 +195,7 @@ impl CaelumApp {
         let typed = self.lock.password.read(cx).value().to_string();
         match chat.is_app_password(&typed) {
             Ok(true) => self.chat.update(cx, |chat, cx| chat.unlock(cx)),
-            Ok(false) => self.lock.problem = Some("That is not the app password.".to_owned()),
+            Ok(false) => self.lock.problem = Some(t("lock-password-wrong").to_owned()),
             Err(e) => self.lock.problem = Some(format!("{e:#}")),
         }
         self.lock

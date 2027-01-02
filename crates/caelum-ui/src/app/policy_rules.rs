@@ -9,6 +9,7 @@ use gpui::{Context, ParentElement as _, Styled as _, Window, div, prelude::Fluen
 
 use super::CaelumApp;
 use super::rooms::field_row;
+use crate::i18n::{t, tr};
 use crate::icons::Icon;
 use crate::pages::section;
 use crate::theme::{Palette, Type as _};
@@ -65,22 +66,21 @@ impl CaelumApp {
             .error
             .clone()
             .map(|error| div().t_small().text_color(palette.destructive).child(error));
-        let banned = section("Who and what it bans", palette);
+        let banned = section(t("rules-who-and-what-it"), palette);
         let Some(rules) = &page.rules else {
-            let waiting = error.is_none().then(|| note("Loading…".into()));
+            let waiting = error.is_none().then(|| note(t("loading").into()));
             return vec![banned.children(error).children(waiting)];
         };
         let mut sections = Vec::new();
         let mut error = error;
         if rules.can_change {
-            let about = "People, by an address such as @spammer:example.org, servers and rooms. * \
-                         stands for any text, so *.example.org is every server under example.org.";
+            let about = t("rules-people-address-such-spammer");
             sections.push(
-                section("New rule", palette)
+                section(t("rules-new-rule"), palette)
                     .child(note(about.into()))
                     .child(text_field(
                         "rule-entity",
-                        "Person, server or room",
+                        t("rules-person-server-room"),
                         &self.rooms.rule_entity,
                         palette,
                         window,
@@ -88,9 +88,9 @@ impl CaelumApp {
                     ))
                     .child(field_row(
                         "rule-reason",
-                        "Reason",
+                        t("reason"),
                         &self.rooms.rule_reason,
-                        if page.changing { "Saving…" } else { "Ban" },
+                        if page.changing { t("saving") } else { t("ban") },
                         palette,
                         window,
                         cx,
@@ -148,7 +148,7 @@ impl CaelumApp {
                         Icon::X,
                         14.,
                         palette.muted_foreground,
-                        "Take the rule back",
+                        t("rules-take-rule-back"),
                         palette,
                         cx.listener(move |this, _, _, cx| {
                             let entity = entity.clone();
@@ -162,15 +162,14 @@ impl CaelumApp {
             banned
                 .children(error)
                 .when(rules.rules.is_empty(), |d| {
-                    d.child(note("Nobody and nothing so far.".into()))
+                    d.child(note(t("rules-nobody-nothing-far").into()))
                 })
                 .children(rows)
                 .when(more > 0, |d| {
-                    let find = match rules.can_change {
-                        true => " Type an address above to find it.",
-                        false => "",
-                    };
-                    d.child(note(format!("And {more} more.{find}")))
+                    d.child(note(match rules.can_change {
+                        true => tr!("rules-more-find", count = more),
+                        false => tr!("and-more", count = more),
+                    }))
                 }),
         );
         sections

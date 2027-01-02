@@ -10,6 +10,7 @@ use gpui::{Context, Window};
 use super::CaelumApp;
 use super::overlays::Purpose;
 use crate::Shared;
+use crate::i18n::{t, tr};
 
 impl CaelumApp {
     /// Takes what the user shared from another app.
@@ -22,9 +23,8 @@ impl CaelumApp {
         window.activate_window();
         if shared.unread > 0 {
             let error = match shared.unread {
-                1 if shared.files.is_empty() => "The file could not be read.".to_owned(),
-                1 => "One of the files could not be read.".to_owned(),
-                n => format!("{n} files could not be read."),
+                1 if shared.files.is_empty() => t("share-unreadable").to_owned(),
+                count => tr!("share-some-unreadable", count = count),
             };
             self.chat.update(cx, |chat, cx| {
                 chat.error = Some(error);
@@ -35,7 +35,7 @@ impl CaelumApp {
             return;
         }
         if self.chat.read(cx).signed_in().next().is_none() {
-            let text = format!("Sign in to {} to share that.", app().name);
+            let text = tr!("share-sign-share", app = app().name);
             self.chat.update(cx, |chat, cx| chat.set_notice(text, cx));
         }
         self.from_outside.shared = Some(shared);

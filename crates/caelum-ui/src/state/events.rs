@@ -14,6 +14,7 @@ use super::{
     Account, Avatar, ChatEvent, ChatState, Connection, KeyFile, LinkPreview, Linking, Preview,
     RecoveryTask, ShownLink, ThreadList, WhileAway,
 };
+use crate::i18n::{t, tr};
 
 impl ChatState {
     pub(crate) fn apply(&mut self, id: AccountId, event: BackendEvent, cx: &mut Context<Self>) {
@@ -68,7 +69,7 @@ impl ChatState {
             BackendEvent::SessionEnded(end) => {
                 account.ended = Some(end);
                 account.status = String::new();
-                account.connection = Connection::Offline("signed out by the server".into());
+                account.connection = Connection::Offline(t("app-signed-out-server").into());
             }
             BackendEvent::LoginFailed(reason) => {
                 if account.signing_in {
@@ -536,7 +537,7 @@ impl ChatState {
                     (Some(_), Ok(())) => self.pages.room_form = None,
                     // Closed meanwhile: only trouble is worth telling.
                     (None, Err(error)) => {
-                        self.set_notice(format!("The settings were not saved: {error}"), cx)
+                        self.set_notice(tr!("app-settings-not-saved", error = error), cx)
                     }
                     (None, Ok(())) => {}
                 }
@@ -745,7 +746,7 @@ impl ChatState {
                 account.packs.listed.insert(conversation, packs);
             }
             MediaEvent::PackFailed(reason) => {
-                self.error = Some(format!("Could not change the pack: {reason}"));
+                self.error = Some(tr!("app-could-not-change-pack", reason = reason));
             }
         }
     }

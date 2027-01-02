@@ -20,6 +20,7 @@ use gpui::{
 use super::CaelumApp;
 use super::video::render_image;
 use crate::VideoFrame;
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::layout::slot_bar;
 use crate::motion::HoverFade;
@@ -232,10 +233,10 @@ fn elapsed(call: &Current, cx: &App) -> Option<Duration> {
 /// How the call stands, in a word or as its length.
 fn standing(call: &Current, cx: &App) -> String {
     match call.phase {
-        Phase::Calling => "Calling…".into(),
-        Phase::Ringing => "Ringing…".into(),
-        Phase::Connecting => "Connecting…".into(),
-        Phase::Interrupted => "Connection lost. Waiting for it to come back…".into(),
+        Phase::Calling => t("call-calling").into(),
+        Phase::Ringing => t("call-ringing").into(),
+        Phase::Connecting => t("connecting").into(),
+        Phase::Interrupted => t("call-connection-lost-waiting-come").into(),
         Phase::On => format_duration(elapsed(call, cx).map_or(0, |t| t.as_millis() as u64)),
     }
 }
@@ -289,9 +290,9 @@ impl CallView {
                     "call-sound",
                     if muted { Icon::MicOff } else { Icon::Mic },
                     if muted {
-                        "Turn the microphone on"
+                        t("call-turn-microphone")
                     } else {
-                        "Mute"
+                        t("mute")
                     },
                     if muted { lit } else { quiet },
                     size,
@@ -305,9 +306,9 @@ impl CallView {
                         "call-loudspeaker",
                         Icon::Volume2,
                         if loud {
-                            "Turn the loudspeaker off"
+                            t("call-turn-loudspeaker-off")
                         } else {
-                            "Turn the loudspeaker on"
+                            t("call-turn-loudspeaker")
                         },
                         if loud { lit } else { quiet },
                         size,
@@ -325,9 +326,9 @@ impl CallView {
                         "call-camera",
                         if films { Icon::Video } else { Icon::VideoOff },
                         if films {
-                            "Turn the camera off"
+                            t("call-turn-camera-off")
                         } else {
-                            "Turn the camera on"
+                            t("call-turn-camera")
                         },
                         if films { lit } else { quiet },
                         size,
@@ -341,7 +342,7 @@ impl CallView {
                     d.child(control(
                         "call-switch-camera",
                         Icon::SwitchCamera,
-                        "Use the other camera",
+                        t("call-use-other-camera"),
                         quiet,
                         size,
                         palette,
@@ -359,9 +360,9 @@ impl CallView {
                         "call-screen",
                         Icon::ScreenShare,
                         match (shares, call.screen_sounds) {
-                            (true, true) => "Stop sharing your screen and its sound",
-                            (true, false) => "Stop sharing your screen",
-                            (false, _) => "Share your screen",
+                            (true, true) => t("call-stop-sharing-screen-sound"),
+                            (true, false) => t("call-stop-sharing-screen"),
+                            (false, _) => t("call-share-screen"),
                         },
                         (rest, hover, ink),
                         size,
@@ -376,7 +377,7 @@ impl CallView {
                 .child(control(
                     "call-end",
                     Icon::PhoneOff,
-                    "Hang up",
+                    t("call-hang-up"),
                     end,
                     size,
                     palette,
@@ -410,7 +411,7 @@ impl CallView {
     fn render_bar(&self, palette: &Palette, cx: &Context<Self>) -> Option<AnyElement> {
         let call = self.chat.read(cx).calls.current.as_ref()?;
         let ink = palette.foreground;
-        let label = format!("Show the call with {}", call.name);
+        let label = tr!("call-show-call", name = call.name.as_str());
         Some(
             slot_bar(palette)
                 .bg(palette.accent_subtle)
@@ -647,9 +648,9 @@ impl CallView {
                 Icon::Maximize2
             },
             if full {
-                "Make the call smaller"
+                t("call-make-call-smaller")
             } else {
-                "Fill the window with the call"
+                t("call-fill-window-call")
             },
             (
                 gpui::transparent_black(),
@@ -701,9 +702,9 @@ impl CallView {
                                 div().t_body().text_color(palette.muted_foreground).child(
                                     match call.phase {
                                         Phase::On if call.rang => {
-                                            "It rang for everyone. Nobody else is here yet.".into()
+                                            t("call-rang-everyone-nobody-else").into()
                                         }
-                                        Phase::On => "Nobody else is here yet.".to_owned(),
+                                        Phase::On => t("call-nobody-else-yet").to_owned(),
                                         _ => stands.clone(),
                                     },
                                 ),
@@ -862,17 +863,19 @@ impl CaelumApp {
         let names = self.chat.read(cx).ongoing_call();
         let text = match names {
             [] => return None,
-            [one] => format!("{one} is in a call."),
-            [one, two] => format!("{one} and {two} are in a call."),
-            [one, two, more @ ..] => {
-                let others = if more.len() == 1 { "other" } else { "others" };
-                format!("{one}, {two} and {} {others} are in a call.", more.len())
-            }
+            [one] => tr!("call-goes-on-one", a = one.as_str()),
+            [one, two] => tr!("call-goes-on-two", a = one.as_str(), b = two.as_str()),
+            [one, two, more @ ..] => tr!(
+                "call-goes-on-many",
+                a = one.as_str(),
+                b = two.as_str(),
+                count = more.len()
+            ),
         };
         let join = self.offers_calls(cx).then(|| {
             button(
                 "call-join",
-                "Join",
+                t("join"),
                 ButtonKind::Primary,
                 palette,
                 cx.listener(|this, _, _, cx| this.call(false, CallKind::Usual, cx)),
@@ -941,13 +944,12 @@ impl CaelumApp {
         let picture = account
             .zip(conversation)
             .and_then(|(a, c)| a.avatar_image(c.avatar.as_deref()));
-        let kind = match (call.video, call.group) {
-            (true, _) => "Video call",
-            (false, _) => "Voice call",
-        };
-        let under = match conversation.filter(|_| call.group) {
-            Some(conversation) => format!("{kind} in {}", conversation.name),
-            None => kind.to_owned(),
+        let room = conversation.filter(|_| call.group);
+        let under = match (room, call.video) {
+            (Some(room), true) => tr!("video-call-in", name = room.name.as_str()),
+            (Some(room), false) => tr!("voice-call-in", name = room.name.as_str()),
+            (None, true) => t("video-call").to_owned(),
+            (None, false) => t("voice-call").to_owned(),
         };
         let action = |id: &str| gpui::ElementId::Name(format!("{id}-{}", call.call.0).into());
         let (answer, film, decline) = (call.call.clone(), call.call.clone(), call.call.clone());
@@ -991,7 +993,7 @@ impl CaelumApp {
                     .gap_2()
                     .child(button(
                         action("call-decline"),
-                        "Decline",
+                        t("decline"),
                         ButtonKind::Danger,
                         palette,
                         cx.listener(move |this, _, _, cx| {
@@ -1003,7 +1005,7 @@ impl CaelumApp {
                         d.child(icon_label_button(
                             action("call-answer-video"),
                             Icon::Video,
-                            "With video",
+                            t("call-video"),
                             ButtonKind::Secondary,
                             palette,
                             cx.listener(move |this, _, window, cx| {
@@ -1014,7 +1016,11 @@ impl CaelumApp {
                     .child(icon_label_button(
                         action("call-answer"),
                         Icon::Phone,
-                        if busy { "Hang up and answer" } else { "Answer" },
+                        if busy {
+                            t("call-hang-up-answer")
+                        } else {
+                            t("answer")
+                        },
                         ButtonKind::Primary,
                         palette,
                         cx.listener(move |this, _, window, cx| {

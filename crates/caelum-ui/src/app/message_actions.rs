@@ -91,7 +91,7 @@ impl CaelumApp {
             && message.kind != MessageKind::Redacted
             && (!visits || has_one);
         let label = match visits {
-            true => "Open thread",
+            true => t("message-thread-open"),
             false => t("menu-reply-thread"),
         };
         offered.then(|| (super::message::thread_root(message), label))
@@ -169,15 +169,17 @@ impl CaelumApp {
         let id = message.id.clone();
         let react = features.reactions.then(|| {
             let id = id.clone();
-            button("bar-react", Icon::FaceSlightlySmilingPlus, "React")(Box::new(
-                move |this, _, window, cx| {
-                    this.toggle_emoji(EmojiTarget::Reaction(id.clone()), window, cx)
-                },
-            ))
+            button(
+                "bar-react",
+                Icon::FaceSlightlySmilingPlus,
+                t("message-react"),
+            )(Box::new(move |this, _, window, cx| {
+                this.toggle_emoji(EmojiTarget::Reaction(id.clone()), window, cx)
+            }))
         });
         let reply = self.answers(cx).then(|| {
             let message = message.clone();
-            button("bar-reply", Icon::Reply, "Reply")(Box::new(move |this, _, window, cx| {
+            button("bar-reply", Icon::Reply, t("reply"))(Box::new(move |this, _, window, cx| {
                 this.reply_to(&message, window, cx)
             }))
         });
@@ -188,7 +190,7 @@ impl CaelumApp {
         });
         let more = {
             let id = id.clone();
-            button("bar-more", Icon::EllipsisVertical, "More")(Box::new(
+            button("bar-more", Icon::EllipsisVertical, t("more"))(Box::new(
                 move |this, event, _, cx| this.open_message_menu(id.clone(), event.position(), cx),
             ))
         };

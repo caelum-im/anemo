@@ -8,6 +8,7 @@ use gpui::Context;
 use web_time::Duration;
 
 use super::{CaelumApp, SideTab};
+use crate::i18n::{t, tr};
 
 const MINUTE_MS: i64 = 60_000;
 
@@ -22,14 +23,16 @@ fn time_there(zone: &str, now_ms: i64, own_offset: i32) -> Option<String> {
     let there = now.to_zoned_datetime(zone);
     let minutes = (there.offset().seconds() - own_offset) / 60;
     let apart = match (minutes.abs() / 60, minutes.abs() % 60) {
-        (0, 0) => return Some("Their time is the same as yours".to_owned()),
-        (0, minutes) => format!("{minutes} min"),
-        (hours, 0) => format!("{hours} h"),
-        (hours, minutes) => format!("{hours} h {minutes} min"),
+        (0, 0) => return Some(t("clock-same").to_owned()),
+        (0, minutes) => tr!("clock-minutes", count = minutes),
+        (hours, 0) => tr!("clock-hours", count = hours),
+        (hours, minutes) => tr!("clock-hours-minutes", hours = hours, minutes = minutes),
     };
-    let way = if minutes > 0 { "ahead of" } else { "behind" };
     let clock = crate::times::clock(there.hour() as u32, there.minute() as u32);
-    Some(format!("Their time is {clock}, {apart} {way} yours"))
+    Some(match minutes > 0 {
+        true => tr!("clock-ahead", time = clock, apart = apart),
+        false => tr!("clock-behind", time = clock, apart = apart),
+    })
 }
 
 /// The time now for someone in `zone`, in words.

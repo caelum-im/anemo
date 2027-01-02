@@ -727,7 +727,7 @@ impl CaelumApp {
                 Icon::FaceSlightlySmiling,
                 20.,
                 palette.muted_foreground,
-                t("write-emoji"),
+                t("emoji"),
                 palette,
                 cx.listener(|this, _, window, cx| {
                     this.toggle_emoji(emoji::EmojiTarget::Composer, window, cx)
@@ -767,7 +767,7 @@ impl CaelumApp {
                 Icon::SendHorizontal,
                 18.,
                 palette.primary_foreground,
-                t("write-send"),
+                t("send"),
                 palette,
                 cx.listener(|this, _, window, cx| {
                     this.send(window, cx);
@@ -861,7 +861,7 @@ impl CaelumApp {
                 let toned = self.in_chosen_tone(emoji, cx);
                 (
                     "emoji-suggestion",
-                    format!("Write {}", emoji.name()),
+                    tr!("write-write", name = emoji.name()),
                     // layout: the emoji is a picture
                     glyph().text_lg().child(toned).into_any_element(),
                     format!(":{name}:"),
@@ -873,7 +873,7 @@ impl CaelumApp {
                 let name = format!(":{}:", image.shortcode);
                 (
                     "emoji-suggestion",
-                    format!("Write {name}"),
+                    tr!("write-write", name = name.as_str()),
                     glyph()
                         .children(picture.map(|picture| picture.contain(22., 22.)))
                         .into_any_element(),
@@ -983,7 +983,7 @@ impl CaelumApp {
         let remove = with_tooltip(
             Button::new(("detach", ix))
                 .debug_selector(move || format!("detach-{ix}"))
-                .accessibility_label(format!("Remove {name}"))
+                .accessibility_label(tr!("write-remove", name = name.as_str()))
                 .flex()
                 .flex_none()
                 // layout: only the circle in its corner shows.

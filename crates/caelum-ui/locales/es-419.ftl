@@ -36,8 +36,6 @@ show-video = Mostrar video
 ## The menu of a message
 
 menu-who-reacted = Quién reaccionó
-menu-unpin = Dejar de fijar
-menu-report = Reportar
 
 ## Translating a message
 

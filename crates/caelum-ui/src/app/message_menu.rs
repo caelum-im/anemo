@@ -328,7 +328,7 @@ impl CaelumApp {
             items.push(MenuItem::action(
                 format!("copy-link-{}", message.id),
                 Icon::Link,
-                t("menu-copy-link"),
+                t("copy-link"),
                 self.menu_action(cx, move |this, _, cx| this.copy_link(&link, cx)),
             ));
         }
@@ -412,7 +412,7 @@ impl CaelumApp {
                     Some(_)
                         if !message.more_files.is_empty() && self.chat.read(cx).covers(&file) =>
                     {
-                        format!("Save file {n}")
+                        tr!("menu-save-file-number", number = n)
                     }
                     Some(attachment) if !message.more_files.is_empty() => {
                         tr!("menu-save-file", name = attachment.name.as_str())
@@ -452,11 +452,7 @@ impl CaelumApp {
             items.push(MenuItem::action(
                 format!("pin-{}", message.id),
                 if pinned { Icon::PinOff } else { Icon::Pin },
-                if pinned {
-                    t("menu-unpin")
-                } else {
-                    t("menu-pin")
-                },
+                if pinned { t("unpin") } else { t("menu-pin") },
                 self.menu_action(cx, move |this, _, cx| {
                     let event_id = event_id.clone();
                     this.chat.update(cx, |chat, _| {
@@ -490,7 +486,7 @@ impl CaelumApp {
             items.push(MenuItem::action(
                 format!("report-{}", message.id),
                 Icon::Flag,
-                t("menu-report"),
+                t("report"),
                 self.menu_action(cx, move |this, window, cx| {
                     this.start_report(
                         ReportTarget::Message {

@@ -6,7 +6,7 @@
 
 use std::ops::Range;
 
-use caelum_core::{HistoryVisibility, Member, Membership, Presence, RoomSettings};
+use caelum_core::{HistoryVisibility, Member, Membership, OWNER_POWER, Presence, RoomSettings};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -255,11 +255,10 @@ impl CaelumApp {
         let member = chat.open_members()?.get(ix)?;
         let detail = member_detail(member);
         // What the heading over them does not say.
-        let role = member
-            .role()
-            .filter(|role| member.serves || !matches!(*role, "Admin" | "Moderator"));
+        let under_it = member.power >= 50 && member.power != OWNER_POWER;
+        let role = crate::words::role(member).filter(|_| member.serves || !under_it);
         let name = match account.is_some_and(|a| a.user_id == member.id) {
-            true => format!("{} (you)", member.name),
+            true => tr!("name-you", name = member.name.as_str()),
             false => member.name.clone(),
         };
         let id = member.id.clone();
@@ -331,9 +330,9 @@ impl CaelumApp {
         let can = info.protocol.capabilities();
         let field = crate::app::rooms::field_row(
             "invite",
-            "Invite by user ID",
+            t("info-invite-user-id"),
             &self.fields.invite,
-            "Invite",
+            t("invite"),
             palette,
             window,
             cx,
@@ -376,12 +375,11 @@ impl CaelumApp {
 /// from then on.
 pub(in crate::app) fn earlier_messages(room: &RoomSettings) -> Option<&'static str> {
     match room.history {
-        HistoryVisibility::Shared | HistoryVisibility::WorldReadable if room.encrypted => Some(
-            "They can read the messages sent here before they join: inviting them also sends \
-             them the keys to those.",
-        ),
+        HistoryVisibility::Shared | HistoryVisibility::WorldReadable if room.encrypted => {
+            Some(t("info-read-messages-sent-before"))
+        }
         HistoryVisibility::Shared | HistoryVisibility::WorldReadable => {
-            Some("They can read the messages sent here before they join.")
+            Some(t("info-read-messages-sent-before-join"))
         }
         HistoryVisibility::Invited | HistoryVisibility::Joined => None,
     }
@@ -407,19 +405,24 @@ struct Run<'a> {
     chosen: Option<&'a Member>,
 }
 
-/// The groups members are listed in, in their order: first those who wait
-/// for an answer.
-const GROUPS: [&str; 7] = [
-    "Requests to join",
-    "Admins",
-    "Moderators",
-    "Members",
-    "Bots and bridges",
-    "Invited",
-    "Banned",
-];
+/// How many groups members are listed in.
+const GROUPS: usize = 7;
 
-/// Which of [`GROUPS`] a member is in.
+/// What the groups are called, in their order: first those who wait for an
+/// answer.
+fn group_names() -> [&'static str; GROUPS] {
+    [
+        t("info-requests-join"),
+        t("info-admins"),
+        t("info-moderators"),
+        t("side-members"),
+        t("info-bots-bridges"),
+        t("info-invited"),
+        t("info-banned"),
+    ]
+}
+
+/// Which of the [groups](group_names) a member is in.
 fn group_of(member: &Member) -> usize {
     match member.membership {
         Membership::Knocking => 0,
@@ -446,7 +449,7 @@ fn is_found(member: &Member, query: &str) -> bool {
 /// no heading.
 fn runs<'a>(all: &'a [Member], query: &str, chosen: Option<&String>) -> Vec<Run<'a>> {
     let query = query.trim().to_lowercase();
-    let mut groups: [Vec<usize>; GROUPS.len()] = Default::default();
+    let mut groups: [Vec<usize>; GROUPS] = Default::default();
     for (ix, member) in all.iter().enumerate() {
         if query.is_empty() || is_found(member, &query) {
             groups[group_of(member)].push(ix);
@@ -454,7 +457,7 @@ fn runs<'a>(all: &'a [Member], query: &str, chosen: Option<&String>) -> Vec<Run<
     }
     let alone = groups.iter().filter(|g| !g.is_empty()).count() == 1 && !groups[3].is_empty();
     let mut runs: Vec<Run> = Vec::new();
-    for (label, members) in GROUPS.into_iter().zip(groups) {
+    for (label, members) in group_names().into_iter().zip(groups) {
         if members.is_empty() {
             continue;
         }
@@ -500,8 +503,8 @@ pub(in crate::app) fn presence_line(presence: Option<Presence>, status: Option<&
 /// The line under a member's name.
 fn member_detail(member: &Member) -> String {
     let state = match member.membership {
-        Membership::Invited => "Invited",
-        Membership::Knocking => "Asks to join",
+        Membership::Invited => t("info-invited"),
+        Membership::Knocking => t("info-asks-join"),
         _ => return member.id.clone(),
     };
     format!("{} · {state}", member.id)

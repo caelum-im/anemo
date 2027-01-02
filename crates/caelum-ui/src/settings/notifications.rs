@@ -9,7 +9,7 @@ use gpui::{Context, ParentElement as _, Styled as _, Window, div};
 
 use super::{SettingsPanel, row_of_choices};
 use crate::app_name;
-use crate::i18n::t;
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::layout::{chip_row, row_gap};
 use crate::motion::HoverFadeExt as _;
@@ -18,17 +18,19 @@ use crate::widgets::{ButtonKind, button, icon_button, switch, text_field};
 use crate::zoom::px;
 
 /// What of someone's messages can notify, apart from the rest.
-pub(crate) const PERSON_LEVELS: [(NotifyLevel, &str); 2] = [
-    (NotifyLevel::All, "All messages"),
-    (NotifyLevel::Mentions, "Mentions only"),
-];
+pub(crate) fn person_levels() -> [(NotifyLevel, &'static str); 2] {
+    [
+        (NotifyLevel::All, t("notify-all")),
+        (NotifyLevel::Mentions, t("notify-mentions")),
+    ]
+}
 
 /// How messages arrive while the app is closed, unless it stays connected.
 fn closed_meaning(state: &crate::BackgroundState, app: &str) -> String {
     match &state.push_app {
-        Some(name) if state.push => format!("{name} wakes {app} for new messages"),
-        _ if state.push => format!("Your push service wakes {app} for new messages"),
-        _ => format!("Messages arrive only while {app} is open or in your recent apps"),
+        Some(name) if state.push => tr!("notify-wakes-new-messages", name = name, app = app),
+        _ if state.push => tr!("notify-push-service-wakes-new", app = app),
+        _ => tr!("notify-messages-arrive-while-open", app = app),
     }
 }
 
@@ -89,10 +91,10 @@ impl SettingsPanel {
         let mut section = div().flex().flex_col().gap_4();
         let all = self.render_switch(
             "notify-me",
-            "Notify me",
+            t("notify-notify"),
             match defaults.all_off {
-                false => "As set below and in each chat",
-                true => "None of the account’s apps notifies you, not even of mentions",
+                false => t("notify-set-below-chat"),
+                true => t("notify-none-accounts-apps-notifies"),
             },
             !defaults.all_off,
             palette,
@@ -104,16 +106,16 @@ impl SettingsPanel {
             return section;
         }
         for (direct, title, chosen) in [
-            (true, "Chats with one person", defaults.direct),
-            (false, "Rooms", defaults.groups),
+            (true, t("notify-chats-person"), defaults.direct),
+            (false, t("list-rooms"), defaults.groups),
         ] {
             let mut list = crate::widgets::radio_list();
             for (level, name, meaning) in [
-                (NotifyLevel::All, "All messages", "Every new message"),
+                (NotifyLevel::All, t("notify-all"), t("every-new-message")),
                 (
                     NotifyLevel::Mentions,
-                    "Mentions only",
-                    "Messages that mention you or one of your keywords",
+                    t("notify-mentions"),
+                    t("messages-mention-keywords"),
                 ),
             ] {
                 let on = chosen == Some(level);
@@ -151,14 +153,14 @@ impl SettingsPanel {
                     .flex()
                     .flex_col()
                     .gap(row_gap(space::CHIP, 4.))
-                    .child(label("How they notify"))
+                    .child(label(t("notify-how-they-notify")))
                     .children(alerts),
             );
         }
         let keywords = defaults.keywords.iter().map(|keyword| {
             let word = keyword.clone();
             crate::widgets::Button::new(gpui::ElementId::Name(format!("keyword-{keyword}").into()))
-                .accessibility_label(format!("Remove the keyword {keyword}"))
+                .accessibility_label(tr!("notify-remove-keyword", keyword = keyword))
                 .flex()
                 .items_center()
                 .gap_1()
@@ -191,7 +193,7 @@ impl SettingsPanel {
                     .gap_2()
                     .child(div().flex_1().min_w_0().child(text_field(
                         "keyword",
-                        "Keywords that notify you",
+                        t("notify-keywords-notify"),
                         &self.keyword,
                         palette,
                         window,
@@ -200,7 +202,7 @@ impl SettingsPanel {
                     .child(
                         button(
                             "keyword-submit",
-                            "Add",
+                            t("add"),
                             ButtonKind::Secondary,
                             palette,
                             cx.listener(|this, _, window, cx| this.add_keyword(window, cx)),
@@ -220,7 +222,7 @@ impl SettingsPanel {
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(label("Rules of other apps"))
+                        .child(label(t("notify-rules-other-apps")))
                         .children(rules),
                 )
             })
@@ -236,7 +238,7 @@ impl SettingsPanel {
         cx: &Context<Self>,
     ) -> gpui::Div {
         let rows = people.iter().map(|(user, level)| {
-            let choices = PERSON_LEVELS.map(|(value, name)| {
+            let choices = person_levels().map(|(value, name)| {
                 let (on, user) = (value == *level, user.clone());
                 crate::app::choice_chip(format!("person-{user}-{value:?}"), name, None, on, palette)
                     .accessibility_label(format!("{user}: {name}"))
@@ -254,7 +256,7 @@ impl SettingsPanel {
                 .child(icon_button(
                     gpui::ElementId::Name(format!("person-remove-{user}").into()),
                     Icon::X,
-                    "Notify me of theirs as of all others",
+                    t("notify-others"),
                     palette,
                     cx.listener(move |this, _, _, cx| {
                         let (user, level) = (gone.clone(), NotifyLevel::Default);
@@ -274,7 +276,7 @@ impl SettingsPanel {
                     .gap_2()
                     .child(div().flex_1().min_w_0().child(text_field(
                         "person",
-                        "People with a setting of their own",
+                        t("notify-people-setting-own"),
                         &self.person,
                         palette,
                         window,
@@ -283,7 +285,7 @@ impl SettingsPanel {
                     .child(
                         button(
                             "person-submit",
-                            "Add",
+                            t("add"),
                             ButtonKind::Secondary,
                             palette,
                             cx.listener(|this, _, window, cx| this.add_person(window, cx)),
@@ -331,7 +333,7 @@ impl SettingsPanel {
             .child(icon_button(
                 gpui::ElementId::Name(format!("rule-remove-{gone}").into()),
                 Icon::X,
-                "Remove the rule",
+                t("notify-remove-rule"),
                 palette,
                 cx.listener(move |this, _, _, cx| {
                     let (id, on) = (gone.clone(), None);
@@ -350,21 +352,21 @@ impl SettingsPanel {
         cx: &Context<Self>,
     ) -> gpui::Div {
         let name = match about {
-            NotifyAbout::Direct => "Chats with one person",
-            NotifyAbout::Groups => "Rooms",
-            NotifyAbout::Mention => "Mentions of you",
-            NotifyAbout::RoomMention => "Mentions of everyone",
-            NotifyAbout::Keyword => "Your keywords",
+            NotifyAbout::Direct => t("notify-chats-person"),
+            NotifyAbout::Groups => t("list-rooms"),
+            NotifyAbout::Mention => t("notify-mentions-of-you"),
+            NotifyAbout::RoomMention => t("notify-mentions-everyone"),
+            NotifyAbout::Keyword => t("notify-keywords"),
             NotifyAbout::Invite => t("part-invitations"),
-            NotifyAbout::Call => "Calls",
-            NotifyAbout::Bot => "Messages from bots",
+            NotifyAbout::Call => t("notify-calls"),
+            NotifyAbout::Bot => t("notify-messages-bots"),
         };
         let choice = |label: &'static str, on: bool, changed: Alert| {
             crate::app::choice_chip(format!("alert-{about:?}-{label}"), label, None, on, palette)
-                .accessibility_label(format!(
-                    "{name}: {label}, {}",
-                    if on { "on" } else { "off" }
-                ))
+                .accessibility_label(match on {
+                    true => tr!("alert-on", name = name, label = label),
+                    false => tr!("alert-off", name = name, label = label),
+                })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let alert = changed;
                     this.send(AccountCommand::SetAlert { about, alert }, cx);
@@ -386,14 +388,11 @@ impl SettingsPanel {
             .flex()
             .gap_2()
             .when(about.can_turn_off(), |d| {
-                d.child(choice("Notify", alert.on, on))
+                d.child(choice(t("notify-alert"), alert.on, on))
             })
             .when(alert.on && about != NotifyAbout::Bot, |d| {
-                d.child(choice("Sound", alert.sound, sound)).child(choice(
-                    "Highlight",
-                    alert.highlight,
-                    highlight,
-                ))
+                d.child(choice(t("notify-sound"), alert.sound, sound))
+                    .child(choice(t("notify-highlight"), alert.highlight, highlight))
             });
         row_of_choices(name, choices, palette)
     }
@@ -407,8 +406,8 @@ impl SettingsPanel {
     ) -> gpui::Div {
         let app = app_name();
         let keeps = match state.icon {
-            true => "Messages keep arriving; its icon opens the window again, and quits".to_owned(),
-            false => format!("Messages keep arriving; starting {app} again opens its window"),
+            true => t("notify-messages-keep-arriving-icon").to_owned(),
+            false => tr!("notify-messages-keep-arriving-starting", app = app),
         };
         div()
             .flex()
@@ -416,7 +415,7 @@ impl SettingsPanel {
             .gap_3()
             .child(self.render_switch(
                 "run-on",
-                "Keep running when I close the window",
+                t("notify-keep-running-close-window"),
                 keeps,
                 state.after_close,
                 palette,
@@ -425,10 +424,10 @@ impl SettingsPanel {
             ))
             .child(self.render_switch(
                 "run-at-login",
-                format!("Start {app} when I sign in to this computer"),
+                tr!("notify-start-sign-computer", app = app),
                 match state.after_close {
-                    true => "It starts without its window",
-                    false => "It opens its window",
+                    true => t("notify-starts-without-window"),
+                    false => t("notify-opens-window"),
                 },
                 state.at_login,
                 palette,
@@ -439,7 +438,7 @@ impl SettingsPanel {
                 div()
                     .t_meta()
                     .text_color(palette.muted_foreground)
-                    .child("Goes for all your accounts on this computer."),
+                    .child(t("notify-goes-accounts-computer")),
             )
     }
 
@@ -455,7 +454,7 @@ impl SettingsPanel {
         crate::set_runs_on((running.state)().after_close, cx);
         if let Err(e) = set {
             self.chat.update(cx, |chat, cx| {
-                chat.error = Some(format!("Could not change that: {e}"));
+                chat.error = Some(tr!("notify-could-not-change", error = e.to_string()));
                 cx.notify();
             });
         }
@@ -471,8 +470,8 @@ impl SettingsPanel {
         let app = app_name();
         let list = self.render_switch(
             "stay-connected",
-            "Stay connected",
-            format!("Messages arrive while {app} is closed; uses more battery"),
+            t("stay-connected"),
+            tr!("notify-messages-arrive-while-closed", app = app),
             state.stay_connected,
             palette,
             cx,
@@ -480,11 +479,8 @@ impl SettingsPanel {
         );
         let now = (!state.stay_connected).then(|| format!("{}.", closed_meaning(&state, app)));
         let goes_for = match state.push {
-            true => "Goes for all your accounts on this device.".to_owned(),
-            false => format!(
-                "Goes for all your accounts on this device. To save battery, install a UnifiedPush \
-                 app such as ntfy instead: it wakes {app} when a message arrives."
-            ),
+            true => t("notify-goes-accounts-device").to_owned(),
+            false => tr!("notify-goes-accounts-device-save", app = app),
         };
         let note = now
             .into_iter()
@@ -503,13 +499,15 @@ impl SettingsPanel {
                     .child(note),
             )
             .when(state.stay_connected && !state.unrestricted, |d| {
-                d.child(div().t_small().text_color(palette.foreground).child(format!(
-                    "Android limits what {app} does in the background, which can delay messages \
-                     or stop them."
-                )))
+                d.child(
+                    div()
+                        .t_small()
+                        .text_color(palette.foreground)
+                        .child(tr!("notify-android-limits-background-delay", app = app)),
+                )
                 .child(div().flex().child(button(
                     "background-unrestricted",
-                    "Lift the limits",
+                    t("notify-lift-limits"),
                     ButtonKind::Secondary,
                     palette,
                     cx.listener(|this, _, _, _| {

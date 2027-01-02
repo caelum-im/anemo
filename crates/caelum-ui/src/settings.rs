@@ -20,6 +20,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crate::app::choice_chip;
+use crate::hints::hint;
 use crate::i18n::t;
 use crate::layout::chip_row;
 use crate::zoom::px;
@@ -42,7 +43,7 @@ use crate::widgets::{ButtonKind, KeepInView, button, radio_list, switch_row, tex
 
 pub(crate) use backup::pick_backup;
 use keys::KeyTransfer;
-pub(crate) use notifications::PERSON_LEVELS;
+pub(crate) use notifications::person_levels;
 pub use profile::{presence_chip, presence_choices};
 pub(crate) use sessions::last_seen;
 
@@ -200,9 +201,10 @@ impl SettingsPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Your name"));
-        let status =
-            cx.new(|cx| InputState::new(window, cx).placeholder("In a meeting, on holiday…"));
+        let name = cx.new(|cx| InputState::new(window, cx));
+        hint(&name, || t("settings-name"), window, cx);
+        let status = cx.new(|cx| InputState::new(window, cx));
+        hint(&status, || t("settings-meeting-holiday"), window, cx);
         let device_name = cx.new(|cx| InputState::new(window, cx));
         let password = cx.new(|cx| InputState::new(window, cx).masked(true));
         let current_password = cx.new(|cx| InputState::new(window, cx).masked(true));
@@ -212,10 +214,10 @@ impl SettingsPanel {
         let key_passphrase = cx.new(|cx| InputState::new(window, cx).masked(true));
         let backup_passphrase = cx.new(|cx| InputState::new(window, cx).masked(true));
         let key_repeat = cx.new(|cx| InputState::new(window, cx).masked(true));
-        let recovery_key = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("EsTx xxxx xxxx … or your passphrase")
-        });
-        let keyword = cx.new(|cx| InputState::new(window, cx).placeholder("A word or a name"));
+        let recovery_key = cx.new(|cx| InputState::new(window, cx));
+        hint(&recovery_key, || t("recovery-key-example"), window, cx);
+        let keyword = cx.new(|cx| InputState::new(window, cx));
+        hint(&keyword, || t("settings-word-name"), window, cx);
         let person = cx.new(|cx| InputState::new(window, cx).placeholder("@friend:example.org"));
         let refused = cx.new(|cx| InputState::new(window, cx).placeholder("@someone:example.org"));
         let allowed = cx.new(|cx| InputState::new(window, cx).placeholder("@friend:example.org"));
@@ -224,15 +226,18 @@ impl SettingsPanel {
             cx.new(|cx| InputState::new(window, cx).placeholder("@someone:example.org"));
         let policy_list = cx.new(|cx| InputState::new(window, cx).placeholder("#list:example.org"));
         let pronouns = cx.new(|cx| InputState::new(window, cx).placeholder("they/them"));
-        let biography = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .auto_grow(2, 8)
-                .placeholder("Anything you would like others to know")
-        });
+        let biography = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8));
+        hint(
+            &biography,
+            || t("settings-anything-like-others-know"),
+            window,
+            cx,
+        );
         hooks.bind_input(&biography, crate::ime::Field::Prose, window, cx);
-        let new_list = cx.new(|cx| InputState::new(window, cx).placeholder("Spammers"));
-        let address =
-            cx.new(|cx| InputState::new(window, cx).placeholder("you@example.org or +44 …"));
+        let new_list = cx.new(|cx| InputState::new(window, cx));
+        hint(&new_list, || t("settings-spammers"), window, cx);
+        let address = cx.new(|cx| InputState::new(window, cx));
+        hint(&address, || t("settings-example-org"), window, cx);
         let address_code = cx.new(|cx| InputState::new(window, cx));
         let address_password = cx.new(|cx| InputState::new(window, cx).masked(true));
         for input in [

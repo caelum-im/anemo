@@ -11,13 +11,14 @@ use gpui::{
 
 use super::{CaelumApp, format_day, format_time, message_order};
 use crate::dialog::dialog;
+use crate::i18n::{t, tr};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{ButtonKind, button};
 use crate::zoom::px;
 
 /// One version of `message` as a message of its own, `ix` in the list.
 fn version(message: &Message, ix: usize, said: &Revision) -> Message {
-    let unread = "This version cannot be read on this device.";
+    let unread = t("edits-version-cannot-read-device");
     let mut version = Message::text(
         format!("{}-version-{ix}", message.id),
         message.sender_id.clone(),
@@ -69,7 +70,7 @@ impl CaelumApp {
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(palette.muted_foreground)
                                 .child(match ix == last {
-                                    true => format!("Original · {when}"),
+                                    true => tr!("edits-original", when = when),
                                     false => when,
                                 }),
                         )
@@ -78,10 +79,13 @@ impl CaelumApp {
                 div().flex().flex_col().gap_3().children(versions)
             }
             Some(Err(error)) => div().child(line(
-                format!("Couldn’t load the edits: {error}"),
+                tr!("edits-couldnt-load-edits", error = error),
                 palette.destructive,
             )),
-            None => div().child(line("Loading the edits…".into(), palette.muted_foreground)),
+            None => div().child(line(
+                t("edits-loading-edits").into(),
+                palette.muted_foreground,
+            )),
         };
         let overlay = div()
             .id("revisions-overlay")
@@ -114,7 +118,7 @@ impl CaelumApp {
                             .flex_none()
                             .t_title()
                             .text_color(palette.foreground)
-                            .child("Edit history"),
+                            .child(t("message-history")),
                     )
                     .child(
                         div()
@@ -126,7 +130,7 @@ impl CaelumApp {
                     )
                     .child(div().flex().flex_none().justify_end().child(button(
                         "revisions-close",
-                        "Close",
+                        t("close"),
                         ButtonKind::Ghost,
                         palette,
                         cx.listener(|this, _, _, cx| {
@@ -134,6 +138,6 @@ impl CaelumApp {
                         }),
                     ))),
             );
-        Some(dialog("revisions-overlay", "Edit history", layer).into_any_element())
+        Some(dialog("revisions-overlay", t("message-history"), layer).into_any_element())
     }
 }

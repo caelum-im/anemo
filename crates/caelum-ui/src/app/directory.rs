@@ -13,7 +13,7 @@ use caelum_core::{DirectoryNetwork, Network};
 
 use super::page::{RoomsPage, member_count, rooms_failed};
 use super::{CaelumApp, choice_chip};
-use crate::i18n::t;
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::layout::chip_row;
 use crate::motion::HoverFadeExt as _;
@@ -159,12 +159,12 @@ impl CaelumApp {
                             .flex_none()
                             .t_meta()
                             .text_color(palette.muted_foreground)
-                            .child("Joined")
+                            .child(t("joined"))
                             .into_any_element()
                     } else {
                         button(
                             gpui::ElementId::Name(format!("directory-join-{}", room.id).into()),
-                            "Join",
+                            t("join"),
                             ButtonKind::Secondary,
                             palette,
                             cx.listener(move |this, _, _, cx| {
@@ -203,10 +203,10 @@ impl CaelumApp {
                 let id = DirectoryNetwork::Bridged(network.id.clone());
                 (network.name.clone(), id)
             });
-            let choices = [("This server’s".to_owned(), DirectoryNetwork::Own)]
+            let choices = [(t("directory-servers").to_owned(), DirectoryNetwork::Own)]
                 .into_iter()
                 .chain(bridged)
-                .chain([("All".to_owned(), DirectoryNetwork::All)]);
+                .chain([(t("list-all").to_owned(), DirectoryNetwork::All)]);
             chip_row()
                 .w_full()
                 .children(choices.enumerate().map(|(ix, (name, network))| {
@@ -230,20 +230,20 @@ impl CaelumApp {
             .child(field(
                 "directory-query",
                 match example {
-                    Some(example) => format!("Name or topic, or a whole name such as {example}"),
-                    None => "Name or topic".into(),
+                    Some(example) => tr!("directory-name-topic-whole-name", example = example),
+                    None => t("directory-name-topic").into(),
                 },
                 &self.rooms.directory_query,
             ))
             .child(field(
                 "directory-server",
-                "Server".into(),
+                t("server").into(),
                 &self.rooms.directory_server,
             ))
             .child(
                 button(
                     "directory-search",
-                    "Search",
+                    t("search"),
                     ButtonKind::Primary,
                     palette,
                     cx.listener(|this, _, _, cx| this.search_directory(cx)),
@@ -253,8 +253,12 @@ impl CaelumApp {
             .children(choices);
         RoomsPage {
             title: match network {
-                Some(network) => format!("Public rooms of {} on {whose}", network.name),
-                None => format!("Public rooms on {whose}"),
+                Some(network) => tr!(
+                    "directory-public-rooms",
+                    name = network.name.as_str(),
+                    server = whose
+                ),
+                None => tr!("directory-public-rooms-on", server = whose),
             },
             actions: Vec::new(),
             top,
@@ -262,13 +266,13 @@ impl CaelumApp {
             loading: directory.loading.then(|| t("loading")),
             error: directory.error.as_deref().map(rooms_failed),
             nothing: match (directory.query.is_empty(), network, example) {
-                (true, Some(network), Some(example)) => format!(
-                    "This server lists no public rooms of {} yet. Search for the whole name of \
-                     one, such as {example}, to join it.",
-                    network.name
+                (true, Some(network), Some(example)) => tr!(
+                    "directory-server-lists-no-public",
+                    name = network.name.as_str(),
+                    example = example
                 ),
-                (true, ..) => "This server lists no public rooms.".to_owned(),
-                (false, ..) => "No public room matches.".to_owned(),
+                (true, ..) => t("directory-server-lists-no-public-rooms").to_owned(),
+                (false, ..) => t("directory-no-public-room-matches").to_owned(),
             },
             more: directory.more,
         }

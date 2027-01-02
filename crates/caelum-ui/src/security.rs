@@ -7,6 +7,8 @@
 
 use std::time::Duration;
 
+use crate::hints::hint;
+use crate::i18n::{t, tr};
 use crate::layout::Edge as _;
 use crate::zoom::px;
 use caelum_core::{
@@ -103,13 +105,13 @@ impl SecurityPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let key_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("EsTx xxxx xxxx … or your passphrase")
-        });
+        let key_input = cx.new(|cx| InputState::new(window, cx));
+        hint(&key_input, || t("recovery-key-example"), window, cx);
         let check_input = cx.new(|cx| InputState::new(window, cx).placeholder("00"));
         let password_input = cx.new(|cx| InputState::new(window, cx).masked(true));
-        let passphrase_inputs = ["Optional", ""]
-            .map(|hint| cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(hint)));
+        let passphrase_inputs =
+            [(); 2].map(|()| cx.new(|cx| InputState::new(window, cx).masked(true)));
+        hint(&passphrase_inputs[0], || t("optional"), window, cx);
         let [passphrase, repeat] = &passphrase_inputs;
         for input in [
             &key_input,
@@ -250,21 +252,24 @@ impl SecurityPanel {
         let ask = ask(account)?;
         let id = account.id.clone();
         let (text, action): (SharedString, &'static str) = match (ask, &account.crypto.recovery) {
-            (Ask::SetUpRecovery, RecoveryTask::Enabling) => ("Setting up recovery…".into(), ""),
-            (Ask::SetUpRecovery, RecoveryTask::Failed(reason)) if this.read(cx).open.is_none() => {
-                (format!("Recovery setup failed: {reason}").into(), "Retry")
+            (Ask::SetUpRecovery, RecoveryTask::Enabling) => {
+                (t("security-setting-up-recovery").into(), "")
             }
+            (Ask::SetUpRecovery, RecoveryTask::Failed(reason)) if this.read(cx).open.is_none() => (
+                tr!("security-recovery-setup-failed", reason = reason).into(),
+                t("security-retry"),
+            ),
             (Ask::Verify, _) => (
-                "Verify this device to read your encrypted history.".into(),
-                "Verify",
+                t("security-verify-device-read-encrypted").into(),
+                t("verify"),
             ),
             (Ask::FinishRecovery, _) => (
-                "Enter your recovery key to finish setting up encryption here.".into(),
-                "Enter key",
+                t("security-enter-recovery-key-finish").into(),
+                t("security-enter-key"),
             ),
             (Ask::SetUpRecovery, _) => (
-                "Set up recovery so a new device can read your encrypted messages.".into(),
-                "Set up",
+                t("security-set-up-recovery-new").into(),
+                t("security-set-up"),
             ),
         };
         let panel = this.clone();
@@ -416,7 +421,7 @@ impl SecurityPanel {
             .gap_3()
             .child(text_field_with(
                 "recovery-passphrase",
-                "Passphrase",
+                t("part-passphrase"),
                 passphrase,
                 None,
                 self.passphrase_problem.is_some(),
@@ -427,7 +432,7 @@ impl SecurityPanel {
             .when(typed, |d| {
                 d.child(text_field(
                     "recovery-passphrase-repeat",
-                    "Passphrase again",
+                    t("security-passphrase-again"),
                     repeat,
                     palette,
                     window,
@@ -480,7 +485,7 @@ impl SecurityPanel {
             .gap_3()
             .child(text_field_with(
                 "reset-password",
-                "Password",
+                t("part-password"),
                 &self.password_input,
                 None,
                 retry,
@@ -494,7 +499,7 @@ impl SecurityPanel {
                         .mt(px(-4.))
                         .t_small()
                         .text_color(palette.destructive)
-                        .child("That password was not accepted."),
+                        .child(t("security-password-not-accepted")),
                 )
             })
             .into_any_element()
@@ -564,9 +569,9 @@ impl SecurityPanel {
             VerificationPeer::User(name) => Some(name.as_str()),
             VerificationPeer::OwnDevice => None,
         };
-        let other = match person {
-            Some(name) => name.to_owned(),
-            None => "the other device".to_owned(),
+        let waiting = || match person {
+            Some(name) => tr!("security-waiting", name = name),
+            None => t("security-waiting-other-device").to_owned(),
         };
         let chat = self.chat.clone();
         let id = account.clone();
@@ -583,7 +588,7 @@ impl SecurityPanel {
             let id = account.clone();
             button(
                 "verify-scan",
-                "Scan their code",
+                t("security-scan-code"),
                 kind,
                 palette,
                 move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
@@ -597,7 +602,7 @@ impl SecurityPanel {
         let emojis_button = || {
             button(
                 "verify-emojis",
-                "Compare emojis",
+                t("security-compare-emojis"),
                 ButtonKind::Secondary,
                 palette,
                 action(ChatState::verify_with_emojis),
@@ -617,24 +622,17 @@ impl SecurityPanel {
         match stage {
             VerificationStage::Incoming { device } => card(
                 palette,
-                "Verification request",
+                t("security-verification-request"),
                 match person {
-                    Some(name) => format!(
-                        "{name} wants to verify you, so each of you knows the other's messages \
-                         really come from them. Accept if you are in touch with {name} now, \
-                         in person or on a call."
-                    ),
-                    None => format!(
-                        "“{device}” wants to verify this device. Accept only if you started \
-                         this on your other device."
-                    ),
+                    Some(name) => tr!("security-wants-verify-knows-others", name = name),
+                    None => tr!("security-wants-verify-device-accept", device = device),
                 },
                 None,
                 vec![
-                    cancel_button("Decline").into_any_element(),
+                    cancel_button(t("decline")).into_any_element(),
                     button(
                         "verify-accept",
-                        "Accept",
+                        t("accept"),
                         ButtonKind::Primary,
                         palette,
                         action(ChatState::accept_verification),
@@ -645,27 +643,25 @@ impl SecurityPanel {
             VerificationStage::Waiting => card(
                 palette,
                 match person {
-                    Some(name) => format!("Waiting for {name}"),
-                    None => "Waiting for your other device".to_owned(),
+                    Some(name) => tr!("security-waiting", name = name),
+                    None => t("security-waiting-other-device").to_owned(),
                 },
                 match person {
-                    Some(name) => format!(
-                        "{name} needs to accept the request in their app. Stay in touch while \
-                         you verify, in person or on a call."
-                    ),
-                    None => "Open a client that is already signed in, such as Element, and \
-                             accept the verification request there."
-                        .to_owned(),
+                    Some(name) => tr!("security-needs-accept-request-app", name = name),
+                    None => t("security-open-client-already-signed").to_owned(),
                 },
                 None,
-                vec![cancel_button("Cancel").into_any_element()],
+                vec![cancel_button(t("cancel")).into_any_element()],
             ),
             VerificationStage::Starting => card(
                 palette,
-                "Starting verification…",
-                format!("Exchanging keys with {other}."),
+                t("security-starting-verification"),
+                match person {
+                    Some(name) => tr!("security-exchanging-keys", name = name),
+                    None => t("security-exchanging-keys-other-device").to_owned(),
+                },
                 None,
-                vec![cancel_button("Cancel").into_any_element()],
+                vec![cancel_button(t("cancel")).into_any_element()],
             ),
             VerificationStage::Compare { emojis, decimals } => {
                 let body = if emojis.is_empty() {
@@ -713,29 +709,25 @@ impl SecurityPanel {
                 card(
                     palette,
                     if emojis.is_empty() {
-                        "Compare numbers"
+                        t("security-compare-numbers")
                     } else {
-                        "Compare emojis"
+                        t("security-compare-emojis")
                     },
                     match (person, emojis.is_empty()) {
                         (Some(name), true) => {
-                            format!("Check that {name} sees the same numbers.")
+                            tr!("security-check-sees-same-numbers", name = name)
                         }
                         (Some(name), false) => {
-                            format!("Check that {name} sees the same emojis in the same order.")
+                            tr!("security-check-sees-same-emojis", name = name)
                         }
-                        (None, true) => {
-                            "Check that the other device shows the same numbers.".into()
-                        }
-                        (None, false) => "Check that the other device shows the same emojis in \
-                                          the same order."
-                            .into(),
+                        (None, true) => t("security-check-other-device-shows").into(),
+                        (None, false) => t("security-check-other-device-shows-same").into(),
                     },
                     Some(body),
                     vec![
                         button(
                             "verify-mismatch",
-                            "They don't match",
+                            t("security-they-dont-match"),
                             ButtonKind::Danger,
                             palette,
                             confirm(false),
@@ -745,7 +737,7 @@ impl SecurityPanel {
                         .into_any_element(),
                         button(
                             "verify-match",
-                            "They match",
+                            t("security-match"),
                             ButtonKind::Primary,
                             palette,
                             confirm(true),
@@ -758,13 +750,13 @@ impl SecurityPanel {
             }
             VerificationStage::Confirmed => card(
                 palette,
-                format!("Waiting for {other}"),
+                waiting(),
                 match person {
-                    Some(name) => format!("{name} needs to confirm the match too."),
-                    None => "Confirm the match on the other device too.".to_owned(),
+                    Some(name) => tr!("security-needs-confirm-match-too", name = name),
+                    None => t("security-confirm-match-other-device").to_owned(),
                 },
                 None,
-                vec![cancel_button("Cancel").into_any_element()],
+                vec![cancel_button(t("cancel")).into_any_element()],
             ),
             VerificationStage::ShowQr {
                 width,
@@ -773,28 +765,22 @@ impl SecurityPanel {
             } => {
                 let scan = *scan && can_scan;
                 let text = match (person, scan) {
-                    (Some(name), false) => format!(
-                        "Ask {name} to scan this code in their app, or compare emojis instead."
-                    ),
-                    (Some(name), true) => format!(
-                        "Ask {name} to scan this code in their app, scan the code their app \
-                         shows, or compare emojis instead."
-                    ),
-                    (None, false) => "Scan this code with your other device, such as Element \
-                                      on your phone, or compare emojis instead."
-                        .to_owned(),
-                    (None, true) => "Scan this code with your other device, scan the code it \
-                                     shows, or compare emojis instead."
-                        .to_owned(),
+                    (Some(name), false) => tr!("security-ask-scan-code-app", name = name),
+                    (Some(name), true) => tr!("security-ask-scan-code-app-scan", name = name),
+                    (None, false) => t("security-scan-code-other-device").to_owned(),
+                    (None, true) => t("security-scan-code-other-device-scan").to_owned(),
                 };
-                let mut buttons = vec![cancel_button("Cancel").into_any_element(), emojis_button()];
+                let mut buttons = vec![
+                    cancel_button(t("cancel")).into_any_element(),
+                    emojis_button(),
+                ];
                 if scan {
                     buttons.push(scan_button(ButtonKind::Secondary));
                 }
                 let stacked = self.narrow && buttons.len() > 2;
                 card_with(
                     palette,
-                    "Scan this code",
+                    t("security-scan-this"),
                     text,
                     Some(qr_code(*width, modules.clone())),
                     buttons,
@@ -802,22 +788,20 @@ impl SecurityPanel {
                 )
             }
             VerificationStage::ScanQr => {
-                let mut buttons = vec![cancel_button("Cancel").into_any_element(), emojis_button()];
+                let mut buttons = vec![
+                    cancel_button(t("cancel")).into_any_element(),
+                    emojis_button(),
+                ];
                 if can_scan {
                     buttons.push(scan_button(ButtonKind::Primary));
                 }
                 let stacked = self.narrow && buttons.len() > 2;
                 card_with(
                     palette,
-                    "Scan their code",
+                    t("security-scan-code"),
                     match person {
-                        Some(name) => format!(
-                            "{name}'s app shows a QR code. Scan it with this device's camera, \
-                             or compare emojis instead."
-                        ),
-                        None => "Your other device shows a QR code. Scan it with this device's \
-                                 camera, or compare emojis instead."
-                            .to_owned(),
+                        Some(name) => tr!("security-app-shows-qr-code", name = name),
+                        None => t("security-other-device-shows-qr").to_owned(),
                     },
                     None,
                     buttons,
@@ -826,28 +810,26 @@ impl SecurityPanel {
             }
             VerificationStage::ScannedTheirs => card(
                 palette,
-                format!("Confirm on {other}"),
                 match person {
-                    Some(name) => format!(
-                        "The code is scanned. {name} needs to confirm in their app that it \
-                         shows the scan worked."
-                    ),
-                    None => "The code is scanned. Confirm on the other device that it shows \
-                             the scan worked."
-                        .to_owned(),
+                    Some(name) => tr!("security-confirm-device", name = name),
+                    None => t("security-confirm-other-device").to_owned(),
+                },
+                match person {
+                    Some(name) => tr!("security-code-scanned-needs-confirm", name = name),
+                    None => t("security-code-scanned-confirm-other").to_owned(),
                 },
                 None,
-                vec![cancel_button("Cancel").into_any_element()],
+                vec![cancel_button(t("cancel")).into_any_element()],
             ),
             VerificationStage::QrConfirmed => card(
                 palette,
-                format!("Waiting for {other}"),
+                waiting(),
                 match person {
-                    Some(name) => format!("{name}'s device is finishing the verification."),
-                    None => "The other device is finishing the verification.".to_owned(),
+                    Some(name) => tr!("security-device-finishing-verification", name = name),
+                    None => t("security-other-device-finishing-verification").to_owned(),
                 },
                 None,
-                vec![cancel_button("Cancel").into_any_element()],
+                vec![cancel_button(t("cancel")).into_any_element()],
             ),
             VerificationStage::QrScanned => {
                 let chat = self.chat.clone();
@@ -861,16 +843,16 @@ impl SecurityPanel {
                 };
                 card(
                     palette,
-                    "Code scanned",
-                    format!(
-                        "Does {other} show that it scanned the code and the verification \
-                         succeeded? Answer no if it shows anything else."
-                    ),
+                    t("security-code-scanned"),
+                    match person {
+                        Some(name) => tr!("security-device-show-scanned-code", name = name),
+                        None => t("security-other-device-show-scanned").to_owned(),
+                    },
                     None,
                     vec![
                         button(
                             "verify-qr-no",
-                            "No",
+                            t("security-no"),
                             ButtonKind::Danger,
                             palette,
                             confirm(false),
@@ -880,7 +862,7 @@ impl SecurityPanel {
                         .into_any_element(),
                         button(
                             "verify-qr-yes",
-                            "Yes",
+                            t("security-yes"),
                             ButtonKind::Primary,
                             palette,
                             confirm(true),
@@ -896,25 +878,24 @@ impl SecurityPanel {
                 card(
                     palette,
                     match person {
-                        Some(name) => format!("{name} is verified"),
-                        None => "Device verified".to_owned(),
+                        Some(name) => tr!("security-verified", name = name),
+                        None => t("security-device-verified").to_owned(),
                     },
                     match person {
                         Some(name) => {
-                            format!(
-                                "{} will warn you if {name}'s identity changes from now on.",
-                                crate::app_name()
+                            tr!(
+                                "security-warn-identity-changes-now",
+                                app = crate::app_name(),
+                                name = name
                             )
                         }
-                        None => {
-                            "Older encrypted messages become readable as their keys arrive.".into()
-                        }
+                        None => t("security-older-encrypted-messages-become").into(),
                     },
                     None,
                     vec![
                         button(
                             "verify-done",
-                            "Done",
+                            t("security-done"),
                             ButtonKind::Primary,
                             palette,
                             move |event, window, cx| {
@@ -928,10 +909,10 @@ impl SecurityPanel {
             }
             VerificationStage::Cancelled(reason) => card(
                 palette,
-                "Verification stopped",
+                t("security-verification-stopped"),
                 reason.clone(),
                 None,
-                vec![cancel_button("Close").into_any_element()],
+                vec![cancel_button(t("close")).into_any_element()],
             ),
         }
     }
@@ -959,20 +940,21 @@ impl SecurityPanel {
         let id = account.clone();
         card(
             palette,
-            "Save your recovery key",
+            t("security-save-recovery-key"),
             if self.chose_passphrase {
-                "Your passphrase reads your encrypted messages on a new device, and so does \
-                 this key if you forget it. Store it somewhere safe, such as a password \
-                 manager. It will not be shown again."
+                t("security-passphrase-reads-encrypted-messages")
             } else {
-                "You need this key to read your encrypted messages on a new device. Store it \
-                 somewhere safe, such as a password manager. It will not be shown again."
+                t("security-need-key-read-encrypted")
             },
             Some(key_box),
             vec![
                 button(
                     "recovery-copy",
-                    if self.copied { "Copied" } else { "Copy" },
+                    if self.copied {
+                        t("copied")
+                    } else {
+                        t("security-copy")
+                    },
                     ButtonKind::Secondary,
                     palette,
                     move |_, _, cx| {
@@ -986,7 +968,7 @@ impl SecurityPanel {
                 .into_any_element(),
                 button(
                     "recovery-saved",
-                    "I saved it",
+                    t("security-i-saved-it"),
                     ButtonKind::Primary,
                     palette,
                     move |_, _, cx| {
@@ -1049,7 +1031,7 @@ impl SecurityPanel {
         let mut buttons = vec![
             button(
                 "grant-close",
-                if finished { "Close" } else { "Cancel" },
+                if finished { t("close") } else { t("cancel") },
                 ButtonKind::Ghost,
                 palette,
                 cx.listener(|this, _, _, cx| this.close(cx)),
@@ -1060,47 +1042,47 @@ impl SecurityPanel {
         ];
         let mut body = None;
         let text = match stage {
-            LoginGrant::Waiting => "Waiting for sign-in…".into(),
+            LoginGrant::Waiting => t("security-waiting-sign").into(),
             LoginGrant::Password { retry } => {
                 body = Some(self.render_password(retry, palette, window, cx));
                 buttons.push(
                     button(
                         "grant-password",
-                        "Continue",
+                        t("continue"),
                         ButtonKind::Primary,
                         palette,
                         cx.listener(|this, _, _, cx| this.send_password(cx)),
                     )
                     .into_any_element(),
                 );
-                "Enter your account password to get a code for your new device.".into()
+                t("security-enter-account-password-get").into()
             }
             LoginGrant::Confirm(url) => {
                 buttons.push(
                     button(
                         "grant-confirm",
-                        "Open the page",
+                        t("security-open-page"),
                         ButtonKind::Primary,
                         palette,
                         cx.listener(move |this, _, _, cx| this.hooks.open_url(&url, cx)),
                     )
                     .into_any_element(),
                 );
-                "Your server wants to know that this is you. Confirm it on its page in the browser. The code for your new device then shows here.".into()
+                t("security-server-wants-know-confirm").into()
             }
             LoginGrant::ShowToken { width, modules } => {
                 body = Some(qr_code(width, modules));
-                "On your new device, open this app, choose “Scan a QR code” under “Other ways to sign in”, and scan this code. It works once, for a few minutes. Whoever scans it can sign in as you, so keep it to yourself.".into()
+                t("security-new-device-open-app").into()
             }
             LoginGrant::Show { width, modules } => {
                 body = Some(qr_code(width, modules));
-                "Scan this code on your new device. Anyone you approve can read your encrypted messages.".into()
+                t("security-scan-code-new-device").into()
             }
             LoginGrant::EnterCode => {
                 body = Some(
                     text_field(
                         "grant-code",
-                        "Two-digit code",
+                        t("two-digit-code"),
                         &self.check_input,
                         palette,
                         window,
@@ -1112,7 +1094,7 @@ impl SecurityPanel {
                 buttons.push(
                     button(
                         "grant-check",
-                        "Check code",
+                        t("security-check-code"),
                         ButtonKind::Primary,
                         palette,
                         cx.listener(|this, _, _, cx| this.check_grant(cx)),
@@ -1120,7 +1102,7 @@ impl SecurityPanel {
                     .disabled(value.len() != 2 || !value.bytes().all(|b| b.is_ascii_digit()))
                     .into_any_element(),
                 );
-                "Enter the two digits shown on your new device. Cancel if you didn’t scan the code yourself.".into()
+                t("security-enter-two-digits-shown").into()
             }
             LoginGrant::Digits(digits) => {
                 body = Some(
@@ -1136,13 +1118,13 @@ impl SecurityPanel {
                         .child(format!("{digits:02}"))
                         .into_any_element(),
                 );
-                "Enter these digits on your new device. Anyone you approve can read your encrypted messages.".into()
+                t("security-enter-digits-new-device").into()
             }
             LoginGrant::Approve(url) => {
                 buttons.push(
                     button(
                         "grant-browser",
-                        "Open sign-in page",
+                        t("security-open-sign-page"),
                         ButtonKind::Secondary,
                         palette,
                         cx.listener(move |this, _, _, cx| this.hooks.open_url(&url, cx)),
@@ -1152,7 +1134,7 @@ impl SecurityPanel {
                 buttons.push(
                     button(
                         "grant-approve",
-                        "I approved it",
+                        t("security-i-approved-it"),
                         ButtonKind::Primary,
                         palette,
                         cx.listener(move |this, _, _, cx| {
@@ -1163,17 +1145,17 @@ impl SecurityPanel {
                     )
                     .into_any_element(),
                 );
-                "Approve your new device in the browser, with the code it shows if the page asks for one. Then come back to transfer your encryption keys.".into()
+                t("security-approve-new-device-browser").into()
             }
-            LoginGrant::Transferring => "Transferring encryption keys…".into(),
-            LoginGrant::Done => "Your new device is signed in.".into(),
-            LoginGrant::SignedIn => "Your new device is signed in. To read your encrypted messages there, choose “Verify with another device” on it and go on here.".into(),
+            LoginGrant::Transferring => t("security-transferring-encryption-keys").into(),
+            LoginGrant::Done => t("security-new-device-signed").into(),
+            LoginGrant::SignedIn => t("security-new-device-signed-read").into(),
             LoginGrant::Failed(reason) => reason,
         };
         let stacked = self.narrow && buttons.len() > 2;
         card_with(
             palette,
-            "Sign in another device",
+            t("security-sign-another-device"),
             text,
             body,
             buttons,
@@ -1198,11 +1180,11 @@ impl SecurityPanel {
             RecoveryTask::Resetting => {
                 return card(
                     palette,
-                    "Resetting…",
+                    t("security-resetting"),
                     if verified {
-                        "Making a new recovery key."
+                        t("security-making-new-recovery-key")
                     } else {
-                        "Setting up your encryption again. This takes a moment."
+                        t("security-setting-up-encryption-again")
                     },
                     None,
                     Vec::new(),
@@ -1212,13 +1194,13 @@ impl SecurityPanel {
                 let body = self.render_password(*retry, palette, window, cx);
                 return card(
                     palette,
-                    "Confirm with your password",
-                    "Enter your account password to reset your encryption.",
+                    t("security-confirm-password"),
+                    t("security-enter-account-password-reset"),
                     Some(body),
                     vec![
                         button(
                             "reset-cancel",
-                            "Cancel",
+                            t("cancel"),
                             ButtonKind::Ghost,
                             palette,
                             cx.listener(|this, _, _, cx| this.close(cx)),
@@ -1226,7 +1208,7 @@ impl SecurityPanel {
                         .into_any_element(),
                         button(
                             "reset-continue",
-                            "Reset",
+                            t("security-reset"),
                             ButtonKind::Danger,
                             palette,
                             cx.listener(|this, _, _, cx| this.send_password(cx)),
@@ -1240,13 +1222,13 @@ impl SecurityPanel {
                 let hooks = self.hooks.clone();
                 return card(
                     palette,
-                    "Approve in your browser",
-                    "Your account's page opened in the browser. Approve the reset there to go on.",
+                    t("security-approve-browser"),
+                    t("security-accounts-page-opened-browser"),
                     None,
                     vec![
                         button(
                             "reset-approval-cancel",
-                            "Cancel",
+                            t("cancel"),
                             ButtonKind::Ghost,
                             palette,
                             cx.listener(|this, _, _, cx| this.close(cx)),
@@ -1254,7 +1236,7 @@ impl SecurityPanel {
                         .into_any_element(),
                         button(
                             "reset-approval-open",
-                            "Open again",
+                            t("open-again"),
                             ButtonKind::Secondary,
                             palette,
                             move |_, _, cx| hooks.open_url(&url, cx),
@@ -1268,14 +1250,13 @@ impl SecurityPanel {
         if self.setting_up {
             return card(
                 palette,
-                "Set up recovery",
-                "You get a recovery key to save, which lets a new device read your encrypted \
-                 messages. You can choose a passphrase that does so too.",
+                t("security-set-up-recovery"),
+                t("security-get-recovery-key-save"),
                 Some(self.render_passphrase(palette, window, cx)),
                 vec![
                     button(
                         "set-up-cancel",
-                        "Cancel",
+                        t("cancel"),
                         ButtonKind::Ghost,
                         palette,
                         cx.listener(|this, _, _, cx| this.close(cx)),
@@ -1283,7 +1264,7 @@ impl SecurityPanel {
                     .into_any_element(),
                     button(
                         "set-up-confirm",
-                        "Set up",
+                        t("security-set-up"),
                         ButtonKind::Primary,
                         palette,
                         cx.listener(|this, _, _, cx| this.set_up(cx)),
@@ -1295,22 +1276,16 @@ impl SecurityPanel {
         if self.confirm_reset {
             let (title, text, action, kind) = if verified {
                 (
-                    "Make a new recovery key?",
-                    "Your old recovery key and passphrase stop working. This device keeps your \
-                     encryption, so nothing is lost. You can choose a passphrase that works \
-                     like the new key.",
-                    "Make a new key",
+                    t("security-make-new-recovery-key"),
+                    t("security-old-recovery-key-passphrase"),
+                    t("security-make-new-key"),
                     ButtonKind::Primary,
                 )
             } else {
                 (
-                    "Reset your encryption?",
-                    "Only do this if you have lost your recovery key and have no other \
-                     signed-in device. Encrypted messages this device cannot read stay \
-                     unreadable, and people who verified you will see that your identity \
-                     changed. You get a new recovery key, and can choose a passphrase that \
-                     works like it.",
-                    "Reset",
+                    t("security-reset-encryption"),
+                    t("security-lost-recovery-key-no"),
+                    t("security-reset"),
                     ButtonKind::Danger,
                 )
             };
@@ -1322,7 +1297,7 @@ impl SecurityPanel {
                 vec![
                     button(
                         "reset-back",
-                        "Back",
+                        t("back"),
                         ButtonKind::Ghost,
                         palette,
                         cx.listener(|this, _, _, cx| {
@@ -1345,14 +1320,13 @@ impl SecurityPanel {
         if recovery == RecoveryTask::Unlocked {
             return card(
                 palette,
-                "Device verified",
-                "Your recovery key unlocked this device. Older encrypted messages become \
-                 readable as their keys download.",
+                t("security-device-verified"),
+                t("security-recovery-key-unlocked-device"),
                 None,
                 vec![
                     button(
                         "unlock-done",
-                        "Done",
+                        t("security-done"),
                         ButtonKind::Primary,
                         palette,
                         cx.listener(|this, _, _, cx| this.close(cx)),
@@ -1380,7 +1354,7 @@ impl SecurityPanel {
             .gap_3()
             .child(text_field_with(
                 "recovery-key-field",
-                "Recovery key or passphrase",
+                t("security-recovery-key-passphrase"),
                 &self.key_input,
                 None,
                 invalid,
@@ -1398,7 +1372,11 @@ impl SecurityPanel {
             .child(
                 button(
                     "unlock",
-                    if unlocking { "Unlocking…" } else { "Unlock" },
+                    if unlocking {
+                        t("security-unlocking")
+                    } else {
+                        t("lock-open")
+                    },
                     ButtonKind::Primary,
                     palette,
                     cx.listener(|this, _, _, cx| this.unlock(cx)),
@@ -1417,7 +1395,7 @@ impl SecurityPanel {
                             div()
                                 .t_meta()
                                 .text_color(palette.muted_foreground)
-                                .child("or"),
+                                .child(t("or")),
                         )
                         .child(div().flex_1().h(px(1.)).bg(palette.border)),
                 )
@@ -1425,7 +1403,7 @@ impl SecurityPanel {
                     icon_label_button(
                         "verify-with-device",
                         Icon::MonitorSmartphone,
-                        "Verify with another device",
+                        t("security-verify-another-device"),
                         ButtonKind::Outline,
                         palette,
                         move |_, _, cx| {
@@ -1438,17 +1416,15 @@ impl SecurityPanel {
             .into_any_element();
         card(
             palette,
-            "Verify this device",
-            "Encrypted messages can only be read on devices you trust. Enter the recovery key \
-             you saved when you set up encryption, or verify with a device that is \
-             already signed in, by QR code or emojis.",
+            t("message-verify"),
+            t("security-encrypted-messages-read-devices"),
             Some(body),
             vec![
                 // On the left, away from Cancel: the way out when nothing
                 // above works.
                 button(
                     "lost-key",
-                    "Lost your recovery key?",
+                    t("security-lost-recovery-key"),
                     ButtonKind::Ghost,
                     palette,
                     cx.listener(|this, _, window, cx| this.ask_reset(window, cx)),
@@ -1461,7 +1437,7 @@ impl SecurityPanel {
                 .into_any_element(),
                 button(
                     "unlock-cancel",
-                    "Cancel",
+                    t("cancel"),
                     ButtonKind::Ghost,
                     palette,
                     cx.listener(|this, _, _, cx| this.close(cx)),
@@ -1486,7 +1462,7 @@ impl SecurityPanel {
     ) -> AnyElement {
         let close = button(
             "manage-close",
-            "Close",
+            t("close"),
             ButtonKind::Ghost,
             palette,
             cx.listener(|this, _, _, cx| this.close(cx)),
@@ -1516,7 +1492,7 @@ impl SecurityPanel {
                     .when(show, |d| {
                         d.child(button(
                             "grant-start",
-                            "Sign in another device with a QR code",
+                            t("security-sign-another-device-qr"),
                             ButtonKind::Secondary,
                             palette,
                             cx.listener(move |this, _, window, cx| {
@@ -1531,7 +1507,7 @@ impl SecurityPanel {
                     .when(scan, |d| {
                         d.child(button(
                             "grant-scan",
-                            "Scan the code another device shows",
+                            t("security-scan-code-another-device"),
                             ButtonKind::Secondary,
                             palette,
                             cx.listener(move |this, _, _, cx| {
@@ -1553,16 +1529,14 @@ impl SecurityPanel {
         if set_up {
             return card(
                 palette,
-                "Encryption",
-                "This device is verified, and recovery is set up: your recovery key, or the \
-                 passphrase if you chose one, lets a new device read your encrypted messages. \
-                 If you lost them, make a new key.",
+                t("encryption"),
+                t("security-device-verified-recovery-set"),
                 body,
                 vec![
                     close,
                     button(
                         "manage-new-key",
-                        "New recovery key",
+                        t("security-new-recovery-key"),
                         ButtonKind::Secondary,
                         palette,
                         cx.listener(|this, _, window, cx| this.ask_reset(window, cx)),
@@ -1573,15 +1547,14 @@ impl SecurityPanel {
         }
         card(
             palette,
-            "Encryption",
-            "This device is verified. Set up recovery so a new device can read your \
-             encrypted messages.",
+            t("encryption"),
+            t("security-device-verified-set-up"),
             body,
             vec![
                 close,
                 button(
                     "manage-set-up",
-                    "Set up",
+                    t("security-set-up"),
                     ButtonKind::Primary,
                     palette,
                     cx.listener(|this, _, window, cx| this.ask_set_up(window, cx)),
@@ -1672,7 +1645,7 @@ impl Render for SecurityPanel {
                     .child(dialog)
                     .children(crate::motion::inert(closing)),
             );
-        crate::dialog::dialog("security-overlay", "Encryption and recovery", layer)
+        crate::dialog::dialog("security-overlay", t("part-encryption"), layer)
             .closing(closing)
             .into_any_element()
     }
@@ -1685,9 +1658,9 @@ fn recovery_passphrase_problem(passphrase: &str, repeat: &str) -> Option<&'stati
         None
     } else if passphrase.chars().count() < 12 {
         // The server keeps what it unlocks, and could try passphrases.
-        Some("Choose at least 12 characters, such as a few words.")
+        Some(t("security-choose-least-characters-such"))
     } else if passphrase != repeat {
-        Some("The passphrases do not match.")
+        Some(t("security-passphrases-not-match"))
     } else {
         None
     }

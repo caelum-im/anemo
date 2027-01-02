@@ -191,9 +191,9 @@ impl CaelumApp {
         /// selected rather than clicked.
         const SELECTS: f32 = 4.;
         let goes = reply.id.is_some();
-        let whose = match reply.sender_name.as_str() {
-            "" => "the message this answers".to_owned(),
-            name => format!("the message by {name} that this answers"),
+        let leads = match reply.sender_name.as_str() {
+            "" => t("reply-go").to_owned(),
+            name => tr!("reply-go-to", name = name),
         };
         let line = reply_line(reply, message_order(ix), palette);
         if !goes {
@@ -202,7 +202,7 @@ impl CaelumApp {
         let message = message.clone();
         let id = format!("reply-to-{}", message.id);
         Button::new(gpui::ElementId::Name(id.into()))
-            .accessibility_label(format!("Go to {whose}"))
+            .accessibility_label(leads)
             .min_w_0()
             .justify_start()
             .rounded(px(4.))
@@ -623,7 +623,7 @@ impl CaelumApp {
                 t("message-locked-help")
             };
             let toggle = Button::new(gpui::ElementId::Name(format!("decrypt-help-{id}").into()))
-                .accessibility_label(format!("Couldn’t decrypt this message. {label}"))
+                .accessibility_label(tr!("message-couldnt-decrypt-message", label = label))
                 .flex()
                 .items_center()
                 .gap_2()
@@ -778,7 +778,7 @@ impl CaelumApp {
                                 format!("failed-{}", message.id).into(),
                             ))
                             .text_color(palette.destructive)
-                            .child(t("message-not-sent"))
+                            .child(t("not-sent"))
                             .when_some(reason, with_tooltip),
                     )
                 })
@@ -1199,9 +1199,9 @@ impl CaelumApp {
                         _ if message.state == MessageState::Sending => {
                             Some(self.chat.read(cx).uploading(&message.id))
                         }
-                        Some((received, total)) => Some(format!(
-                            "Loading image… {}",
-                            media::progress(received, total)
+                        Some((received, total)) => Some(tr!(
+                            "message-loading-image",
+                            done = media::progress(received, total)
                         )),
                         // The blurred picture says as much.
                         None => blurred.is_none().then(|| t("image-loading").to_owned()),
@@ -1406,7 +1406,7 @@ impl CaelumApp {
             .flat_map(|pack| &pack.images)
             .find(|image| image.key == reaction.key)
             .map_or_else(
-                || "Custom emoji".to_owned(),
+                || t("custom-emoji").to_owned(),
                 |image| format!(":{}:", image.shortcode),
             );
         let shows = reaction.own || !chat.hides_emoji_of(message);
@@ -1751,15 +1751,11 @@ impl Place {
 /// Why an encrypted message may not be from whom it says, to the user.
 pub(super) fn doubt_text(doubt: Doubt, own: bool) -> &'static str {
     match (doubt, own) {
-        (Doubt::UnverifiedDevice, false) => {
-            "Sent from a device its owner has not verified, so it may be someone else’s"
-        }
-        (Doubt::UnverifiedDevice, true) => "Sent from a session of yours that is not verified",
-        (Doubt::UnknownDevice, _) => "Sent from a device that is not known, or was removed",
-        (Doubt::NewIdentity, _) => {
-            "The identity of its sender changed since you verified them, so it may be someone else"
-        }
-        (Doubt::OtherSender, _) => "Encrypted by a device that is not its sender’s",
+        (Doubt::UnverifiedDevice, false) => t("message-sent-device-owner-not"),
+        (Doubt::UnverifiedDevice, true) => t("message-sent-session-not-verified"),
+        (Doubt::UnknownDevice, _) => t("message-sent-device-not-known"),
+        (Doubt::NewIdentity, _) => t("message-identity-sender-changed-since"),
+        (Doubt::OtherSender, _) => t("message-encrypted-device-not-senders"),
     }
 }
 

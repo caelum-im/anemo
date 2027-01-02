@@ -13,6 +13,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::i18n::t;
 use crate::zoom::px;
 use caelum_core::markup::{Block, BlockKind, Cell, Formula, Rich, Style, TextPicture};
 use gpui::accesskit::{Action, Node, NodeId, Role};
@@ -449,9 +450,9 @@ impl RenderOnce for CopyCode {
         // The time until the button is itself again.
         let copied = window.use_keyed_state(("copied-code", ix), cx, |_, _| None::<Task<()>>);
         let (sign, label) = if copied.read(cx).is_some() {
-            (Icon::Check, "Copied")
+            (Icon::Check, t("copied"))
         } else {
-            (Icon::Copy, "Copy code")
+            (Icon::Copy, t("message-copy-code"))
         };
         let palette = Palette::get(cx);
         icon_button_in(
@@ -1296,7 +1297,7 @@ impl Element for LinkText {
                 }
                 Target::Reveal => {
                     let mut node = Node::new(Role::Button);
-                    node.set_label("Show the hidden text");
+                    node.set_label(t("message-show-hidden-text"));
                     node
                 }
             };

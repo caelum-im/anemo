@@ -12,6 +12,7 @@ use gpui::{
 
 use super::{Form, LoginView, browser_sign_in, card, page, wide};
 use crate::app_name;
+use crate::i18n::{t, tr};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{ButtonKind, button, selectable, text_field};
 use crate::zoom::px;
@@ -33,7 +34,7 @@ impl Waiting {
     fn render(self, palette: &Palette, cx: &Context<LoginView>) -> AnyElement {
         let cancel = button(
             self.cancel,
-            "Cancel",
+            t("cancel"),
             ButtonKind::Outline,
             palette,
             cx.listener(|this, _, _, cx| this.cancel_pending(cx)),
@@ -74,14 +75,10 @@ impl LoginView {
         let waiting = if self.qr_login {
             self.wait_for_qr(palette, window, cx)
         } else if let Some(url) = &self.browser_url {
-            let text = browser_sign_in::WAIT_TEXT.into();
+            let text = browser_sign_in::wait_text().into();
             self.wait_for_browser(url.clone(), text, palette, cx)
         } else if let Some(url) = &self.step_url {
-            let app = app_name();
-            let text = format!(
-                "{} {app} creates your account once you are done there.",
-                browser_sign_in::STEP_TEXT
-            );
+            let text = browser_sign_in::step_text(app_name());
             self.wait_for_browser(url.clone(), text.into(), palette, cx)
         } else if let Some(code) = &self.code {
             self.wait_for_code(code.clone(), palette, cx)
@@ -95,7 +92,7 @@ impl LoginView {
     fn wait_for_qr(&self, palette: &Palette, window: &Window, cx: &Context<Self>) -> Waiting {
         let mut waiting = Waiting {
             id: "login-qr-wait",
-            title: "Sign in with a QR code",
+            title: t("login-sign-qr-code"),
             text: SharedString::default(),
             body: Vec::new(),
             cancel: "qr-login-cancel",
@@ -103,25 +100,17 @@ impl LoginView {
         };
         match &self.qr_step {
             Some(SignInQr::Show { width, modules }) => {
-                waiting.text = format!(
-                    "On the device where you’re signed in, choose to sign in a new device by \
-                     scanning a code: in {}, under “Encryption and recovery” in the account’s \
-                     menu.",
-                    app_name()
-                )
-                .into();
+                waiting.text = tr!("login-device-youre-signed-choose", app = app_name()).into();
                 waiting.body = vec![crate::security::qr_code(*width, modules.clone())];
             }
             Some(SignInQr::EnterDigits) => {
-                waiting.text = "Enter the two digits the other device shows now. Cancel if you \
-                                didn’t scan the code yourself."
-                    .into();
-                let label = "Two-digit code";
+                waiting.text = t("login-enter-two-digits-other").into();
+                let label = t("two-digit-code");
                 let digits = text_field("login-digits", label, &self.digits, palette, window, cx);
                 waiting.body = vec![digits.into_any_element()];
                 let send = button(
                     "qr-login-digits",
-                    "Continue",
+                    t("continue"),
                     ButtonKind::Primary,
                     palette,
                     cx.listener(|this, _, _, cx| this.send_digits(cx)),
@@ -136,7 +125,7 @@ impl LoginView {
                     .map(|a| a.status.clone())
                     .filter(|s| !s.is_empty());
                 waiting.text = status
-                    .unwrap_or_else(|| "Connecting to the other device…".into())
+                    .unwrap_or_else(|| t("login-connecting-other-device").into())
                     .into();
             }
         }
@@ -149,25 +138,22 @@ impl LoginView {
         let app = app_name();
         let (text, no_email) = if self.form == Form::Register {
             (
-                format!(
-                    "Your server sent an email to {address}. Open the link in it, on any device. \
-                     {app} then creates your account."
-                ),
-                "No email? Look among your spam, or check the address.",
+                tr!("login-server-sent-email-open", address = address, app = app),
+                t("login-no-email-look-among"),
             )
         } else {
             (
-                format!(
-                    "If your account has the address {address}, your server sent an email there. \
-                     Open the link in it and confirm, on any device. {app} then signs you in with \
-                     your new password."
+                tr!(
+                    "login-account-address-server-sent",
+                    address = address,
+                    app = app
                 ),
-                "No email? Look among your spam, or try another address of yours.",
+                t("login-no-email-look-among-spam"),
             )
         };
         Waiting {
             id: "login-email-wait",
-            title: "Check your email",
+            title: t("login-check-email"),
             text: text.into(),
             body: vec![remark(no_email, palette)],
             cancel: "login-email-cancel",
@@ -192,14 +178,14 @@ impl LoginView {
             .whitespace_nowrap();
         let again = button(
             "login-browser-open",
-            "Open the page again",
+            t("login-open-page-again"),
             ButtonKind::Primary,
             palette,
             cx.listener(move |this, _, _, cx| this.hooks.open_url(&url, cx)),
         );
         Waiting {
             id: "login-browser-wait",
-            title: browser_sign_in::WAIT_TITLE,
+            title: browser_sign_in::wait_title(),
             text,
             body: vec![shown.into_any_element()],
             cancel: "login-browser-cancel",
@@ -214,7 +200,7 @@ impl LoginView {
         let url = code.url.clone();
         let here = button(
             "login-code-open",
-            "Open it here",
+            t("login-open-it-here"),
             ButtonKind::Outline,
             palette,
             cx.listener(move |this, _, _, cx| this.hooks.open_url(&url, cx)),
@@ -237,19 +223,14 @@ impl LoginView {
                 .into_any_element(),
         ];
         if let Some((width, modules)) = code.qr {
-            let scan = "Or scan this with the other device’s camera.";
+            let scan = t("login-scan-other-devices-camera");
             body.push(remark(scan, palette));
             body.push(crate::security::qr_code(width, modules));
         }
         Waiting {
             id: "login-code-wait",
-            title: "Sign in on another device",
-            text: format!(
-                "On a phone or computer, open this page, sign in there and enter the code. {} \
-                 carries on once you approve it.",
-                app_name()
-            )
-            .into(),
+            title: t("login-sign-another-device"),
+            text: tr!("login-phone-computer-open-page", app = app_name()).into(),
             body,
             cancel: "login-code-cancel",
             button: Some(wide(here)),

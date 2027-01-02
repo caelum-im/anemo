@@ -8,7 +8,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{Context, FontWeight, ParentElement as _, Styled as _, Window, div};
 
 use super::{SettingsPanel, save_field};
-use crate::i18n::t;
+use crate::i18n::{t, tr};
 use crate::layout::chip_row;
 use crate::motion::HoverFadeExt as _;
 use crate::state::Account;
@@ -21,7 +21,7 @@ pub fn presence_choices() -> [(Presence, &'static str); 3] {
     [
         (Presence::Online, t("presence-online")),
         (Presence::Away, t("presence-away")),
-        (Presence::Offline, "Invisible"),
+        (Presence::Offline, t("profile-invisible")),
     ]
 }
 
@@ -167,7 +167,7 @@ impl SettingsPanel {
             .gap_3()
             .child(crate::widgets::text_field(
                 "settings-pronouns",
-                "Pronouns",
+                t("profile-pronouns"),
                 &self.pronouns,
                 palette,
                 window,
@@ -175,7 +175,7 @@ impl SettingsPanel {
             ))
             .child(crate::widgets::text_area(
                 "settings-biography",
-                "About you",
+                t("profile-about"),
                 &self.biography,
                 palette,
                 window,
@@ -192,7 +192,7 @@ impl SettingsPanel {
                             .min_w_0()
                             .t_meta()
                             .text_color(palette.muted_foreground)
-                            .child("Anyone can see both. Not every app shows them."),
+                            .child(t("profile-anyone-see-both-not")),
                     )
                     .child(save_button("settings-about-save", changed, palette, save)),
             )
@@ -200,7 +200,7 @@ impl SettingsPanel {
 
     /// Lets the user pick a picture for the account.
     fn pick_picture(&mut self, cx: &mut Context<Self>) {
-        let picked = crate::pick_file(&self.hooks, "Use as picture", cx);
+        let picked = crate::pick_file(&self.hooks, t("use-picture"), cx);
         cx.spawn(async move |this, cx| {
             let path = match picked.await {
                 Ok(Some(path)) => path,
@@ -208,7 +208,8 @@ impl SettingsPanel {
                 Err(e) => {
                     let _ = this.update(cx, |this, cx| {
                         this.chat.update(cx, |chat, cx| {
-                            chat.error = Some(format!("Could not open the picture: {e:#}"));
+                            chat.error =
+                                Some(tr!("could-not-open-picture", error = format!("{e:#}")));
                             cx.notify();
                         })
                     });
@@ -252,9 +253,9 @@ impl SettingsPanel {
                     .child(button(
                         "settings-picture",
                         if has {
-                            "Change picture"
+                            t("change-picture")
                         } else {
-                            "Add a picture"
+                            t("add-picture")
                         },
                         ButtonKind::Secondary,
                         palette,
@@ -263,7 +264,7 @@ impl SettingsPanel {
                     .when(has, |d| {
                         d.child(button(
                             "settings-picture-remove",
-                            "Remove",
+                            t("remove"),
                             ButtonKind::Outline,
                             palette,
                             cx.listener(|this, _, _, cx| {
@@ -308,7 +309,7 @@ impl SettingsPanel {
                 let saved = account.profile.name.as_deref().unwrap_or_default();
                 d.child(save_field(
                     "settings-name",
-                    "Name others see",
+                    t("profile-name-others-see"),
                     &self.name,
                     saved,
                     palette,
@@ -323,7 +324,10 @@ impl SettingsPanel {
                     .when(can.display_name, |d| d.mt(px(-8.)))
                     .t_meta()
                     .text_color(palette.muted_foreground)
-                    .child(format!("Your address is {}.", account.user_id)),
+                    .child(tr!(
+                        "profile-your-address-is",
+                        user = account.user_id.as_str()
+                    )),
             )
             .child(
                 div()
@@ -336,7 +340,7 @@ impl SettingsPanel {
                             .t_meta()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(palette.muted_foreground)
-                            .child("Availability"),
+                            .child(t("profile-availability")),
                     )
                     .child(presences),
             )
@@ -345,7 +349,7 @@ impl SettingsPanel {
             })
             .child(save_field(
                 "settings-status",
-                "Status message",
+                t("profile-status-message"),
                 &self.status,
                 status.unwrap_or_default(),
                 palette,
@@ -358,10 +362,7 @@ impl SettingsPanel {
                     .mt(px(-8.))
                     .t_meta()
                     .text_color(palette.muted_foreground)
-                    .child(
-                        "Anyone can see your status, which can start with an emoji. Not every \
-                         server keeps the availability you set.",
-                    ),
+                    .child(t("profile-anyone-see-status-start")),
             )
             .when(account.profile.about.is_some(), |d| {
                 d.child(self.render_about_you(palette, window, cx))
@@ -382,12 +383,12 @@ impl SettingsPanel {
         cx: &Context<Self>,
     ) -> gpui::Div {
         let seen = match shown {
-            Some(zone) => format!("Anyone can see that you are in {zone}"),
-            None => "Anyone can see your time zone, which says roughly where you are".to_owned(),
+            Some(zone) => tr!("profile-anyone-see", zone = zone),
+            None => t("profile-anyone-see-time-zone").to_owned(),
         };
         self.render_switch(
             "share-time-zone",
-            "Show my time zone",
+            t("profile-show-time-zone"),
             seen,
             shown.is_some(),
             palette,

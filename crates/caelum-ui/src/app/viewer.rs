@@ -31,6 +31,7 @@ use super::CaelumApp;
 use super::media::MediaKey;
 use super::video::{self, Film};
 use crate::dialog::dialog;
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::layout::{icon_inset, target_size};
 use crate::motion::HoverFade;
@@ -629,9 +630,9 @@ impl CaelumApp {
     pub(super) fn viewed_failed(&mut self, key: &MediaKey, cx: &mut Context<Self>) {
         if let Some(viewer) = self.viewer.as_mut().filter(|v| v.shows(key)) {
             let what = if viewer.is_video() {
-                "Could not download the video"
+                t("viewer-could-not-download-video")
             } else {
-                "Could not download the whole picture"
+                t("viewer-could-not-download-whole")
             };
             let failed = Whole::Failed(Some(what.into()));
             release(std::mem::replace(&mut viewer.whole, failed), cx);
@@ -647,7 +648,7 @@ impl CaelumApp {
         let file = source.clone();
         let work = async move {
             let bytes = file.read()?;
-            let unreadable = || format!("{} cannot show this picture whole", crate::app_name());
+            let unreadable = || tr!("viewer-cannot-show-picture-whole", app = crate::app_name());
             let kind = imagesize::image_type(&bytes).map_err(|_| unreadable())?;
             #[cfg(not(target_family = "wasm"))]
             let levels = caelum_image::decode_levels_now(kind, &bytes, LARGEST);
@@ -1258,9 +1259,9 @@ impl CaelumApp {
             )
         });
         let loading_what = if video {
-            "Loading the video…"
+            t("viewer-loading-video")
         } else {
-            "Loading the whole picture…"
+            t("viewer-loading-whole-picture")
         };
         let loading =
             matches!(viewer.whole, Whole::Loading) || film.is_some_and(|film| film.loading());
@@ -1273,7 +1274,7 @@ impl CaelumApp {
             }),
             Whole::Failed(reason) => reason.clone(),
             Whole::Film(film) if film.error().is_some() => {
-                Some(format!("{} cannot play this video", crate::app_name()))
+                Some(tr!("viewer-cannot-play-video", app = crate::app_name()))
             }
             _ => None,
         };
@@ -1399,7 +1400,7 @@ impl CaelumApp {
                 d.child(side_button(
                     "viewer-before",
                     Icon::ChevronLeft,
-                    "Previous picture",
+                    t("previous-picture"),
                     -1,
                 ))
             })
@@ -1407,7 +1408,7 @@ impl CaelumApp {
                 d.child(side_button(
                     "viewer-after",
                     Icon::ChevronRight,
-                    "Next picture",
+                    t("next-picture"),
                     1,
                 ))
             })
@@ -1458,7 +1459,7 @@ impl CaelumApp {
                         d.child(
                             super::action_chip(
                                 "viewer-open-instead".into(),
-                                "Open in another app",
+                                t("viewer-open-another-app"),
                                 None,
                                 palette,
                             )
@@ -1533,17 +1534,17 @@ impl CaelumApp {
             .child(stage_element.opacity(shown))
             .children(controls.map(|controls| controls.opacity(shown)))
             .children(crate::motion::inert(closing));
-        let name = if video { "Video" } else { "Picture" };
-        let whose = if portrait.is_some() { "of" } else { "from" };
+        let sender = message.sender_name.as_str();
+        let name = match (portrait.is_some(), video) {
+            (true, _) => tr!("viewer-portrait", name = sender),
+            (false, true) => tr!("viewer-video", name = sender),
+            (false, false) => tr!("viewer-picture", name = sender),
+        };
         Some(
-            dialog(
-                "viewer",
-                format!("{name} {whose} {}", message.sender_name),
-                layer,
-            )
-            .focus(&viewer.focus)
-            .closing(closing)
-            .into_any_element(),
+            dialog("viewer", name, layer)
+                .focus(&viewer.focus)
+                .closing(closing)
+                .into_any_element(),
         )
     }
 
@@ -1610,7 +1611,7 @@ impl CaelumApp {
                 d.child(bar_button(
                     "viewer-back",
                     Icon::ArrowLeft,
-                    "Back",
+                    t("back"),
                     palette,
                     cx.listener(|this, _, _, cx| this.close_viewer(cx)),
                 ))
@@ -1654,7 +1655,7 @@ impl CaelumApp {
                     d.child(bar_button(
                         "viewer-fit",
                         Icon::Minimize2,
-                        "Show the whole picture",
+                        t("show-whole-picture"),
                         palette,
                         zoom_by(None),
                     ))
@@ -1663,7 +1664,7 @@ impl CaelumApp {
                     bar_button(
                         "viewer-zoom-out",
                         Icon::ZoomOut,
-                        "Zoom out",
+                        t("zoom-out"),
                         palette,
                         zoom_by(Some(1. / KEY_STEP)),
                     )
@@ -1674,7 +1675,7 @@ impl CaelumApp {
                     bar_button(
                         "viewer-zoom-in",
                         Icon::ZoomIn,
-                        "Zoom in",
+                        t("zoom-in"),
                         palette,
                         zoom_by(Some(KEY_STEP)),
                     )
@@ -1686,7 +1687,7 @@ impl CaelumApp {
                 d.child(bar_button(
                     "viewer-forward",
                     Icon::Forward,
-                    "Forward",
+                    t("menu-forward"),
                     palette,
                     cx.listener(move |this, _, window, cx| {
                         this.start_forward(forward.clone(), window, cx)
@@ -1695,8 +1696,8 @@ impl CaelumApp {
             })
             .when_some(gif, |d, gif| {
                 let (color, label) = match saved_gif {
-                    true => (super::gifs::starred(), "Remove from saved GIFs"),
-                    false => (white, "Save GIF"),
+                    true => (super::gifs::starred(), t("menu-remove-gif")),
+                    false => (white, t("menu-save-gif")),
                 };
                 let toggle = cx.listener(move |this, _, _, cx| this.toggle_gif(&gif, cx));
                 d.child(
@@ -1708,7 +1709,7 @@ impl CaelumApp {
                 d.child(bar_button(
                     "viewer-save",
                     Icon::Download,
-                    "Save",
+                    t("save"),
                     palette,
                     cx.listener(move |this, _, _, cx| this.save(&save, cx)),
                 ))
@@ -1717,13 +1718,19 @@ impl CaelumApp {
                 d.child(bar_button(
                     "viewer-open",
                     Icon::ExternalLink,
-                    "Open in another app",
+                    t("viewer-open-another-app"),
                     palette,
                     cx.listener(move |this, _, _, cx| this.open_media(&open, cx)),
                 ))
             })
             .when(!narrow, |d| {
-                d.child(bar_button("viewer-close", Icon::X, "Close", palette, close))
+                d.child(bar_button(
+                    "viewer-close",
+                    Icon::X,
+                    t("close"),
+                    palette,
+                    close,
+                ))
             })
     }
 }
@@ -1755,7 +1762,7 @@ impl Source {
             Source::Bytes(bytes) => Ok(bytes.clone()),
             Source::File(path) => caelum_core::fs::read(path)
                 .map(Arc::new)
-                .map_err(|e| format!("Could not read the picture: {e}")),
+                .map_err(|e| tr!("viewer-could-not-read-picture", error = e.to_string())),
         }
     }
 }

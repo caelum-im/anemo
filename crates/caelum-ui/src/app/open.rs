@@ -22,6 +22,7 @@ use super::room_settings::RoomPage;
 use super::rooms::Confirm;
 use super::schedule::{ScheduleDraft, Scheduling};
 use crate::drafts::DraftKey;
+use crate::i18n::tr;
 
 /// A panel between the conversation's header and its messages. One shows at
 /// a time.
@@ -86,8 +87,7 @@ impl Along {
     pub fn waits(&self) -> Option<String> {
         match self.attached.len() {
             0 => None,
-            1 => Some("1 file".to_owned()),
-            n => Some(format!("{n} files")),
+            count => Some(tr!("files-waiting", count = count)),
         }
     }
 }

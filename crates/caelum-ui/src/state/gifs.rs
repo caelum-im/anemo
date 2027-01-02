@@ -13,6 +13,7 @@ use imagesize::ImageType;
 use serde::{Deserialize, Serialize};
 
 use super::{ChatState, Preview};
+use crate::i18n::{t, tr};
 use crate::images::{Picture, hash_of};
 
 const LIST: &str = "saved-gifs.json";
@@ -105,7 +106,7 @@ impl ChatState {
     ) -> Option<SavedGif> {
         let kind = imagesize::image_type(bytes).ok();
         let Some(file) = kind.and_then(|kind| file_for(kind, hash_of(bytes))) else {
-            self.error = Some("Only GIF and WebP pictures can be saved as GIFs.".to_owned());
+            self.error = Some(t("gifs-gif-webp-pictures-saved").to_owned());
             cx.notify();
             return None;
         };
@@ -119,13 +120,13 @@ impl ChatState {
             .map_or(Ok(()), fs::create_dir_all)
             .and_then(|()| fs::write_atomic(&path, bytes));
         if let Err(e) = written {
-            self.error = Some(format!("Could not save the GIF: {e}"));
+            self.error = Some(tr!("gifs-could-not-save-gif", error = e.to_string()));
             cx.notify();
             return None;
         }
         self.gifs.saved.insert(0, gif.clone());
         self.list_gifs();
-        self.set_notice("Saved to your GIFs, in the emoji picker.".to_owned(), cx);
+        self.set_notice(t("gifs-saved-gifs-emoji-picker").to_owned(), cx);
         Some(gif)
     }
 
@@ -150,7 +151,7 @@ impl ChatState {
         match copy_file(&self.gif_path(gif), &copy) {
             Ok(()) => self.send_file(copy, String::new(), None, reply_to, Vec::new()),
             Err(e) => {
-                self.error = Some(format!("Could not send the GIF: {e}"));
+                self.error = Some(tr!("gifs-could-not-send-gif", error = e.to_string()));
                 cx.notify();
             }
         }
