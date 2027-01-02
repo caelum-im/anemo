@@ -13,6 +13,442 @@ index c283a92..5591996 100644
  [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.core-foundation]
  version = "0.10"
  
+diff --git a/build.rs b/build.rs
+index 00283b6..cf3304f 100644
+--- a/build.rs
++++ b/build.rs
+@@ -167,10 +167,17 @@ mod apple_build {
+             .expect("Cargo sets CARGO_CFG_TARGET_OS for build scripts");
+         let target_env = env::var("CARGO_CFG_TARGET_ENV")
+             .expect("Cargo sets CARGO_CFG_TARGET_ENV for build scripts");
++        // Caelum: from iOS 12 on, or as the build asks.
++        println!("cargo:rerun-if-env-changed=IPHONEOS_DEPLOYMENT_TARGET");
++        let ios_minimum =
++            env::var("IPHONEOS_DEPLOYMENT_TARGET").unwrap_or_else(|_| "12.0".to_owned());
+         let (sdk, minimum_version_argument) = match (target_os.as_str(), target_env.as_str()) {
+-            ("macos", _) => ("macosx", "-mmacosx-version-min=12.0"),
+-            ("ios", "sim") => ("iphonesimulator", "-mios-simulator-version-min=15.0"),
+-            ("ios", "") => ("iphoneos", "-mios-version-min=15.0"),
++            ("macos", _) => ("macosx", "-mmacosx-version-min=12.0".to_owned()),
++            ("ios", "sim") => (
++                "iphonesimulator",
++                format!("-mios-simulator-version-min={ios_minimum}"),
++            ),
++            ("ios", "") => ("iphoneos", format!("-mios-version-min={ios_minimum}")),
+             _ => {
+                 println!(
+                     "cargo::error=unsupported Metal shader target: target_os={target_os}, target_env={target_env}"
+@@ -208,7 +215,7 @@ mod apple_build {
+             .args([
+                 "metal",
+                 "-gline-tables-only",
+-                minimum_version_argument,
++                minimum_version_argument.as_str(),
+                 "-MO",
+                 "-c",
+             ])
+diff --git a/src/metal_atlas.rs b/src/metal_atlas.rs
+index 05950d6..346f913 100644
+--- a/src/metal_atlas.rs
++++ b/src/metal_atlas.rs
+@@ -22,6 +22,25 @@ const MAX_ATLAS_SIZE: Size<DevicePixels> = Size {
+     height: DevicePixels(16384),
+ };
+ 
++// Caelum: the GPUs before the A9, which iOS 12 still runs on, stop at half of that.
++#[cfg(target_os = "ios")]
++fn max_atlas_size(device: &ProtocolObject<dyn MTLDevice>) -> Size<DevicePixels> {
++    // The newer question, which GPU family it is, needs iOS 13.
++    #[expect(deprecated)]
++    if device.supportsFeatureSet(objc2_metal::MTLFeatureSet::iOS_GPUFamily3_v1) {
++        return MAX_ATLAS_SIZE;
++    }
++    Size {
++        width: DevicePixels(8192),
++        height: DevicePixels(8192),
++    }
++}
++
++#[cfg(not(target_os = "ios"))]
++fn max_atlas_size(_device: &ProtocolObject<dyn MTLDevice>) -> Size<DevicePixels> {
++    MAX_ATLAS_SIZE
++}
++
+ const DEDICATED_TEXTURE_THRESHOLD: i32 = 512;
+ const MAX_PACKED_TILES_PER_TEXTURE: u32 = 16_384;
+ 
+@@ -50,8 +69,10 @@ impl MetalAtlas {
+         device: Retained<ProtocolObject<dyn MTLDevice>>,
+         supports_shared_storage: bool,
+     ) -> Self {
++        let max_size = max_atlas_size(&device);
+         let state = AtlasState::new(MetalAtlasTextures {
+             device,
++            max_size,
+             supports_shared_storage,
+             monochrome_textures: AtlasTextureList::default(),
+             polychrome_textures: AtlasTextureList::default(),
+@@ -106,6 +127,7 @@ struct PendingTileDeallocation {
+ 
+ struct MetalAtlasTextures {
+     device: Retained<ProtocolObject<dyn MTLDevice>>,
++    max_size: Size<DevicePixels>,
+     supports_shared_storage: bool,
+     monochrome_textures: AtlasTextureList<MetalAtlasTexture>,
+     polychrome_textures: AtlasTextureList<MetalAtlasTexture>,
+@@ -260,12 +282,13 @@ impl MetalAtlasTextures {
+         texture_kind: AtlasTextureKind,
+         is_image: bool,
+     ) -> Result<AtlasTile> {
++        let max_size = self.max_size;
+         ensure!(
+             size.width.0 > 0
+                 && size.height.0 > 0
+-                && size.width <= MAX_ATLAS_SIZE.width
+-                && size.height <= MAX_ATLAS_SIZE.height,
+-            "atlas tile dimensions {size:?} exceed maximum texture size {MAX_ATLAS_SIZE:?}"
++                && size.width <= max_size.width
++                && size.height <= max_size.height,
++            "atlas tile dimensions {size:?} exceed maximum texture size {max_size:?}"
+         );
+         let dedicated = is_dedicated_size(size);
+         if !dedicated {
+@@ -297,7 +320,7 @@ impl MetalAtlasTextures {
+         is_image: bool,
+     ) -> Result<&mut MetalAtlasTexture> {
+         let size = if dedicated {
+-            min_size.min(&MAX_ATLAS_SIZE)
++            min_size.min(&self.max_size)
+         } else {
+             DEFAULT_ATLAS_SIZE
+         };
+diff --git a/src/metal_renderer.rs b/src/metal_renderer.rs
+index 72f4643..e5fc638 100644
+--- a/src/metal_renderer.rs
++++ b/src/metal_renderer.rs
+@@ -278,7 +278,9 @@ impl MetalRenderer {
+         let is_unified_memory = cfg!(target_os = "ios") || device.hasUnifiedMemory();
+         // Only Apple GPUs can create shared-storage textures on macOS.
+         // https://developer.apple.com/documentation/metal/mtlgpufamily
+-        let is_apple_gpu = device.supportsFamily(MTLGPUFamily::Apple1);
++        // Caelum: iOS 12 cannot answer that, and runs on nothing else.
++        let is_apple_gpu = cfg!(all(target_os = "ios", not(target_env = "sim")))
++            || device.supportsFamily(MTLGPUFamily::Apple1);
+ 
+         let path_tiles_pipeline_state = build_pipeline_state(
+             &device,
+@@ -889,12 +891,11 @@ impl MetalRenderer {
+                 mem::size_of_val(&quad_count_value),
+                 QuadInputIndex::QuadCount as usize,
+             );
+-            command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
++            command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount(
+                 MTLPrimitiveType::TriangleStrip,
+                 0,
+                 4,
+                 quad_count,
+-                0,
+             );
+         }
+     }
+@@ -918,13 +919,7 @@ impl MetalRenderer {
+                 instance_bindings.native_views.offset,
+                 SurfaceInputIndex::Surfaces as usize,
+             );
+-            command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
+-                MTLPrimitiveType::TriangleStrip,
+-                0,
+-                4,
+-                native_views.len(),
+-                native_views.start,
+-            );
++            draw_instances(command_encoder, native_views.start, native_views.len());
+         }
+     }
+ 
+@@ -967,13 +962,7 @@ impl MetalRenderer {
+                 instance_bindings.path_paints.offset,
+                 PathTileInputIndex::Paints as usize,
+             );
+-            command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
+-                MTLPrimitiveType::TriangleStrip,
+-                0,
+-                4,
+-                tiles.len(),
+-                tiles.start,
+-            );
++            draw_instances(command_encoder, tiles.start, tiles.len());
+         }
+     }
+ 
+@@ -1001,13 +990,7 @@ impl MetalRenderer {
+                 instance_bindings.shadows.offset,
+                 ShadowInputIndex::Shadows as usize,
+             );
+-            command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
+-                MTLPrimitiveType::TriangleStrip,
+-                0,
+-                4,
+-                shadows.len(),
+-                shadows.start,
+-            );
++            draw_instances(command_encoder, shadows.start, shadows.len());
+         }
+     }
+ 
+@@ -1035,13 +1018,7 @@ impl MetalRenderer {
+                 instance_bindings.quads.offset,
+                 QuadInputIndex::Quads as usize,
+             );
+-            command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
+-                MTLPrimitiveType::TriangleStrip,
+-                0,
+-                4,
+-                quads.len(),
+-                quads.start,
+-            );
++            draw_instances(command_encoder, quads.start, quads.len());
+         }
+     }
+ 
+@@ -1069,13 +1046,7 @@ impl MetalRenderer {
+                 instance_bindings.underlines.offset,
+                 UnderlineInputIndex::Underlines as usize,
+             );
+-            command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
+-                MTLPrimitiveType::TriangleStrip,
+-                0,
+-                4,
+-                underlines.len(),
+-                underlines.start,
+-            );
++            draw_instances(command_encoder, underlines.start, underlines.len());
+         }
+     }
+ 
+@@ -1120,13 +1091,7 @@ impl MetalRenderer {
+                 Some(&texture),
+                 SpriteInputIndex::AtlasTexture as usize,
+             );
+-            command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
+-                MTLPrimitiveType::TriangleStrip,
+-                0,
+-                4,
+-                sprites.len(),
+-                sprites.start,
+-            );
++            draw_instances(command_encoder, sprites.start, sprites.len());
+         }
+     }
+ 
+@@ -1171,13 +1136,7 @@ impl MetalRenderer {
+                 Some(&texture),
+                 SpriteInputIndex::AtlasTexture as usize,
+             );
+-            command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
+-                MTLPrimitiveType::TriangleStrip,
+-                0,
+-                4,
+-                sprites.len(),
+-                sprites.start,
+-            );
++            draw_instances(command_encoder, sprites.start, sprites.len());
+         }
+     }
+ 
+@@ -1272,19 +1231,44 @@ impl MetalRenderer {
+ 
+             // SAFETY: This draws one instance within the uploaded scene's surface range.
+             unsafe {
+-                command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
+-                    MTLPrimitiveType::TriangleStrip,
+-                    0,
+-                    4,
+-                    1,
+-                    first_surface + index,
+-                );
++                draw_instances(command_encoder, first_surface + index, 1);
+             }
+         }
+         Ok(())
+     }
+ }
+ 
++/// Draws `count` instances from `first` on.
++///
++/// Caelum: the GPUs before the A9, which iOS 12 still runs on, cannot start at
++/// an instance other than zero. The vertex shaders add `first` themselves.
++///
++/// # Safety
++///
++/// The bound buffers must have the instances, as the pipeline's shaders read them.
++unsafe fn draw_instances(
++    command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
++    first: usize,
++    count: usize,
++) {
++    let first = first as u32;
++    // SAFETY: Metal copies the value, which matches every vertex shader's
++    // `GlobalInputIndex_FirstInstance` argument. The caller answers for the instances.
++    unsafe {
++        command_encoder.setVertexBytes_length_atIndex(
++            ptr::NonNull::from(&first).cast(),
++            mem::size_of_val(&first),
++            GlobalInputIndex::FirstInstance as usize,
++        );
++        command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount(
++            MTLPrimitiveType::TriangleStrip,
++            0,
++            4,
++            count,
++        );
++    }
++}
++
+ fn new_command_encoder_for_texture(
+     command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
+     texture: &ProtocolObject<dyn MTLTexture>,
+@@ -1597,6 +1581,8 @@ impl InstanceBufferWriter {
+ enum GlobalInputIndex {
+     ViewportSize = 0,
+     DepthScale = 1,
++    // Caelum: see `draw_instances`. Past those of every shader.
++    FirstInstance = 6,
+ }
+ 
+ #[repr(C)]
+diff --git a/src/shaders.metal b/src/shaders.metal
+index 0575768..cc6e6bd 100644
+--- a/src/shaders.metal
++++ b/src/shaders.metal
+@@ -77,11 +77,13 @@ bool is_opaque_rectangle(Quad quad) {
+ }
+ 
+ vertex QuadFragmentInput quad_vertex(
+-    uint vertex_id [[vertex_id]], uint quad_id [[instance_id]],
++    uint vertex_id [[vertex_id]], uint instance_id [[instance_id]],
+     constant Quad *quads [[buffer(QuadInputIndex_Quads)]],
+     constant Size_DevicePixels *viewport_size
+     [[buffer(GlobalInputIndex_ViewportSize)]],
+-    constant float *depth_scale [[buffer(GlobalInputIndex_DepthScale)]]) {
++    constant float *depth_scale [[buffer(GlobalInputIndex_DepthScale)]],
++    constant uint *first_instance [[buffer(GlobalInputIndex_FirstInstance)]]) {
++  uint quad_id = *first_instance + instance_id;
+   Quad quad = quads[quad_id];
+   if (is_opaque_rectangle(quad)) {
+     QuadFragmentInput culled = {};
+@@ -552,10 +554,12 @@ float blurred_rounded_rect(float2 center_to_point, PreparedBlurredRoundedRect pr
+ }
+ 
+ vertex ShadowFragmentInput shadow_vertex(
+-    uint vertex_id [[vertex_id]], uint shadow_id [[instance_id]],
++    uint vertex_id [[vertex_id]], uint instance_id [[instance_id]],
+     constant Shadow *shadows [[buffer(ShadowInputIndex_Shadows)]],
+     constant Size_DevicePixels *viewport_size
+-    [[buffer(GlobalInputIndex_ViewportSize)]]) {
++    [[buffer(GlobalInputIndex_ViewportSize)]],
++    constant uint *first_instance [[buffer(GlobalInputIndex_FirstInstance)]]) {
++  uint shadow_id = *first_instance + instance_id;
+   float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+   Shadow shadow = shadows[shadow_id];
+ 
+@@ -616,10 +620,12 @@ struct UnderlineFragmentInput {
+ };
+ 
+ vertex UnderlineFragmentInput underline_vertex(
+-    uint vertex_id [[vertex_id]], uint underline_id [[instance_id]],
++    uint vertex_id [[vertex_id]], uint instance_id [[instance_id]],
+     constant Underline *underlines [[buffer(UnderlineInputIndex_Underlines)]],
+     constant Size_DevicePixels *viewport_size
+-    [[buffer(GlobalInputIndex_ViewportSize)]]) {
++    [[buffer(GlobalInputIndex_ViewportSize)]],
++    constant uint *first_instance [[buffer(GlobalInputIndex_FirstInstance)]]) {
++  uint underline_id = *first_instance + instance_id;
+   float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+   Underline underline = underlines[underline_id];
+   ClippedVertex clipped = clip_to_mask(unit_vertex, underline.bounds,
+@@ -672,12 +678,14 @@ struct MonochromeSpriteFragmentInput {
+ };
+ 
+ vertex MonochromeSpriteFragmentInput monochrome_sprite_vertex(
+-    uint vertex_id [[vertex_id]], uint sprite_id [[instance_id]],
++    uint vertex_id [[vertex_id]], uint instance_id [[instance_id]],
+     constant MonochromeSprite *sprites [[buffer(SpriteInputIndex_Sprites)]],
+     constant Size_DevicePixels *viewport_size
+     [[buffer(GlobalInputIndex_ViewportSize)]],
+     constant Size_DevicePixels *atlas_size
+-    [[buffer(SpriteInputIndex_AtlasTextureSize)]]) {
++    [[buffer(SpriteInputIndex_AtlasTextureSize)]],
++    constant uint *first_instance [[buffer(GlobalInputIndex_FirstInstance)]]) {
++  uint sprite_id = *first_instance + instance_id;
+   float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+   MonochromeSprite sprite = sprites[sprite_id];
+   float4 device_position =
+@@ -718,12 +726,14 @@ struct PolychromeSpriteFragmentInput {
+ };
+ 
+ vertex PolychromeSpriteFragmentInput polychrome_sprite_vertex(
+-    uint vertex_id [[vertex_id]], uint sprite_id [[instance_id]],
++    uint vertex_id [[vertex_id]], uint instance_id [[instance_id]],
+     constant PolychromeSprite *sprites [[buffer(SpriteInputIndex_Sprites)]],
+     constant Size_DevicePixels *viewport_size
+     [[buffer(GlobalInputIndex_ViewportSize)]],
+     constant Size_DevicePixels *atlas_size
+-    [[buffer(SpriteInputIndex_AtlasTextureSize)]]) {
++    [[buffer(SpriteInputIndex_AtlasTextureSize)]],
++    constant uint *first_instance [[buffer(GlobalInputIndex_FirstInstance)]]) {
++  uint sprite_id = *first_instance + instance_id;
+   float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+   PolychromeSprite sprite = sprites[sprite_id];
+   ClippedVertex clipped =
+@@ -774,11 +784,13 @@ struct PathTileFragmentInput {
+ };
+ 
+ vertex PathTileFragmentInput path_tile_vertex(
+-    uint vertex_id [[vertex_id]], uint tile_id [[instance_id]],
++    uint vertex_id [[vertex_id]], uint instance_id [[instance_id]],
+     constant PathTile *tiles [[buffer(PathTileInputIndex_Tiles)]],
+     constant PathPaint *paints [[buffer(PathTileInputIndex_Paints)]],
+     constant Size_DevicePixels *viewport_size
+-    [[buffer(GlobalInputIndex_ViewportSize)]]) {
++    [[buffer(GlobalInputIndex_ViewportSize)]],
++    constant uint *first_instance [[buffer(GlobalInputIndex_FirstInstance)]]) {
++  uint tile_id = *first_instance + instance_id;
+   PathTile tile = tiles[tile_id];
+   PathPaint paint = paints[tile.paint];
+ 
+@@ -930,12 +942,14 @@ struct SurfaceFragmentInput {
+ };
+ 
+ vertex SurfaceVertexOutput surface_vertex(
+-    uint vertex_id [[vertex_id]], uint surface_id [[instance_id]],
++    uint vertex_id [[vertex_id]], uint instance_id [[instance_id]],
+     constant SurfaceBounds *surfaces [[buffer(SurfaceInputIndex_Surfaces)]],
+     constant Size_DevicePixels *viewport_size
+     [[buffer(GlobalInputIndex_ViewportSize)]],
+     constant Size_DevicePixels *texture_size
+-    [[buffer(SurfaceInputIndex_TextureSize)]]) {
++    [[buffer(SurfaceInputIndex_TextureSize)]],
++    constant uint *first_instance [[buffer(GlobalInputIndex_FirstInstance)]]) {
++  uint surface_id = *first_instance + instance_id;
+   float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+   SurfaceBounds surface = surfaces[surface_id];
+   ClippedVertex clipped =
+@@ -973,10 +987,12 @@ struct NativeViewVertexOutput {
+ };
+ 
+ vertex NativeViewVertexOutput native_view_vertex(
+-    uint vertex_id [[vertex_id]], uint native_view_id [[instance_id]],
++    uint vertex_id [[vertex_id]], uint instance_id [[instance_id]],
+     constant SurfaceBounds *native_views [[buffer(SurfaceInputIndex_Surfaces)]],
+     constant Size_DevicePixels *viewport_size
+-    [[buffer(GlobalInputIndex_ViewportSize)]]) {
++    [[buffer(GlobalInputIndex_ViewportSize)]],
++    constant uint *first_instance [[buffer(GlobalInputIndex_FirstInstance)]]) {
++  uint native_view_id = *first_instance + instance_id;
+   float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+   SurfaceBounds native_view = native_views[native_view_id];
+   ClippedVertex clipped = clip_to_mask(unit_vertex, native_view.bounds,
 diff --git a/src/text_system.rs b/src/text_system.rs
 index 6df45cc..9cb4ac9 100644
 --- a/src/text_system.rs

@@ -22,6 +22,25 @@ const MAX_ATLAS_SIZE: Size<DevicePixels> = Size {
     height: DevicePixels(16384),
 };
 
+// Caelum: the GPUs before the A9, which iOS 12 still runs on, stop at half of that.
+#[cfg(target_os = "ios")]
+fn max_atlas_size(device: &ProtocolObject<dyn MTLDevice>) -> Size<DevicePixels> {
+    // The newer question, which GPU family it is, needs iOS 13.
+    #[expect(deprecated)]
+    if device.supportsFeatureSet(objc2_metal::MTLFeatureSet::iOS_GPUFamily3_v1) {
+        return MAX_ATLAS_SIZE;
+    }
+    Size {
+        width: DevicePixels(8192),
+        height: DevicePixels(8192),
+    }
+}
+
+#[cfg(not(target_os = "ios"))]
+fn max_atlas_size(_device: &ProtocolObject<dyn MTLDevice>) -> Size<DevicePixels> {
+    MAX_ATLAS_SIZE
+}
+
 const DEDICATED_TEXTURE_THRESHOLD: i32 = 512;
 const MAX_PACKED_TILES_PER_TEXTURE: u32 = 16_384;
 
@@ -50,8 +69,10 @@ impl MetalAtlas {
         device: Retained<ProtocolObject<dyn MTLDevice>>,
         supports_shared_storage: bool,
     ) -> Self {
+        let max_size = max_atlas_size(&device);
         let state = AtlasState::new(MetalAtlasTextures {
             device,
+            max_size,
             supports_shared_storage,
             monochrome_textures: AtlasTextureList::default(),
             polychrome_textures: AtlasTextureList::default(),
@@ -106,6 +127,7 @@ struct PendingTileDeallocation {
 
 struct MetalAtlasTextures {
     device: Retained<ProtocolObject<dyn MTLDevice>>,
+    max_size: Size<DevicePixels>,
     supports_shared_storage: bool,
     monochrome_textures: AtlasTextureList<MetalAtlasTexture>,
     polychrome_textures: AtlasTextureList<MetalAtlasTexture>,
@@ -260,12 +282,13 @@ impl MetalAtlasTextures {
         texture_kind: AtlasTextureKind,
         is_image: bool,
     ) -> Result<AtlasTile> {
+        let max_size = self.max_size;
         ensure!(
             size.width.0 > 0
                 && size.height.0 > 0
-                && size.width <= MAX_ATLAS_SIZE.width
-                && size.height <= MAX_ATLAS_SIZE.height,
-            "atlas tile dimensions {size:?} exceed maximum texture size {MAX_ATLAS_SIZE:?}"
+                && size.width <= max_size.width
+                && size.height <= max_size.height,
+            "atlas tile dimensions {size:?} exceed maximum texture size {max_size:?}"
         );
         let dedicated = is_dedicated_size(size);
         if !dedicated {
@@ -297,7 +320,7 @@ impl MetalAtlasTextures {
         is_image: bool,
     ) -> Result<&mut MetalAtlasTexture> {
         let size = if dedicated {
-            min_size.min(&MAX_ATLAS_SIZE)
+            min_size.min(&self.max_size)
         } else {
             DEFAULT_ATLAS_SIZE
         };

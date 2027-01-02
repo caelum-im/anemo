@@ -36,7 +36,7 @@ jobs:
       # The crates with code of their own for macOS, and what uses them.
       - run: >
           cargo clippy --locked
-          -p anemo-desktop -p caelum-desktop
+          -p anemo-desktop -p caelum-desktop -p caelum-native
           -p caelum-camera -p caelum-video -p caelum-ui
           -- -D warnings
       - run: scripts/build-macos.sh --debug
@@ -44,6 +44,6 @@ jobs:
       # dependencies built above are used again.
       - run: >
           cargo test --locked
-          -p anemo-desktop -p caelum-desktop
+          -p anemo-desktop -p caelum-desktop -p caelum-native
           -p caelum-core -p caelum-image
           -p caelum-audio -p caelum-camera -p caelum-video

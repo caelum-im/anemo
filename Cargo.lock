@@ -319,6 +319,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "anemo-ios"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "caelum-core",
+ "caelum-ios",
+ "caelum-matrix",
+]
+
+[[package]]
 name = "anemo-web"
 version = "0.1.0"
 dependencies = [
@@ -1492,12 +1502,12 @@ dependencies = [
  "anyhow",
  "async-channel",
  "async-io",
- "block2 0.6.2",
  "caelum-audio",
  "caelum-call",
  "caelum-camera",
  "caelum-core",
  "caelum-image",
+ "caelum-native",
  "caelum-ui",
  "caelum-video",
  "dispatch2",
@@ -1509,7 +1519,6 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-core-location",
  "objc2-foundation 0.3.2",
- "objc2-user-notifications",
  "qrcode",
  "serde",
  "serde_json",
@@ -1539,6 +1548,30 @@ dependencies = [
  "qrcode",
  "rqrr",
  "web-time",
+]
+
+[[package]]
+name = "caelum-ios"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "block2 0.6.2",
+ "caelum-audio",
+ "caelum-call",
+ "caelum-core",
+ "caelum-native",
+ "caelum-ui",
+ "env_logger",
+ "gpui",
+ "gpui_platform",
+ "gpui_platform_ios",
+ "log",
+ "objc2 0.6.5",
+ "objc2-avf-audio",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "objc2-ui-kit",
 ]
 
 [[package]]
@@ -1586,6 +1619,23 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "web-time",
+]
+
+[[package]]
+name = "caelum-native"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "block2 0.6.2",
+ "caelum-audio",
+ "caelum-core",
+ "caelum-ui",
+ "caelum-video",
+ "gpui",
+ "log",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "objc2-user-notifications",
 ]
 
 [[package]]
@@ -4183,8 +4233,6 @@ dependencies = [
 [[package]]
 name = "gpui_platform_ios"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68f752d40996a598e51779e512495de347f1e7320c496da2e203b7fc663e5bfd"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -7007,6 +7055,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13a380031deed8e99db00065c45937da434ca987c034e13b87e4441f9e4090be"
 dependencies = [
  "bitflags 2.13.2",
+ "block2 0.6.2",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
 ]

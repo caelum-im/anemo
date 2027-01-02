@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
-//! Notifications through macOS's Notification Center, one per conversation.
-//! GPUI's there have no pictures.
+//! Notifications through the Notification Center of macOS and iOS, one per
+//! conversation. GPUI's have no pictures, and none of them show on iOS.
 //!
 //! They come and go on a thread of their own, as calls to the notification
 //! center can wait for its service.
@@ -21,7 +21,7 @@ use caelum_ui::{
 use gpui::App;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{Bool, ProtocolObject};
-use objc2::{AnyThread, DefinedClass, define_class, msg_send};
+use objc2::{AnyThread, DefinedClass, available, define_class, msg_send};
 use objc2_foundation::{
     NSArray, NSBundle, NSError, NSObject, NSObjectProtocol, NSSet, NSString, NSURL,
 };
@@ -52,13 +52,13 @@ enum Command {
     DismissAll,
 }
 
-pub struct MacNotifier {
+pub struct AppleNotifier {
     commands: Sender<Command>,
     /// The notification center does not keep it.
     _delegate: Retained<Delegate>,
 }
 
-impl MacNotifier {
+impl AppleNotifier {
     /// Starts the notifier; what the user does with notifications arrives
     /// on the receiver. `None` outside an app bundle, where the
     /// notification center aborts the program.
@@ -84,7 +84,7 @@ impl MacNotifier {
     }
 }
 
-impl Notifier for MacNotifier {
+impl Notifier for AppleNotifier {
     fn show(&self, tag: &str, notification: &Notification, _: &mut App) {
         self.commands
             .try_send(Command::Show {
@@ -189,7 +189,12 @@ fn category(id: &str, buttons: [(&str, &str); 2]) -> Retained<UNNotificationCate
         UNNotificationAction::actionWithIdentifier_title_options(
             &NSString::from_str(id),
             &NSString::from_str(label),
-            UNNotificationActionOptions::empty(),
+            // On iOS, the others are done without showing the app.
+            if [REPLY_ACTION, ANSWER_ACTION].contains(&id) {
+                UNNotificationActionOptions::Foreground
+            } else {
+                UNNotificationActionOptions::empty()
+            },
         )
     });
     UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
@@ -282,9 +287,13 @@ define_class!(
             _: &UNNotification,
             done: &block2::DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
         ) {
-            done.call((
-                UNNotificationPresentationOptions::Banner | UNNotificationPresentationOptions::List,
-            ));
+            let how = if available!(ios = 14.0, macos = 11.0) {
+                UNNotificationPresentationOptions::Banner | UNNotificationPresentationOptions::List
+            } else {
+                #[expect(deprecated, reason = "the others are newer")]
+                UNNotificationPresentationOptions::Alert
+            };
+            done.call((how,));
         }
     }
 );

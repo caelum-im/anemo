@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use async_channel::{Receiver, Sender};
 use caelum_core::{Notification, app};
+use caelum_native::pictures::{self, Pictures};
 use caelum_ui::{
     ANSWER_ACTION, DECLINE_ACTION, MARK_READ_ACTION, NotificationAction, NotificationResponse,
     Notifier, REPLY_ACTION,
@@ -29,7 +30,6 @@ use windows::UI::Notifications::{
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize};
 use windows::core::{HSTRING, IInspectable, Interface as _};
 
-use crate::pictures::{self, Pictures};
 use crate::toast_xml::{Toast, file_url};
 
 enum Command {

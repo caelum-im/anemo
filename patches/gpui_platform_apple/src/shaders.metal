@@ -77,11 +77,13 @@ bool is_opaque_rectangle(Quad quad) {
 }
 
 vertex QuadFragmentInput quad_vertex(
-    uint vertex_id [[vertex_id]], uint quad_id [[instance_id]],
+    uint vertex_id [[vertex_id]], uint instance_id [[instance_id]],
     constant Quad *quads [[buffer(QuadInputIndex_Quads)]],
     constant Size_DevicePixels *viewport_size
     [[buffer(GlobalInputIndex_ViewportSize)]],
-    constant float *depth_scale [[buffer(GlobalInputIndex_DepthScale)]]) {
+    constant float *depth_scale [[buffer(GlobalInputIndex_DepthScale)]],
+    constant uint *first_instance [[buffer(GlobalInputIndex_FirstInstance)]]) {
+  uint quad_id = *first_instance + instance_id;
   Quad quad = quads[quad_id];
   if (is_opaque_rectangle(quad)) {
     QuadFragmentInput culled = {};
@@ -552,10 +554,12 @@ float blurred_rounded_rect(float2 center_to_point, PreparedBlurredRoundedRect pr
 }
 
 vertex ShadowFragmentInput shadow_vertex(
-    uint vertex_id [[vertex_id]], uint shadow_id [[instance_id]],
+    uint vertex_id [[vertex_id]], uint instance_id [[instance_id]],
     constant Shadow *shadows [[buffer(ShadowInputIndex_Shadows)]],
     constant Size_DevicePixels *viewport_size
-    [[buffer(GlobalInputIndex_ViewportSize)]]) {
+    [[buffer(GlobalInputIndex_ViewportSize)]],
+    constant uint *first_instance [[buffer(GlobalInputIndex_FirstInstance)]]) {
+  uint shadow_id = *first_instance + instance_id;
   float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
   Shadow shadow = shadows[shadow_id];
 
@@ -616,10 +620,12 @@ struct UnderlineFragmentInput {
 };
 
 vertex UnderlineFragmentInput underline_vertex(
-    uint vertex_id [[vertex_id]], uint underline_id [[instance_id]],
+    uint vertex_id [[vertex_id]], uint instance_id [[instance_id]],
     constant Underline *underlines [[buffer(UnderlineInputIndex_Underlines)]],
     constant Size_DevicePixels *viewport_size
-    [[buffer(GlobalInputIndex_ViewportSize)]]) {
+    [[buffer(GlobalInputIndex_ViewportSize)]],
+    constant uint *first_instance [[buffer(GlobalInputIndex_FirstInstance)]]) {
+  uint underline_id = *first_instance + instance_id;
   float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
   Underline underline = underlines[underline_id];
   ClippedVertex clipped = clip_to_mask(unit_vertex, underline.bounds,
@@ -672,12 +678,14 @@ struct MonochromeSpriteFragmentInput {
 };
 
 vertex MonochromeSpriteFragmentInput monochrome_sprite_vertex(
-    uint vertex_id [[vertex_id]], uint sprite_id [[instance_id]],
+    uint vertex_id [[vertex_id]], uint instance_id [[instance_id]],
     constant MonochromeSprite *sprites [[buffer(SpriteInputIndex_Sprites)]],
     constant Size_DevicePixels *viewport_size
     [[buffer(GlobalInputIndex_ViewportSize)]],
     constant Size_DevicePixels *atlas_size
-    [[buffer(SpriteInputIndex_AtlasTextureSize)]]) {
+    [[buffer(SpriteInputIndex_AtlasTextureSize)]],
+    constant uint *first_instance [[buffer(GlobalInputIndex_FirstInstance)]]) {
+  uint sprite_id = *first_instance + instance_id;
   float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
   MonochromeSprite sprite = sprites[sprite_id];
   float4 device_position =
@@ -718,12 +726,14 @@ struct PolychromeSpriteFragmentInput {
 };
 
 vertex PolychromeSpriteFragmentInput polychrome_sprite_vertex(
-    uint vertex_id [[vertex_id]], uint sprite_id [[instance_id]],
+    uint vertex_id [[vertex_id]], uint instance_id [[instance_id]],
     constant PolychromeSprite *sprites [[buffer(SpriteInputIndex_Sprites)]],
     constant Size_DevicePixels *viewport_size
     [[buffer(GlobalInputIndex_ViewportSize)]],
     constant Size_DevicePixels *atlas_size
-    [[buffer(SpriteInputIndex_AtlasTextureSize)]]) {
+    [[buffer(SpriteInputIndex_AtlasTextureSize)]],
+    constant uint *first_instance [[buffer(GlobalInputIndex_FirstInstance)]]) {
+  uint sprite_id = *first_instance + instance_id;
   float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
   PolychromeSprite sprite = sprites[sprite_id];
   ClippedVertex clipped =
@@ -774,11 +784,13 @@ struct PathTileFragmentInput {
 };
 
 vertex PathTileFragmentInput path_tile_vertex(
-    uint vertex_id [[vertex_id]], uint tile_id [[instance_id]],
+    uint vertex_id [[vertex_id]], uint instance_id [[instance_id]],
     constant PathTile *tiles [[buffer(PathTileInputIndex_Tiles)]],
     constant PathPaint *paints [[buffer(PathTileInputIndex_Paints)]],
     constant Size_DevicePixels *viewport_size
-    [[buffer(GlobalInputIndex_ViewportSize)]]) {
+    [[buffer(GlobalInputIndex_ViewportSize)]],
+    constant uint *first_instance [[buffer(GlobalInputIndex_FirstInstance)]]) {
+  uint tile_id = *first_instance + instance_id;
   PathTile tile = tiles[tile_id];
   PathPaint paint = paints[tile.paint];
 
@@ -930,12 +942,14 @@ struct SurfaceFragmentInput {
 };
 
 vertex SurfaceVertexOutput surface_vertex(
-    uint vertex_id [[vertex_id]], uint surface_id [[instance_id]],
+    uint vertex_id [[vertex_id]], uint instance_id [[instance_id]],
     constant SurfaceBounds *surfaces [[buffer(SurfaceInputIndex_Surfaces)]],
     constant Size_DevicePixels *viewport_size
     [[buffer(GlobalInputIndex_ViewportSize)]],
     constant Size_DevicePixels *texture_size
-    [[buffer(SurfaceInputIndex_TextureSize)]]) {
+    [[buffer(SurfaceInputIndex_TextureSize)]],
+    constant uint *first_instance [[buffer(GlobalInputIndex_FirstInstance)]]) {
+  uint surface_id = *first_instance + instance_id;
   float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
   SurfaceBounds surface = surfaces[surface_id];
   ClippedVertex clipped =
@@ -973,10 +987,12 @@ struct NativeViewVertexOutput {
 };
 
 vertex NativeViewVertexOutput native_view_vertex(
-    uint vertex_id [[vertex_id]], uint native_view_id [[instance_id]],
+    uint vertex_id [[vertex_id]], uint instance_id [[instance_id]],
     constant SurfaceBounds *native_views [[buffer(SurfaceInputIndex_Surfaces)]],
     constant Size_DevicePixels *viewport_size
-    [[buffer(GlobalInputIndex_ViewportSize)]]) {
+    [[buffer(GlobalInputIndex_ViewportSize)]],
+    constant uint *first_instance [[buffer(GlobalInputIndex_FirstInstance)]]) {
+  uint native_view_id = *first_instance + instance_id;
   float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
   SurfaceBounds native_view = native_views[native_view_id];
   ClippedVertex clipped = clip_to_mask(unit_vertex, native_view.bounds,

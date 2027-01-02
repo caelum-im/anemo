@@ -1,0 +1,21 @@
+[package]
+name = "anemo-ios"
+description = "Anemo, the Matrix app, for iOS"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "anemo-ios"
+path = "src/main.rs"
+
+[features]
+demo = ["caelum-ios/demo"]
+
+# iOS-only; on other hosts this program does nothing.
+[target.'cfg(target_os = "ios")'.dependencies]
+anyhow.workspace = true
+caelum-core.workspace = true
+caelum-ios.workspace = true
+caelum-matrix.workspace = true

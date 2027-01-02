@@ -1,0 +1,29 @@
+[package]
+name = "caelum-native"
+description = "Sound, videos and notifications for Anemo on Linux, macOS, Windows and iOS"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# On Android this crate is empty.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+caelum-audio.workspace = true
+caelum-core.workspace = true
+caelum-ui.workspace = true
+caelum-video.workspace = true
+async-channel.workspace = true
+log.workspace = true
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+# Notifications with pictures, with the bindings GPUI builds for its own.
+block2 = "0.6"
+gpui.workspace = true
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-user-notifications = { version = "0.3", default-features = false, features = [
+    "UNNotification", "UNNotificationAction", "UNNotificationAttachment",
+    "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest",
+    "UNNotificationResponse", "UNNotificationTrigger", "UNUserNotificationCenter",
+    "bitflags", "block2", "std",
+] }
