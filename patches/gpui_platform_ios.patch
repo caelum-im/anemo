@@ -326,3 +326,18 @@ index e9e73aa..bb147ef 100644
      fn handle_touch_sample(&self, touch: &UITouch, id: TouchId) {
          let position = touch_location_in_view(touch, &self.view);
          self.mouse_position.set(position);
+diff --git a/tests/text_input.rs b/tests/text_input.rs
+index 158f1e2..b161237 100644
+--- a/tests/text_input.rs
++++ b/tests/text_input.rs
+@@ -29,6 +29,10 @@ mod window {
+         ) -> Option<R> {
+             None
+         }
++
++        pub(crate) fn press_key(&self, _key: &str) -> bool {
++            false
++        }
+     }
+ 
+     #[derive(Default)]
