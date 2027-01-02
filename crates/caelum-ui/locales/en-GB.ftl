@@ -15,5 +15,21 @@ list-favourites = Favourites
 
 row-add-favourite = Add to favourites
 row-remove-favourite = Remove from favourites
+
+## The bar over what is selected while writing
+
 format-color = Colour
+
+## Settings: the parts of the pages
+
 part-accent = Accent colour
+
+## About the app
+
+about-license = Licence
+about-third-party-licenses = Third-party licences
+about-licenses-could-not-read = The licences could not be read.
+
+## About a conversation and its people
+
+rooms-favorite = Favourite
