@@ -69,8 +69,26 @@ impl Pair {
     /// Around code: more backticks than `inside` has in a row, which would
     /// end it otherwise.
     fn code(inside: &str) -> Self {
-        let marks = "`".repeat(longest_ticks(inside) + 1);
-        match marks.len() {
+        Self::ticks(longest_ticks(inside) + 1)
+    }
+
+    /// The same for code that comes after `before` in its line, where as many
+    /// backticks may be that end nothing yet.
+    fn code_after(before: &str, inside: &str) -> Self {
+        let fewest = longest_ticks(inside) + 1;
+        let most = fewest.max(longest_ticks(before) + 1);
+        let pairs = (fewest..most).map(Self::ticks);
+        let mut fitting = pairs.filter(|Pair { open, close }| {
+            let line = format!("{before}{open}{inside}{close}");
+            let start = before.len() + open.len();
+            code_in(&line).iter().any(|code| code.inside.start == start)
+        });
+        fitting.next().unwrap_or_else(|| Self::ticks(most))
+    }
+
+    fn ticks(count: usize) -> Self {
+        let marks = "`".repeat(count);
+        match count {
             1 => Self::same(&marks),
             _ => Pair {
                 open: format!("{marks} "),
@@ -242,20 +260,8 @@ impl Part {
     /// such. Part of some code stands for all of it, as only all of it can be
     /// marked.
     fn at(text: &str, range: Range<usize>) -> Self {
-        let line = lines(text, &range);
-        let around = code_in(&text[line.clone()]).into_iter().find(|code| {
-            let all = code.outside();
-            let ticks = code.pair.open.trim_end().len();
-            line.start + all.start + ticks <= range.start
-                && range.end <= line.start + all.end - ticks
-        });
-        let (range, mut inside, mut marks) = match around {
-            Some(code) => {
-                let here = |r: Range<usize>| line.start + r.start..line.start + r.end;
-                (here(code.outside()), here(code.inside), vec![code.pair])
-            }
-            None => (range.clone(), range, Vec::new()),
-        };
+        let range = with_whole_code(text, range);
+        let (mut inside, mut marks) = (range.clone(), Vec::<Pair>::new());
         // Marks within the range, from outside in.
         while !marks.iter().any(|pair| pair.is(Mark::Code)) {
             let held = &text[inside.clone()];
@@ -305,9 +311,55 @@ impl Part {
         }
         match mark {
             // Within it, other marks are only characters.
-            Mark::Code => self.marks.insert(0, pair),
+            Mark::Code => {
+                if self.marks.is_empty() {
+                    self.inside = clear_of_ticks(text, self.inside.clone());
+                    self.outside = self.inside.clone();
+                }
+                let line = lines(text, &self.inside);
+                let before = &text[line.start..self.inside.start];
+                let pair = Pair::code_after(before, &text[self.inside.clone()]);
+                self.marks.insert(0, pair);
+            }
             _ => self.marks.push(pair),
         }
+    }
+}
+
+/// `range` of a line of `text`, with all of the code that it has a part of.
+fn with_whole_code(text: &str, range: Range<usize>) -> Range<usize> {
+    let line = lines(text, &range);
+    let mut whole = range.clone();
+    for code in code_in(&text[line.clone()]) {
+        let code = code.outside();
+        let (start, end) = (line.start + code.start, line.start + code.end);
+        if start < range.end && range.start < end {
+            whole = whole.start.min(start)..whole.end.max(end);
+        }
+    }
+    whole
+}
+
+/// `range` of a line of `text`, with what is beside it that backticks around
+/// it would belong to: a backslash before them, or other backticks.
+fn clear_of_ticks(text: &str, range: Range<usize>) -> Range<usize> {
+    let line = lines(text, &range);
+    let mut range = range;
+    loop {
+        let before = &text[line.start..range.start];
+        let after = &text[range.end..line.end];
+        let slashes = |text: &str| text.len() - text.trim_end_matches('\\').len();
+        let bare = before.trim_end_matches('`');
+        let mut ticks = before.len() - bare.len();
+        // The first of them is text after a backslash.
+        ticks -= ticks.min(slashes(bare) % 2);
+        let start = range.start - ticks - slashes(before) % 2;
+        let end = range.end + after.len() - after.trim_start_matches('`').len();
+        let wider = with_whole_code(text, start..end);
+        if wider == range {
+            return range;
+        }
+        range = wider;
     }
 }
 
@@ -371,9 +423,7 @@ pub fn has(text: &str, range: Range<usize>, mark: Mark) -> bool {
     match mark {
         Mark::Link => link_around(text, &range).is_some(),
         Mark::Quote => quoted(&text[lines(text, &range)]),
-        Mark::Code if text[range.clone()].trim().contains('\n') => {
-            fence_around(text, &range).is_some()
-        }
+        Mark::Code if in_lines(text, &range) => fence_around(text, &range).is_some(),
         _ => {
             let parts = parts(text, range);
             !parts.is_empty() && parts.iter().all(|part| part.has(mark))
@@ -387,12 +437,13 @@ pub fn toggle(text: &str, range: Range<usize>, mark: Mark) -> Change {
     match mark {
         Mark::Link => return toggle_link(text, range),
         Mark::Quote => return toggle_quote(text, range, on),
-        Mark::Code if text[range.clone()].trim().contains('\n') => {
-            return toggle_fence(text, range);
-        }
+        Mark::Code if in_lines(text, &range) => return toggle_fence(text, range),
         _ => {}
     }
-    let parts = parts(text, range.clone());
+    let mut parts = parts(text, range.clone());
+    for part in &mut parts {
+        part.set(mark, on, text);
+    }
     let (Some(first), Some(last)) = (parts.first(), parts.last()) else {
         // Nothing there yet: what is written next goes inside.
         let Pair { open, close } = Pair::of(mark, "");
@@ -406,10 +457,9 @@ pub fn toggle(text: &str, range: Range<usize>, mark: Mark) -> Change {
     let whole = first.outside.start..last.outside.end;
     let several = parts.len() > 1;
     let (mut new, mut at, mut selected) = (String::new(), whole.start, 0..0);
-    for mut part in parts {
+    for part in parts {
         new.push_str(&text[at..part.outside.start]);
         at = part.outside.end;
-        part.set(mark, on, text);
         new.push_str(&written(&part.marks, true));
         let start = whole.start + new.len();
         new.push_str(&text[part.inside]);
@@ -454,6 +504,32 @@ fn address_end(rest: &str) -> Option<usize> {
     None
 }
 
+/// An address as it is written in a link: with a backslash before each
+/// parenthesis that is not one of a pair, for the link not to end there.
+fn address(words: &str) -> String {
+    let (mut open, mut alone, mut escaped) = (Vec::new(), Vec::new(), false);
+    for (at, c) in words.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '(' => open.push(at),
+            ')' if open.pop().is_none() => alone.push(at),
+            _ => {}
+        }
+    }
+    alone.append(&mut open);
+    // One at the end would take the link's own.
+    alone.extend(escaped.then(|| words.len() - 1));
+    let mut written = String::new();
+    for (at, c) in words.char_indices() {
+        if alone.contains(&at) {
+            written.push('\\');
+        }
+        written.push(c);
+    }
+    written
+}
+
 fn toggle_link(text: &str, range: Range<usize>) -> Change {
     let held = &text[range.clone()];
     if let Some(link) = link_around(text, &range) {
@@ -469,7 +545,7 @@ fn toggle_link(text: &str, range: Range<usize>) -> Change {
     let is_address = ["http://", "https://"].iter().any(|s| words.starts_with(s));
     let (text, at) = match is_address && !words.contains(char::is_whitespace) {
         // The words come next, or else the address.
-        true => (format!("[]({words})"), 1..1),
+        true => (format!("[]({})", address(words)), 1..1),
         false => {
             let at = words.len() + 3;
             (format!("[{words}]({ADDRESS})"), at..at + ADDRESS.len())
@@ -527,29 +603,66 @@ fn toggle_quote(text: &str, range: Range<usize>, on: bool) -> Change {
     }
 }
 
-/// The lines of code that `range` is all of, with what marks them.
-fn fence_around(text: &str, range: &Range<usize>) -> Option<Range<usize>> {
-    let lines = lines(text, range);
-    let before = text[..lines.start].strip_suffix('\n')?;
-    let opens = before.rfind('\n').map_or(0, |at| at + 1);
-    let after = text[lines.end..].strip_prefix('\n')?;
-    let closes = after.lines().next()?;
-    let ticks = |line: &str| line.len() - line.trim_start_matches('`').len();
-    let count = ticks(&before[opens..]);
-    let fenced = count >= FENCE.len() && closes.trim_end() == "`".repeat(count);
-    fenced.then(|| opens..lines.end + 1 + closes.len())
+/// Whether what is at `range` would be marked as lines of code, not as code
+/// within one: it is several, or among such lines already.
+fn in_lines(text: &str, range: &Range<usize>) -> bool {
+    let held = text[range.clone()].trim();
+    held.contains('\n') || !held.is_empty() && fence_around(text, range).is_some()
+}
+
+/// Lines of code, within what marks them.
+struct Fenced {
+    inside: Range<usize>,
+    outside: Range<usize>,
+}
+
+/// The lines of code that `range` is in.
+fn fence_around(text: &str, range: &Range<usize>) -> Option<Fenced> {
+    let held = lines(text, range);
+    // What follows the line that opened some, where that line is, and how
+    // many backticks it has.
+    let mut open: Option<(usize, usize, usize)> = None;
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        let start = at;
+        at += line.len();
+        let line = line.strip_suffix('\n').unwrap_or(line);
+        let bare = line.trim_start_matches(' ');
+        let after = bare.trim_start_matches('`');
+        let count = bare.len() - after.len();
+        // Further in, it is text.
+        let fence = count >= FENCE.len() && line.len() - bare.len() < 4;
+        match open {
+            None if start > held.start => return None,
+            None if fence && !after.contains('`') => open = Some((at, start, count)),
+            Some((inside, outside, opened))
+                if fence && count >= opened && after.trim().is_empty() =>
+            {
+                if inside <= held.start && held.end < start {
+                    return Some(Fenced {
+                        inside: inside..start - 1,
+                        outside: outside..start + line.len(),
+                    });
+                }
+                open = None;
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 fn toggle_fence(text: &str, range: Range<usize>) -> Change {
     let lines = lines(text, &range);
-    let held = &text[lines.clone()];
-    if let Some(fenced) = fence_around(text, &range) {
+    if let Some(Fenced { inside, outside }) = fence_around(text, &range) {
+        let start = outside.start + lines.start - inside.start;
         return Change {
-            selected: fenced.start..fenced.start + held.len(),
-            range: fenced,
-            text: held.to_owned(),
+            selected: start..start + lines.len(),
+            range: outside,
+            text: text[inside].to_owned(),
         };
     }
+    let held = &text[lines.clone()];
     // Longer than any in there, which would end it.
     let fence = "`".repeat(FENCE.len().max(longest_ticks(held) + 1));
     let start = lines.start + fence.len() + 1;
@@ -637,6 +750,12 @@ mod tests {
         // Part of it stands for all of it.
         assert_eq!(toggled("`a «b» c`", Mark::Bold), "**`«a b c»`**");
         assert_eq!(toggled("`a «b» c`", Mark::Code), "«a b c»");
+        for part in ["«`a»b`", "`a«b`»", "«`»ab`"] {
+            assert_eq!(toggled(part, Mark::Bold), "**`«ab»`**");
+            assert_eq!(toggled(part, Mark::Code), "«ab»");
+        }
+        assert_eq!(toggled("«x `a»b` c", Mark::Bold), "**«x `ab`»** c");
+        assert_eq!(toggled("`a«b` `c»d`", Mark::Bold), "**«`ab` `cd`»**");
         // What is between two is in neither.
         both_ways(Mark::Bold, "`a` «b» `c`", "`a` **«b»** `c`");
         both_ways(Mark::Strike, "«`a` b `c`»", "~~«`a` b `c`»~~");
@@ -657,6 +776,31 @@ mod tests {
         both_ways(Mark::Code, "«a\n```\nb»\nc", "````\n«a\n```\nb»\n````\nc");
     }
 
+    /// Marks it as code, and checks that it is code then.
+    #[track_caller]
+    fn coded(text: &str, marked: &str) {
+        assert_eq!(toggled(text, Mark::Code), marked);
+        let (text, range) = selected(marked);
+        assert!(has(&text, range, Mark::Code), "{text}");
+    }
+
+    #[test]
+    fn what_is_beside_code_does_not_break_its_marks() {
+        coded("\\«abc»", "`«\\abc»`");
+        coded("a`«b»", "a`` «`b» ``");
+        coded("«b»` c", "`` «b`» `` c");
+        coded("`a`«b» c", "`` «`a`b» `` c");
+        coded("`\\«a»", "`` «`\\a» ``");
+        // These stay text by themselves.
+        coded("\\\\«abc»", "\\\\`«abc»`");
+        coded("\\`«abc»", "\\``«abc»`");
+        coded("«abc»\\", "`«abc»`\\");
+        // One further away would end at the first of the marks.
+        coded("a` «b»", "a` `` «b» ``");
+        coded("a`` «b»", "a`` `«b»`");
+        coded("`a` «b»", "`a` `«b»`");
+    }
+
     #[test]
     fn a_link_ends_after_the_parentheses_in_it() {
         let gone = |text| toggled(text, Mark::Link);
@@ -664,6 +808,18 @@ mod tests {
         assert_eq!(gone("[«a»](https://b.org/c\\)d) (e)"), "«a» (e)");
         let (text, range) = selected("[«a»](https://b.org/c_(d\ne)");
         assert!(!has(&text, range, Mark::Link), "it does not end");
+        // Those of an address that are not in pairs do not end it.
+        for (address, written) in [
+            ("https://b.org/c_(d)", "https://b.org/c_(d)"),
+            ("https://b.org/c)d", "https://b.org/c\\)d"),
+            ("https://b.org/(c_(d)", "https://b.org/\\(c_(d)"),
+            ("https://b.org/c\\)d", "https://b.org/c\\)d"),
+            ("https://b.org/c\\", "https://b.org/c\\\\"),
+        ] {
+            let link = toggled(&format!("«{address}» e"), Mark::Link);
+            assert_eq!(link, format!("[«»]({written}) e"));
+            assert_eq!(toggled(&link, Mark::Link), "«» e");
+        }
     }
 
     #[test]
@@ -690,6 +846,34 @@ mod tests {
             Mark::Code,
             "see\n«fn a() {\n}»\nthere",
             "see\n```\n«fn a() {\n}»\n```\nthere",
+        );
+    }
+
+    #[test]
+    fn a_block_of_code_goes_whatever_part_of_it_is_selected() {
+        assert_eq!(toggled("```\n«abc»\n```", Mark::Code), "«abc»");
+        assert_eq!(
+            toggled("a\n```rs\nb «c»\nd\n```", Mark::Code),
+            "a\n«b c»\nd"
+        );
+        assert_eq!(
+            toggled("```\na\n«b\nc»\n```\nd", Mark::Code),
+            "a\n«b\nc»\nd"
+        );
+        // It ends at as many backticks, or more.
+        assert_eq!(toggled("```\n«a\nb»\n`````  ", Mark::Code), "«a\nb»");
+        both_ways(Mark::Code, "«a\n````\nb»", "`````\n«a\n````\nb»\n`````");
+        // What is between two blocks is in neither.
+        let between = "```\na\n```\n«b»\n```\nc\n```";
+        assert_eq!(
+            toggled(between, Mark::Code),
+            "```\na\n```\n`«b»`\n```\nc\n```"
+        );
+        // No block, as nothing ends it, or code within a line.
+        assert_eq!(toggled("```\n«a»", Mark::Code), "```\n`«a»`");
+        assert_eq!(
+            toggled("```a```\n«b»\n```", Mark::Code),
+            "```a```\n`«b»`\n```"
         );
     }
 
