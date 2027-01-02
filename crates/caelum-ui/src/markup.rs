@@ -119,14 +119,21 @@ fn code_in(line: &str) -> Vec<Code> {
             _ => runs.push((at, 1)),
         }
     }
-    let (mut found, mut ix) = (Vec::new(), 0);
-    while let Some(&(start, count)) = runs.get(ix) {
+    let (mut found, mut ix, mut read) = (Vec::new(), 0, 0);
+    while let Some(&(mut start, mut count)) = runs.get(ix) {
         ix += 1;
+        // Outside of code, a backslash makes the first of them text.
+        let before = &line[read..start];
+        let slashes = before.len() - before.trim_end_matches('\\').len();
+        if slashes % 2 == 1 {
+            (start, count) = (start + 1, count - 1);
+        }
         let ends = runs[ix..].iter().position(|run| run.1 == count);
         let Some(end) = ends.map(|n| ix + n) else {
             continue;
         };
         ix = end + 1;
+        read = runs[end].0 + count;
         let held = &line[start + count..runs[end].0];
         // One space at each end is no part of it.
         let spaced = held.len() > 2 && held.starts_with(' ') && held.ends_with(' ');
@@ -633,6 +640,10 @@ mod tests {
         // What is between two is in neither.
         both_ways(Mark::Bold, "`a` «b» `c`", "`a` **«b»** `c`");
         both_ways(Mark::Strike, "«`a` b `c`»", "~~«`a` b `c`»~~");
+        // A backslash makes the first backtick text, but not in code.
+        both_ways(Mark::Bold, "\\`a «b»`", "\\`a **«b»**`");
+        assert_eq!(toggled("\\``a «b»`", Mark::Bold), "\\`**`«a b»`**");
+        both_ways(Mark::Bold, "`a\\` «b»`", "`a\\` **«b»**`");
         // Marks in it do not end the ones around it.
         assert_eq!(toggled("«**`**a**`**»", Mark::Bold), "`«**a**»`");
         assert_eq!(toggled("«~~`~~`~~»", Mark::Strike), "`«~~»`");
