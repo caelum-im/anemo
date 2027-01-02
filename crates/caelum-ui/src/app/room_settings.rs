@@ -170,6 +170,7 @@ impl CaelumApp {
             }],
             inner: Vec::new(),
             chosen: self.open.settings_page,
+            find: None,
             narrow: crate::zoom::viewport_width(window) < WIDE_LAYOUT,
             pick: Rc::new(move |page, _, cx| {
                 pick.update(cx, |this, cx| this.show_room_page(page, cx));

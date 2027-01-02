@@ -320,7 +320,7 @@ impl SettingsPanel {
                         t("cancel"),
                         ButtonKind::Outline,
                         palette,
-                        cx.listener(|this, _, _, cx| this.back(false, cx)),
+                        cx.listener(|this, _, _, cx| _ = this.cancel(cx)),
                     )
                     .into_any_element(),
                     button(

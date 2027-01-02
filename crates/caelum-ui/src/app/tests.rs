@@ -6630,6 +6630,48 @@ fn reasons_are_given_and_read(cx: &mut TestAppContext) {
     assert!(shown(&mut cx, "invite-show-reason").is_none());
 }
 
+/// A word finds settings on every page, and leads to where they are.
+#[gpui::test]
+fn a_word_finds_settings_on_any_page(cx: &mut TestAppContext) {
+    let (mut cx, app, ..) = chat_fixture(cx);
+    let settings = app.read_with(&cx, |app, _| app.settings.clone());
+    let look_for = |cx: &mut VisualTestContext, query: &str| {
+        settings.update_in(cx, |panel, window, cx| panel.demo_find(query, window, cx));
+        draw(cx);
+    };
+    for width in [1200., 500.] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(900.)));
+        app.update_in(&mut cx, |app, window, cx| {
+            app.demo_settings(None, window, cx)
+        });
+        look_for(&mut cx, "gif links");
+        assert!(shown(&mut cx, "settings-page-Appearance").is_none());
+        assert!(shown(&mut cx, "settings-found-1").is_none());
+        press(&mut cx, "settings-found-0");
+        // It comes before all else on its page.
+        let found = shown(&mut cx, "settings-gif-links").expect("the setting");
+        let other = shown(&mut cx, "hide-notifications").expect("one that is over it");
+        assert!(found.top() < other.top());
+        // On a phone the page took the list's place, and Back leads there.
+        cx.update(|window, cx| app.update(cx, |app, cx| app.system_back(window, cx)));
+        draw(&mut cx);
+        let results = shown(&mut cx, "settings-found-0").is_some();
+        assert_eq!(results, width < 600.);
+        if results {
+            cx.update(|window, cx| app.update(cx, |app, cx| app.system_back(window, cx)));
+            draw(&mut cx);
+        }
+        assert!(shown(&mut cx, "settings-page-Appearance").is_some());
+        look_for(&mut cx, "no such setting");
+        assert!(shown(&mut cx, "settings-found-0").is_none());
+        for _ in 0..2 {
+            cx.update(|window, cx| app.update(cx, |app, cx| app.system_back(window, cx)));
+        }
+        draw(&mut cx);
+        assert!(!settings.read_with(&cx, |panel, _| panel.is_open()));
+    }
+}
+
 /// Every account has the choice, and it is the same one.
 #[gpui::test]
 fn gif_links_load_as_the_settings_say(cx: &mut TestAppContext) {

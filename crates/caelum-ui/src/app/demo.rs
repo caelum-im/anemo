@@ -310,6 +310,13 @@ impl CaelumApp {
         }
     }
 
+    /// Opens the settings and looks for `query` in them.
+    pub fn demo_settings_find(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.demo_settings(None, window, cx);
+        self.settings
+            .update(cx, |panel, cx| panel.demo_find(query, window, cx));
+    }
+
     /// Opens the settings of the open room, at the page called `page` or as
     /// they open.
     pub fn demo_room_settings(

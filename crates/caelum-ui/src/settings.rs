@@ -7,6 +7,7 @@
 mod account;
 mod backup;
 mod device;
+mod find;
 mod keys;
 mod listed;
 mod lock;
@@ -151,9 +152,11 @@ pub struct SettingsPanel {
     new_list: Entity<InputState>,
     /// Those on a list whom the user asked to ban, to confirm.
     banning: Vec<ListedPerson>,
-    /// The part of the page that the user came for, by the key of its title:
-    /// it comes first.
+    /// The part of the page that the user came for, by its title: it comes
+    /// first.
     first: Option<&'static str>,
+    /// What the user looks for among the settings.
+    find: Entity<InputState>,
     /// An email address or phone number to link to the account, the code
     /// sent to it, and the password that confirms it.
     address: Entity<InputState>,
@@ -274,12 +277,21 @@ impl SettingsPanel {
             input
         });
         let app_lock = lock::LockForm::new(&hooks, window, cx);
+        let find = cx.new(|cx| InputState::new(window, cx));
+        hint(&find, || t("settings-find"), window, cx);
+        hooks.bind_input(&find, crate::ime::Field::Prose, window, cx);
         let transfer = |this: &mut Self, event: &InputEvent, cx: &mut Context<Self>| {
             if let InputEvent::PressEnter { .. } = event {
                 this.transfer_keys(cx);
             }
         };
         let mut subscriptions = vec![
+            cx.observe(&find, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&find, window, |this, _, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    this.show_first_found(window, cx);
+                }
+            }),
             cx.subscribe(&key_passphrase, move |this, _, event, cx| {
                 if matches!(this.keys, Some(KeyTransfer::Import(_))) {
                     transfer(this, event, cx);
@@ -499,6 +511,7 @@ impl SettingsPanel {
             new_list,
             banning: Vec::new(),
             first: None,
+            find,
             address,
             address_code,
             address_password,
@@ -560,6 +573,7 @@ impl SettingsPanel {
             &self.address_code,
             &self.address_password,
             &self.recovery_key,
+            &self.find,
         ];
         for input in fields.into_iter().chain(&self.lock) {
             input.update(cx, |input, cx| input.set_value("", window, cx));
@@ -599,7 +613,7 @@ impl SettingsPanel {
     pub fn open_lists(&mut self, account: &AccountId, window: &mut Window, cx: &mut Context<Self>) {
         self.open(account, window, cx);
         self.show(Some(Page::Privacy), cx);
-        self.first = Some("part-lists");
+        self.first = Some(t("part-lists"));
     }
 
     /// Shows the page called `label` at once.
@@ -617,27 +631,35 @@ impl SettingsPanel {
         self.show(Some(page), cx);
     }
 
-    /// One step back: out of a rename, sign-out or closing the account, from
-    /// the languages to the page that leads to them, on a phone from a page to the list of them, else closed.
-    pub fn back(&mut self, narrow: bool, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.deleting)
+    /// Out of a rename, or what was asked before something is done for good.
+    /// False if there was nothing of that.
+    fn cancel(&mut self, cx: &mut Context<Self>) -> bool {
+        let asked = std::mem::take(&mut self.deleting)
             || std::mem::take(&mut self.ending_all)
             || self.keys.take().is_some()
             || std::mem::take(&mut self.keeping_messages)
             || self.removing_address.take().is_some()
-            || !std::mem::take(&mut self.banning).is_empty()
-        {
-        } else if self.renaming.take().is_some() || self.signing_out.take().is_some() {
-            if let Some(id) = &self.open {
-                let id = id.clone();
-                self.chat
-                    .update(cx, |chat, cx| chat.cancel_sign_out(&id, cx));
-            }
+            || !std::mem::take(&mut self.banning).is_empty();
+        let session =
+            !asked && (self.renaming.take().is_some() || self.signing_out.take().is_some());
+        if let Some(id) = self.open.clone().filter(|_| session) {
+            self.chat
+                .update(cx, |chat, cx| chat.cancel_sign_out(&id, cx));
+        }
+        cx.notify();
+        asked || session
+    }
+
+    /// One step back: out of what the user was asked, from the languages to
+    /// the page that leads to them, on a phone from a page to the list of
+    /// them, out of a search, else closed.
+    pub fn back(&mut self, narrow: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cancel(cx) {
         } else if self.page == Some(Page::Language) {
             self.show(Some(Page::Appearance), cx);
         } else if narrow && self.page.is_some() {
             self.show(None, cx);
-        } else {
+        } else if !self.end_find(narrow, window, cx) {
             self.open = None;
         }
         cx.notify();
@@ -801,10 +823,6 @@ impl SettingsPanel {
                     }
                     sections.push((t("part-lists"), content));
                 }
-                let first = self.first.map(t);
-                if let Some(ix) = sections.iter().position(|(title, _)| Some(*title) == first) {
-                    sections[..=ix].rotate_right(1);
-                }
             }
             Page::Sessions => {
                 sections.push((
@@ -877,6 +895,12 @@ impl SettingsPanel {
                 }
             }
             Page::About => {}
+        }
+        let first = sections
+            .iter()
+            .position(|(title, _)| Some(*title) == self.first);
+        if let Some(ix) = first {
+            sections[..=ix].rotate_right(1);
         }
         sections
     }
@@ -978,6 +1002,7 @@ impl Render for SettingsPanel {
                 of: Page::Appearance,
             }],
             chosen: self.page,
+            find: Some(self.render_find(account, chat, narrow, &palette, window, cx)),
             narrow,
             pick: Rc::new(move |page, _, cx| {
                 pick.update(cx, |this, cx| match page {

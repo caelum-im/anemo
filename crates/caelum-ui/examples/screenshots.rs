@@ -99,6 +99,8 @@ enum Security {
     Settings,
     /// Not a prompt: one page of them.
     SettingsPage(&'static str),
+    /// Not a prompt: what a word finds in them.
+    SettingsFind(&'static str),
     /// Not a prompt: the app asks for its password.
     Locked,
     /// Not a prompt: what each thing in the room takes.
@@ -1192,6 +1194,24 @@ const SHOTS: &[Shot] = &[
         security: Security::SettingsPage("Account"),
     },
     Shot {
+        name: "settings-find",
+        width: 1100.,
+        height: 700.,
+        dark: false,
+        demo: true,
+        open: true,
+        security: Security::SettingsFind("pictures"),
+    },
+    Shot {
+        name: "touch-settings-find",
+        width: 390.,
+        height: 844.,
+        dark: true,
+        demo: true,
+        open: true,
+        security: Security::SettingsFind("pictures"),
+    },
+    Shot {
         name: "settings-appearance",
         width: 1100.,
         height: 700.,
@@ -1638,7 +1658,8 @@ fn security_events(security: Security) -> Vec<BackendEvent> {
         | Security::RoomMenu
         | Security::Leave
         | Security::Settings
-        | Security::SettingsPage(_) => caelum_ui::demo::design_details(),
+        | Security::SettingsPage(_)
+        | Security::SettingsFind(_) => caelum_ui::demo::design_details(),
         Security::Unlock => vec![
             status(DeviceTrust::Unverified, RecoveryStatus::Incomplete),
             BackendEvent::Encryption(EncryptionEvent::RecoveryFailed(
@@ -1731,6 +1752,10 @@ fn open_late(
                 _ => None,
             };
             view.update(cx, |view, cx| view.demo_room_settings(page, window, cx));
+        }
+        Security::SettingsFind(query) => {
+            view.update(cx, |view, cx| view.demo_settings_find(query, window, cx));
+            event(caelum_ui::demo::devices(), cx);
         }
         Security::SettingsPage(page) => {
             view.update(cx, |view, cx| view.demo_settings(Some(page), window, cx));
@@ -1978,7 +2003,7 @@ fn main() -> anyhow::Result<()> {
             }
             if matches!(
                 shot.security,
-                Security::Settings | Security::SettingsPage(_)
+                Security::Settings | Security::SettingsPage(_) | Security::SettingsFind(_)
             ) {
                 chat.update(cx, |chat, cx| {
                     chat.demo_event(Protocol::Matrix, caelum_ui::demo::devices(), cx);
