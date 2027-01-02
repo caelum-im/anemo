@@ -202,32 +202,47 @@ fn spoilers(text: &str) -> Vec<Range<usize>> {
 /// Their marks go by what is right beside them in the HTML. Other marks are
 /// gone there, if they are any, and so are new lines in a message that has
 /// none of those.
-fn readings(text: &str) -> Vec<Vec<Range<usize>>> {
+fn readings(text: &str) -> [Vec<Range<usize>>; 4] {
     let plain = with_blank_code(text);
     let without = |gone: &[char]| -> Vec<_> {
-        // Where the characters that are left come from.
-        let places = plain.char_indices().filter(|(_, c)| !gone.contains(c));
-        let places = places.flat_map(|(at, c)| at..at + c.len_utf8());
-        let places: Vec<usize> = places.collect();
-        let found = marked_spoilers(&plain.replace(gone, "")).into_iter();
+        // What is left, and where each byte of it is.
+        let (mut left, mut places) = (String::new(), Vec::new());
+        for (at, c) in plain.char_indices() {
+            let text = EMPHASIS.contains(&c) && escapes(&plain[..at]);
+            if text || !gone.contains(&c) {
+                left.push(c);
+                places.extend(at..at + c.len_utf8());
+            }
+        }
+        let found = marked_spoilers(&left).into_iter();
         found
             .map(|s| places[s.start]..places[s.end - 1] + 1)
             .collect()
     };
-    [&[][..], &['\n'], &EMPHASIS, &['\n', '*', '~', '_']]
-        .map(without)
-        .into()
+    [&[][..], &['\n'], &EMPHASIS, &['\n', '*', '~', '_']].map(without)
 }
 
 /// `text` with other characters for those in code, where none is a mark. Each
 /// that is left stays where it is.
 fn with_blank_code(text: &str) -> String {
     let mut code: Vec<_> = blocks(text).into_iter().map(|b| b.outside).collect();
-    let mut at = 0;
+    // Code goes on over the lines of a paragraph.
+    let (mut starts, mut at, mut in_block) = (vec![0], 0, false);
     for line in text.split_inclusive('\n') {
-        let here = code_in(line).into_iter().map(|code| code.outside());
-        code.extend(here.map(|code| at + code.start..at + code.end));
+        let was_in_block = in_block;
+        in_block = code.iter().any(|block| block.contains(&at));
+        if in_block || was_in_block || line.trim().is_empty() || item_start(line) > 0 {
+            starts.push(at);
+        }
         at += line.len();
+    }
+    starts.push(at);
+    for paragraph in starts.windows(2) {
+        let found = code_in(&text[paragraph[0]..paragraph[1]]).into_iter();
+        code.extend(found.map(|code| {
+            let code = code.outside();
+            paragraph[0] + code.start..paragraph[0] + code.end
+        }));
     }
     let mut plain = text.as_bytes().to_vec();
     for range in code {
@@ -301,7 +316,12 @@ fn at_ends(text: &str, range: &Range<usize>, hidden: &[Range<usize>]) -> Vec<Pai
     let ending = ending - ending.min(escapes(bare).into());
     let count = starting.min(ending).min(3);
     if starts && count > 0 && held.len() > 2 * count {
-        let inside = without_code(&held[count..held.len() - count]);
+        let inside = &held[count..held.len() - count];
+        if inside != inside.trim() {
+            // Beside a space they are text.
+            return Vec::new();
+        }
+        let inside = without_code(inside);
         // An escaped one is no part of a mark.
         let inside = inside.replace("\\\\", "").replace("\\*", "");
         let mut runs = inside.split(|c| c != '*').map(str::len);
@@ -321,7 +341,10 @@ fn at_ends(text: &str, range: &Range<usize>, hidden: &[Range<usize>]) -> Vec<Pai
     let found = color.into_iter().chain(strike).find(|pair| {
         let inside = held.strip_prefix(&*pair.open);
         let inside = inside.and_then(|inside| inside.strip_suffix(&*pair.close));
-        inside.is_some_and(|i| !i.is_empty() && !without_code(i).contains(&pair.close))
+        inside.is_some_and(|i| {
+            let beside_spaces = !pair.colors() && i != i.trim();
+            !i.is_empty() && !beside_spaces && !without_code(i).contains(&pair.close)
+        })
     });
     found.into_iter().collect()
 }
@@ -335,6 +358,8 @@ struct Part {
     /// A space goes before the marks, which would belong to what is there
     /// otherwise.
     apart: bool,
+    /// What goes in place of what is inside, if it is not to stay as it is.
+    written: Option<String>,
 }
 
 impl Part {
@@ -376,6 +401,7 @@ impl Part {
             marks,
             outside,
             apart: false,
+            written: None,
         }
     }
 
@@ -565,7 +591,10 @@ fn change_of(text: &str, parts: &[Part]) -> Option<(Change, Vec<usize>)> {
         new.push_str(&written(&part.marks, true));
         let start = whole.start + new.len();
         starts.push(start);
-        new.push_str(&text[part.inside.clone()]);
+        new.push_str(match &part.written {
+            Some(written) => written,
+            None => &text[part.inside.clone()],
+        });
         let end = whole.start + new.len();
         new.push_str(&written(&part.marks, false));
         selected = start..end;
@@ -590,39 +619,83 @@ fn hide(text: &str, range: &Range<usize>) -> Change {
         return hide_next(text, range.end);
     }
     let hidden = readings(text);
+    if text.matches(SPOILER_MARK).count() > 1 && has_open_code(text) {
+        return unchanged(text, range.clone());
+    }
     let all = hidden.iter().flatten().fold(range.clone(), |all, s| {
         all.start.min(s.start)..all.end.max(s.end)
     });
     // Rather all that is hidden in one than some of it no more.
-    let ways = [range, &all].into_iter();
-    let mut ways = ways.flat_map(|range| hidden.iter().map(move |h| hide_with(text, range, h)));
-    ways.find(|change| hides(text, range, change))
-        .unwrap_or_else(|| hide_with(text, range, &hidden[0]))
+    let mut ways = Vec::new();
+    for whole in [range, &all] {
+        for (ix, spoilers) in hidden.iter().enumerate() {
+            if !hidden[..ix].contains(spoilers) {
+                let change = hide_with(text, whole, spoilers);
+                if hides(text, Some(range), &change, true) {
+                    return change;
+                }
+                ways.push(change);
+            }
+        }
+    }
+    // The readings of some texts do not agree from the start. Nor can all be
+    // hidden where some is in a block of code. Nothing is done if any of it
+    // would show what was hidden.
+    for (range, always) in [(Some(range), false), (None, true), (None, false)] {
+        let mut ways = ways.iter();
+        if let Some(change) = ways.find(|change| hides(text, range, change, always)) {
+            return change.clone();
+        }
+    }
+    unchanged(text, range.clone())
+}
+
+/// Whether long code starts within a line of `text` and does not end there, as
+/// in `- ` and a fence: which marks are part of it is not known here. A line
+/// may start with the mark of a spoiler, which goes when another is made.
+fn has_open_code(text: &str) -> bool {
+    text.lines().any(|line| {
+        let line = without_code(line);
+        let code = line.trim_start_matches(is_loose);
+        code.trim_start_matches('`').contains(FENCE)
+    })
+}
+
+/// Where the sign is that makes an item, a heading, a quote or a block of code
+/// of the line that `text` starts with.
+fn line_sign(text: &str) -> Option<usize> {
+    let line = text.lines().next().unwrap_or_default();
+    let bare = line.trim_start_matches([' ', '\t']);
+    let block = bare.starts_with(FENCE) || bare.starts_with("~~~");
+    let digits = bare.trim_start_matches(|c: char| c.is_ascii_digit());
+    let digits = if block { bare } else { digits };
+    (block || item_start(line) > 0).then(|| line.len() - digits.len())
 }
 
 /// Whether all that was hidden in `text` still is after `change`, and what is
-/// at `range` too.
-fn hides(text: &str, range: &Range<usize>, change: &Change) -> bool {
+/// at `range` too: in the same reading, or `always`, in all of them.
+fn hides(text: &str, range: Option<&Range<usize>>, change: &Change, always: bool) -> bool {
     let mut new = text.to_owned();
     new.replace_range(change.range.clone(), &change.text);
     // For each character that is neither part of a mark nor a space, whether
     // it is in one of `hidden`. Hiding changes only others.
     let all = |text: &str, hidden: &[Range<usize>]| -> Vec<bool> {
-        let kept = |c: char| !is_loose(c) && c != '`' && !EMPHASIS.contains(&c);
+        let kept = |c: char| !is_loose(c) && !['`', '\\'].contains(&c) && !EMPHASIS.contains(&c);
         let places = text.char_indices().filter(|(_, c)| kept(*c));
         let is_hidden = |at: usize| hidden.iter().any(|s| s.contains(&at));
         places.map(|(at, _)| is_hidden(at)).collect()
     };
-    // A new mark can turn a message without others into one with some, so it
-    // has to do either way.
-    let mut wanted = readings(text).concat();
-    wanted.push(range.clone());
-    let wanted = all(text, &wanted);
-    readings(&new).iter().all(|hidden| {
-        all(&new, hidden)
-            .iter()
-            .zip(&wanted)
-            .all(|(is, wanted)| *is || !wanted)
+    let mut wanted = readings(text);
+    if always {
+        // A new mark can turn a message without others into one with some,
+        // which is read in another way.
+        let any = wanted.concat();
+        wanted.fill(any);
+    }
+    wanted.iter_mut().zip(readings(&new)).all(|(wanted, is)| {
+        wanted.extend(range.cloned());
+        let (wanted, is) = (all(text, wanted), all(&new, &is));
+        wanted.iter().zip(&is).all(|(wanted, is)| *is || !wanted)
     })
 }
 
@@ -631,6 +704,13 @@ fn hide_with(text: &str, range: &Range<usize>, hidden: &[Range<usize>]) -> Chang
     let mark = SPOILER_MARK.len();
     // Marks between backticks or lines would make others of them.
     let (mut start, mut end) = (range.start, range.end);
+    // Nor does one go between a backslash and what it is for.
+    if escapes(&text[..start]) {
+        start -= 1;
+    }
+    if escapes(&text[..end]) {
+        end += text[end..].chars().next().map_or(0, char::len_utf8);
+    }
     for c in ['`', '|', '*'] {
         if text[start..].starts_with(c) {
             start = text[..start].trim_end_matches(c).len();
@@ -659,6 +739,19 @@ fn hide_with(text: &str, range: &Range<usize>, hidden: &[Range<usize>]) -> Chang
             if text[..mark].ends_with('`') && text[at..].starts_with('`') {
                 held.push(' ');
             }
+            // Nor does an item or a block of code start where it was.
+            let line = match held.rsplit_once('\n') {
+                Some((_, line)) => line.trim().is_empty(),
+                None => {
+                    let before = text[..whole.start].rsplit('\n').next();
+                    held.trim().is_empty() && before.is_none_or(|b| b.trim().is_empty())
+                }
+            };
+            if line && let Some(sign) = line_sign(&text[at..whole.end]) {
+                held.push_str(&text[at..at + sign]);
+                held.push('\\');
+                at += sign;
+            }
         }
     }
     held.push_str(&text[at..whole.end]);
@@ -685,15 +778,13 @@ fn hide_with(text: &str, range: &Range<usize>, hidden: &[Range<usize>]) -> Chang
     });
     parts.retain_mut(|part| {
         if !part.has(Mark::Code) {
-            let inside = &bare[part.inside.clone()];
-            let start = part.inside.end - without_loose_start(inside).len();
-            let end = part.inside.start + without_loose_end(inside).len();
-            let end = end.max(start);
-            if (start..end) != part.inside {
+            let inside = without_loose_ends(&bare, part.inside.clone());
+            if inside != part.inside {
                 part.marks.clear();
-                part.inside = start..end;
-                part.outside = start..end;
+                part.inside = inside.clone();
+                part.outside = inside;
             }
+            part.written = with_escaped_ends(&bare[part.inside.clone()]);
         }
         part.set(Mark::Spoiler, true, &bare);
         !part.inside.is_empty()
@@ -733,32 +824,68 @@ fn hide_with(text: &str, range: &Range<usize>, hidden: &[Range<usize>]) -> Chang
     };
     // Lines left at the end of this may start something, but not before a
     // space.
-    if change.text.ends_with('|') && !hides(text, range, &change) {
+    if change.text.ends_with('|') && !hides(text, Some(range), &change, true) {
         change.text.push(' ');
     }
     change
 }
 
-/// `text` without what does not go right within a mark at its end: spaces,
-/// lines, which would be taken for a part of it, and marks that start something
-/// after it.
-fn without_loose_end(text: &str) -> &str {
-    let held = text.trim_end_matches(is_loose);
-    let bare = held.trim_end_matches(EMPHASIS);
-    match bare.len() < held.len() && (bare.is_empty() || bare.ends_with(is_loose)) {
-        true => without_loose_end(bare),
-        false => held,
+/// `range` of `text` without what does not go right within a mark at its ends:
+/// spaces; lines, which would be taken for a part of it; and marks that start
+/// something after it, or end something before.
+fn without_loose_ends(text: &str, range: Range<usize>) -> Range<usize> {
+    let mut range = range;
+    loop {
+        let held = &text[range.clone()];
+        let end = range.start + held.trim_end_matches(is_loose).len();
+        let start = range.end - held.trim_start_matches(is_loose).len();
+        range = start.min(end)..end;
+        let held = &text[range.clone()];
+        let ending = held.len() - held.trim_end_matches(EMPHASIS).len();
+        let starting = held.len() - held.trim_start_matches(EMPHASIS).len();
+        let last = range.end - ending..range.end;
+        let first = range.start..range.start + starting;
+        let before = &text[range.start..last.start];
+        let after = &text[first.end..range.end];
+        if ending > 0 && (before.is_empty() || before.ends_with(is_loose)) && !is_text(text, &last)
+        {
+            range.end = last.start;
+        } else if starting > 0
+            && (after.is_empty() || after.starts_with(is_loose))
+            && !is_text(text, &first)
+        {
+            range.start = first.end;
+        } else {
+            return range;
+        }
     }
 }
 
-/// The same at its start, with marks that end something before it.
-fn without_loose_start(text: &str) -> &str {
-    let held = text.trim_start_matches(is_loose);
-    let bare = held.trim_start_matches(EMPHASIS);
-    match bare.len() < held.len() && (bare.is_empty() || bare.starts_with(is_loose)) {
-        true => without_loose_start(bare),
-        false => held,
-    }
+/// Whether the asterisks or the like at `run` of `text` are only that: between
+/// spaces they mark nothing, unless they make an item or a rule.
+fn is_text(text: &str, run: &Range<usize>) -> bool {
+    let (before, after) = (&text[..run.start], &text[run.end..]);
+    let line = &text[lines(text, run)];
+    let first = before.rsplit('\n').next().unwrap_or_default();
+    let item = &text[run.clone()] == "*" && first.trim().is_empty();
+    let signs = line.chars().filter(|c| !c.is_whitespace());
+    let rule = signs.clone().count() >= 3 && signs.clone().all(|c| EMPHASIS.contains(&c));
+    let space = |c: Option<char>| c.is_none_or(char::is_whitespace);
+    space(before.chars().next_back()) && space(after.chars().next()) && !item && !rule
+}
+
+/// `held` with a backslash before each asterisk or the like that is text at
+/// its ends, where it could be a mark once there is no space beside it.
+fn with_escaped_ends(held: &str) -> Option<String> {
+    let escaped = |run: &str| -> String { run.chars().flat_map(|c| ['\\', c]).collect() };
+    let after = held.trim_start_matches(EMPHASIS);
+    let starts = after.is_empty() || after.starts_with(char::is_whitespace);
+    let (first, rest) = held.split_at(if starts { held.len() - after.len() } else { 0 });
+    let before = rest.trim_end_matches(EMPHASIS);
+    let ends = before.ends_with(char::is_whitespace);
+    let (rest, last) = rest.split_at(if ends { before.len() } else { rest.len() });
+    let some = !first.is_empty() || !last.is_empty();
+    some.then(|| format!("{}{rest}{}", escaped(first), escaped(last)))
 }
 
 fn is_loose(c: char) -> bool {
@@ -1111,16 +1238,51 @@ mod tests {
         // Nor do they go right inside other marks, which are gone once sent.
         assert_eq!(hide("«||a|| **»b**"), "||«a»|| **b**");
         assert_eq!(hide("**a«** b»"), "**a** ||«b»||");
+        // Those between spaces are hidden too.
+        assert_eq!(hide("a «hello ~» b"), "a ||«hello \\~»|| b");
+        assert_eq!(hide("a «** b» c"), "a ||«\\*\\* b»|| c");
+        assert_eq!(hide("a «*» b"), "a ||«\\*»|| b");
+        assert_eq!(hide("a «* b *» c"), "a ||«\\* b \\*»|| c");
+        assert_eq!(hide("«a\n***\n* b»"), "«||a||\n***\n* ||b||»");
+        // Without the marks, a block of code or an item would start.
+        assert_eq!(
+            hide("«note\n||```\nsecret»||"),
+            "«||note||\n||\\```||\n||secret||»"
+        );
+        assert_eq!(hide("||- «a|| b»"), "||«\\- a b»||");
+        assert_eq!(hide("||1. «a|| b»"), "||«1\\. a b»||");
+        // Only what is selected is looked at for that.
+        assert_eq!(hide("||«a\n»||1. "), "||||«a»||\n||1. ");
+        // A backslash stays with what it is for.
+        assert_eq!(hide("a \\«*b»"), "a ||«\\*b»||");
         // In code they are only characters.
         both_ways(Mark::Spoiler, "«a `||` b»", "||«a `||` b»||");
         assert_eq!(hide("```\n«a»\n```"), "```\n«a»\n```");
+    }
+
+    /// Nothing is done where that could show something.
+    #[test]
+    fn open_code_is_left_alone() {
+        for text in [
+            "- ```\n||a||\n«b» ```",
+            "||a|| ```\n«b»\n```",
+            "«a» ||b||```\nc||",
+        ] {
+            assert_eq!(toggled(text, Mark::Spoiler), text);
+        }
+        // Without anything hidden, or where it ends, there is no harm.
+        assert_eq!(toggled("«a»\n- ```\nb", Mark::Spoiler), "||«a»||\n- ```\nb");
+        assert_eq!(
+            toggled("||a|| ```b``` «c»", Mark::Spoiler),
+            "||a|| ```b``` ||«c»||"
+        );
     }
 
     /// Whatever is hidden, what was so before and what was selected is.
     #[test]
     fn hiding_shows_nothing() {
         let pieces = [
-            "||", "||", "|", " ", "\n", "`", "**", "a", "b", "(", "- ", "é",
+            "||", "||", "|", " ", "\n", "`", "**", "a", "b", "(", "- ", "é", " ~ ", "\\",
         ];
         let mut seed = 1u32;
         let mut next = |below: usize| {
@@ -1135,6 +1297,7 @@ mod tests {
             let all = spoilers(text).into_iter();
             all.map(|s| letters(&text[s])).collect()
         };
+        let mut left = 0;
         for _ in 0..5_000 {
             // Every letter is another one, for them to be told apart.
             let (mut text, mut letter) = (String::new(), 'α');
@@ -1150,30 +1313,61 @@ mod tests {
             let places: Vec<_> = text.char_indices().map(|(at, _)| at).collect();
             let (a, b) = (places[next(places.len())], places[next(places.len())]);
             let range = a.min(b)..a.max(b);
+            // The other marks go anywhere too.
+            for mark in [
+                Mark::Bold,
+                Mark::Strike,
+                Mark::Code,
+                Mark::Link,
+                Mark::Quote,
+            ] {
+                let Change {
+                    range,
+                    text: with,
+                    selected,
+                } = toggle(&text, range.clone(), mark);
+                let mut new = text.clone();
+                new.replace_range(range, &with);
+                assert!(new.get(selected).is_some(), "{text:?} {mark:?}");
+            }
             if has(&text, range.clone(), Mark::Spoiler) {
                 continue;
             }
             let mut was = hidden(&text);
-            // Marks do nothing in a block of code.
-            let marks = blocks(&text).is_empty();
-            if marks {
-                was += &letters(&text[range.clone()]);
-            }
+            // Marks do nothing in code of several lines.
+            let lines = |text: &str| text.matches('\n').count();
+            let plain = with_blank_code(&text);
+            let marks = blocks(&text).is_empty() && lines(&plain) == lines(&text);
+            // A lone backtick may start some with what is added.
+            let marks = marks && !plain.contains('`');
+            let mut wanted = match marks {
+                true => letters(&text[range.clone()]),
+                false => String::new(),
+            };
             let change = toggle(&text, range.clone(), Mark::Spoiler);
             let mut new = text.clone();
             new.replace_range(change.range, &change.text);
             if change.text.is_empty() {
                 assert_eq!(new, text);
             } else if change.selected.is_empty() {
-                // What is written next.
+                // What is written next. Some marks go by that alone.
                 new.insert(change.selected.start, 'ώ');
-                was.extend(marks.then_some('ώ'));
+                let mut typed = text.clone();
+                typed.insert(range.end, 'ώ');
+                let still = hidden(&typed);
+                was.retain(|c| still.contains(c));
+                wanted.extend(marks.then_some('ώ'));
             }
             let (all, kept) = (letters(&text), letters(&new));
             assert_eq!(all, kept.replace('ώ', ""), "{text:?} {range:?}");
             let is = hidden(&new);
+            if new == text && !wanted.chars().all(|c| is.contains(c)) {
+                // Rather nothing than something that shows more.
+                left += 1;
+                continue;
+            }
             assert!(
-                was.chars().all(|c| is.contains(c)),
+                was.chars().chain(wanted.chars()).all(|c| is.contains(c)),
                 "{text:?} {range:?} -> {new:?}"
             );
             assert!(
@@ -1181,6 +1375,7 @@ mod tests {
                     && new.is_char_boundary(change.selected.end)
             );
         }
+        assert!(left < 3, "{left} were left as they are");
     }
 
     #[test]
