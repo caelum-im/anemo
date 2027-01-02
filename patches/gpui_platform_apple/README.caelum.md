@@ -31,6 +31,9 @@ iOS 15 (see also `patches/gpui_platform_ios`):
   are the same.
 - Those GPUs also take no texture larger than 8192 pixels (`max_atlas_size` in
   `metal_atlas.rs`).
+- The Metal of iOS 12 passes no structure within another from a vertex shader
+  to a fragment shader, so what is prepared of a background
+  (`PreparedBackground` in `shaders.metal`) goes there field by field.
 - `supportsFamily:` came with iOS 13. Every device has one of Apple's own GPUs,
   so it isn't asked there (`is_apple_gpu`).
 
