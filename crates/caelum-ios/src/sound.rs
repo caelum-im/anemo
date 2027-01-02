@@ -26,13 +26,14 @@ use objc2_foundation::NSError;
 /// What the sound is used for now.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Uses {
-    call: bool,
+    /// How many have it open. One that ends may do so after the next began.
+    calls: u32,
     records: bool,
     rings: bool,
 }
 
 static USES: Mutex<Uses> = Mutex::new(Uses {
-    call: false,
+    calls: 0,
     records: false,
     rings: false,
 });
@@ -58,7 +59,7 @@ fn now(change: impl FnOnce(&mut Uses)) {
 fn tell(uses: Uses) -> Result<(), Retained<NSError>> {
     // SAFETY: these are AVFAudio's own names, from iOS 10 or earlier.
     let (category, mode, options) = unsafe {
-        if uses.call {
+        if uses.calls > 0 {
             (
                 AVAudioSessionCategoryPlayAndRecord,
                 AVAudioSessionModeVoiceChat,
@@ -196,7 +197,7 @@ struct CallSound;
 
 impl sound::Devices for CallSound {
     fn open(&self, io: Arc<Io>) -> Opened {
-        now(|uses| uses.call = true);
+        now(|uses| uses.calls += 1);
         let opened = System.open(io);
         // For as long as the call has them: its thread may still be opening
         // them as the user hangs up.
@@ -216,7 +217,7 @@ impl sound::Open for InUse {}
 impl Drop for InUse {
     fn drop(&mut self) {
         self.0.take();
-        now(|uses| uses.call = false);
+        now(|uses| uses.calls -= 1);
     }
 }
 

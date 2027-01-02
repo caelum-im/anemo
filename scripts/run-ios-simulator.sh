@@ -35,7 +35,8 @@ xcrun simctl install "$device" "$bundle"
 xcrun simctl terminate "$device" "$id" 2>/dev/null || true
 
 log=$(mktemp)
-trap 'rm -f "$log"' EXIT
+# Ends the app too, should the picture fail.
+trap 'rm -f "$log"; xcrun simctl terminate "$device" "$id" 2>/dev/null || true' EXIT
 SIMCTL_CHILD_CAELUM_DEMO="${CAELUM_DEMO:-}" \
     xcrun simctl launch --console "$device" "$id" > "$log" 2>&1 &
 launched=$!
