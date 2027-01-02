@@ -64,7 +64,7 @@ impl NotificationQueue {
     /// Starts the queue, on the runtime this is called in. It ends once
     /// nothing can send to it.
     pub fn start(events: EventSink) -> Self {
-        Self::for_device(events, cfg!(target_os = "android"))
+        Self::for_device(events, crate::MOBILE)
     }
 
     fn for_device(events: EventSink, mobile: bool) -> Self {

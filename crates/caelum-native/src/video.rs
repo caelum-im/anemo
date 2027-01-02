@@ -17,9 +17,9 @@ use caelum_video::Source;
 use crate::audio::ms;
 
 /// Its sound goes through the audio messages' device.
-pub struct DesktopVideo(pub Rc<Audio>);
+pub struct NativeVideo(pub Rc<Audio>);
 
-impl VideoDevice for DesktopVideo {
+impl VideoDevice for NativeVideo {
     fn open(&self, path: &Path, _mime: &str) -> Result<Rc<dyn VideoPlayer>, String> {
         self.play(Source::File(path.to_owned()))
     }
@@ -37,7 +37,7 @@ impl VideoDevice for DesktopVideo {
     }
 }
 
-impl DesktopVideo {
+impl NativeVideo {
     fn play(&self, source: Source) -> Result<Rc<dyn VideoPlayer>, String> {
         let player =
             caelum_video::Player::open(source, self.0.clone()).map_err(|e| format!("{e:#}"))?;

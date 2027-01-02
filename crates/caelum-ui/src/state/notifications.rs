@@ -179,9 +179,9 @@ impl ChatState {
         if self
             .notified
             .remove(&(account.clone(), conversation.clone(), thread.clone()))
-            // Android may still show an alert posted by the background
-            // service before this UI session started.
-            || cfg!(target_os = "android")
+            // A phone may still show an alert posted before this UI session
+            // started, as by Android's background service.
+            || caelum_core::MOBILE
         {
             cx.emit(ChatEvent::DismissNotification(
                 account.clone(),

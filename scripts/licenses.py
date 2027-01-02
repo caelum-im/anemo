@@ -25,7 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TEXTS = ROOT / "scripts/licenses"
 APP = "anemo"
-PARTS = ["desktop", "android", "web", "web-wake"]
+PARTS = ["desktop", "android", "ios", "web", "web-wake"]
 OWN = re.compile(r"^(caelum|anemo)-")
 SOURCE = "https://github.com/caelum-im/anemo"
 

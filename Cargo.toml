@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 # The shared code, and the programs for each platform.
-members = ["crates/*", "apps/*/desktop", "apps/*/android", "apps/*/web", "apps/*/web-wake"]
+members = ["crates/*", "apps/*/desktop", "apps/*/android", "apps/*/ios", "apps/*/web", "apps/*/web-wake"]
 default-members = ["crates/caelum-core", "crates/caelum-matrix", "crates/caelum-ui", "crates/caelum-desktop", "apps/*/desktop"]
 # On macOS, the build script of gpui_platform_apple runs `cargo metadata` in its
 # own folder, which fails for a crate that is neither a member nor excluded.
@@ -26,6 +26,8 @@ caelum-image = { path = "crates/caelum-image" }
 caelum-video = { path = "crates/caelum-video" }
 caelum-desktop = { path = "crates/caelum-desktop" }
 caelum-android = { path = "crates/caelum-android" }
+caelum-ios = { path = "crates/caelum-ios" }
+caelum-native = { path = "crates/caelum-native" }
 caelum-web = { path = "crates/caelum-web" }
 caelum-web-wake = { path = "crates/caelum-web-wake" }
 
@@ -281,6 +283,11 @@ opt-level = 3
 inherits = "dev"
 debug = false
 
+# The same for iOS.
+[profile.ios-dev]
+inherits = "dev"
+debug = false
+
 # Debug builds for the browser: without DWARF the module is a tenth of the
 # size, which wasm-bindgen can process without gigabytes of memory.
 [profile.web-dev]
@@ -293,6 +300,8 @@ ndk-context = { path = "patches/ndk-context" }
 # Emojis in the bundled font: see patches/gpui_platform_apple/README.caelum.md
 # and patches/gpui_platform_windows/README.caelum.md.
 gpui_platform_apple = { path = "patches/gpui_platform_apple" }
+# From iOS 12 on: see patches/gpui_platform_ios/README.caelum.md.
+gpui_platform_ios = { path = "patches/gpui_platform_ios" }
 gpui_platform_windows = { path = "patches/gpui_platform_windows" }
 # Emojis cut off in Firefox on Android: see patches/gpui_platform_web/README.caelum.md.
 gpui_platform_web = { path = "patches/gpui_platform_web" }

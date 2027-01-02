@@ -58,6 +58,8 @@ pub use state::ChatState;
 pub mod demo;
 #[cfg(feature = "demo")]
 pub use layout::simulated::set_touch;
+#[cfg(feature = "demo")]
+pub use main_window::show_demo;
 
 /// Insets in logical pixels that content must avoid (status bar, notch,
 /// navigation bar).

@@ -312,7 +312,7 @@ impl CaelumApp {
                 input.set_value("", window, cx);
                 input.set_placeholder("Search emoji", window, cx);
                 // On a phone the keyboard would cover the emojis.
-                if !cfg!(target_os = "android") {
+                if !caelum_core::MOBILE {
                     input.focus(window, cx);
                 }
             });

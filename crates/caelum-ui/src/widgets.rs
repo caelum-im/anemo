@@ -222,10 +222,10 @@ pub fn icon_button_in(
 }
 
 /// The label a pointer resting on a control shows.
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 struct TooltipText(SharedString);
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl gpui::Render for TooltipText {
     fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         let palette = Palette::get(cx);
@@ -243,17 +243,17 @@ impl gpui::Render for TooltipText {
 }
 
 /// Shows `label` when the pointer rests on `element`. Touch screens have
-/// no pointer to rest, so Android goes without.
+/// no pointer to rest, so phones go without.
 pub fn with_tooltip<E: gpui::StatefulInteractiveElement>(
     element: E,
     label: impl Into<SharedString>,
 ) -> E {
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         let _ = label;
         element
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         use gpui::AppContext as _;
         let label = label.into();
@@ -641,12 +641,12 @@ pub fn selectable_in_order(
         .id(id)
         .role(gpui::Role::Label)
         .aria_value(text.clone());
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         let _ = order;
         cell.child(text)
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         cell.focusable()
             .cursor_text()
@@ -1672,7 +1672,7 @@ pub fn badge(text: impl Into<SharedString>, bg: Hsla, fg: Hsla) -> impl IntoElem
         .child(text.into())
 }
 
-#[cfg(all(test, not(target_os = "android")))]
+#[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
 mod tests {
     use super::*;
     use gpui::{

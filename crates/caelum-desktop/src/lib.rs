@@ -6,20 +6,18 @@
 
 use anyhow::Context as _;
 use caelum_core::{Storage, app};
+#[cfg(target_os = "macos")]
+use caelum_native::notification_center;
+use caelum_native::{audio, video};
 
-mod audio;
 mod calls;
 mod camera;
 #[cfg(windows)]
 mod hello;
 mod instance;
 mod location;
-#[cfg(target_os = "macos")]
-mod notification_center;
 #[cfg(target_os = "linux")]
 mod notifications;
-#[cfg(any(windows, target_os = "macos", test))]
-mod pictures;
 mod running;
 #[cfg(windows)]
 mod scheme;
@@ -28,7 +26,6 @@ mod toast_xml;
 #[cfg(windows)]
 mod toasts;
 mod tray;
-mod video;
 
 /// Runs the app, until the user quits.
 pub fn main() -> anyhow::Result<()> {
@@ -168,8 +165,8 @@ fn hooks(running: caelum_ui::RunningHooks) -> caelum_ui::PlatformHooks {
     let audio = std::rc::Rc::new(caelum_audio::Audio::new());
     #[allow(unused_mut)]
     let mut hooks = caelum_ui::PlatformHooks {
-        audio: Some(std::rc::Rc::new(audio::DesktopAudio(audio.clone()))),
-        video: Some(std::rc::Rc::new(video::DesktopVideo(audio))),
+        audio: Some(std::rc::Rc::new(audio::NativeAudio(audio.clone()))),
+        video: Some(std::rc::Rc::new(video::NativeVideo(audio))),
         read_still: Some(video::still_reader()),
         qr_scanner: Some(camera::scanner()),
         calls: Some(std::rc::Rc::new(calls::DesktopCalls::default())),
@@ -192,7 +189,7 @@ fn hooks(running: caelum_ui::RunningHooks) -> caelum_ui::PlatformHooks {
         hooks.notification_actions = Some(actions);
     }
     #[cfg(target_os = "macos")]
-    if let Some((notifier, actions)) = notification_center::MacNotifier::start() {
+    if let Some((notifier, actions)) = notification_center::AppleNotifier::start() {
         hooks.notifier = Some(notifier);
         hooks.notification_actions = Some(actions);
     }

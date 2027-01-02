@@ -25,7 +25,7 @@ const PAGE: u16 = 100;
 const PAUSE: Duration = Duration::from_secs(1);
 /// Of a room with more events than this, only the newest are loaded, as
 /// they are in memory meanwhile.
-const MOST: usize = if cfg!(any(target_os = "android", target_family = "wasm")) {
+const MOST: usize = if caelum_core::MOBILE || cfg!(target_family = "wasm") {
     20_000
 } else {
     100_000
@@ -202,7 +202,8 @@ mod tests {
         assert_eq!(read, loaded);
         assert!(read.has(&id(whole)) && read.has(&id(long)));
         assert!(read.note(&id(whole)).unwrap().contains("all messages"));
-        assert!(read.note(&id(long)).unwrap().contains("100,000"));
+        let most = format!("{},000", MOST / 1000);
+        assert!(read.note(&id(long)).unwrap().contains(&most));
         assert_eq!(read.note(&id("!c:example.org")), None);
         assert_eq!(Loaded::read(&file, 1000 + LONG_AWAY_MS), Loaded::default());
     }

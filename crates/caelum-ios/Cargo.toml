@@ -1,0 +1,43 @@
+[package]
+name = "caelum-ios"
+description = "What Anemo does on iOS"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+# Shows made-up chats if the environment asks: see scripts/run-ios-simulator.sh.
+demo = ["caelum-ui/demo"]
+
+# On other hosts this crate is empty.
+[target.'cfg(target_os = "ios")'.dependencies]
+caelum-audio.workspace = true
+caelum-call.workspace = true
+caelum-core.workspace = true
+caelum-native.workspace = true
+caelum-ui.workspace = true
+anyhow.workspace = true
+async-channel.workspace = true
+log.workspace = true
+env_logger = "0.11"
+gpui.workspace = true
+# GPUI renders no text without font-kit.
+gpui_platform = { workspace = true, features = ["font-kit"] }
+# The color of the status bar's text.
+gpui_platform_ios = "=0.3.0"
+# The bindings GPUI builds for its own.
+block2 = "0.6"
+objc2 = "0.6"
+objc2-avf-audio = { version = "0.3", default-features = false, features = [
+    "AVAudioSession", "AVAudioSessionTypes", "bitflags", "block2", "std",
+] }
+objc2-core-foundation = "0.3"
+objc2-foundation = "0.3"
+objc2-ui-kit = { version = "0.3", default-features = false, features = [
+    "UIAccessibility", "UIActivity", "UIActivityViewController", "UIAlertController",
+    "UIApplication", "UIDocumentPickerViewController", "UIGeometry", "UIImagePickerController",
+    "UIInterface", "UINavigationController", "UIPopoverPresentationController", "UIPopoverSupport",
+    "UIPresentationController", "UIResponder", "UIScreen", "UITraitCollection", "UIView",
+    "UIViewController", "UIWindow", "block2", "objc2-core-foundation", "std",
+] }

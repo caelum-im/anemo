@@ -10,13 +10,13 @@ use std::time::Duration;
 use caelum_ui::{AudioDevice, AudioTask, PlaybackStatus};
 
 /// Shared with the videos, so there is one sound device.
-pub struct DesktopAudio(pub Rc<caelum_audio::Audio>);
+pub struct NativeAudio(pub Rc<caelum_audio::Audio>);
 
 pub fn ms(d: Duration) -> u64 {
     u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
 }
 
-impl AudioDevice for DesktopAudio {
+impl AudioDevice for NativeAudio {
     fn play(&self, path: &Path) -> Result<(), String> {
         self.0.play(path).map_err(|e| format!("{e:#}"))
     }

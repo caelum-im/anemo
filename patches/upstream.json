@@ -31,6 +31,19 @@
       "skip": "they need macOS, and fonts that the release leaves out"
     }
   },
+  "gpui_platform_ios": {
+    "version": "0.3.0",
+    "sha256": "68f752d40996a598e51779e512495de347f1e7320c496da2e203b7fc663e5bfd",
+    "omit": [
+      ".cargo_vcs_info.json",
+      "Cargo.toml.orig",
+      "Cargo.lock",
+      "examples"
+    ],
+    "test": {
+      "skip": "they need iOS"
+    }
+  },
   "gpui_platform_web": {
     "version": "0.3.0",
     "sha256": "2d7d976cfb355527f06b3b5733649b0f0403dbf4187b8fb4c28bd2ce835cf5fa",

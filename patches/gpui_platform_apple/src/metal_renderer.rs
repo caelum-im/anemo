@@ -278,7 +278,9 @@ impl MetalRenderer {
         let is_unified_memory = cfg!(target_os = "ios") || device.hasUnifiedMemory();
         // Only Apple GPUs can create shared-storage textures on macOS.
         // https://developer.apple.com/documentation/metal/mtlgpufamily
-        let is_apple_gpu = device.supportsFamily(MTLGPUFamily::Apple1);
+        // Caelum: iOS 12 cannot answer that, and runs on nothing else.
+        let is_apple_gpu = cfg!(all(target_os = "ios", not(target_env = "sim")))
+            || device.supportsFamily(MTLGPUFamily::Apple1);
 
         let path_tiles_pipeline_state = build_pipeline_state(
             &device,
@@ -889,12 +891,11 @@ impl MetalRenderer {
                 mem::size_of_val(&quad_count_value),
                 QuadInputIndex::QuadCount as usize,
             );
-            command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
+            command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount(
                 MTLPrimitiveType::TriangleStrip,
                 0,
                 4,
                 quad_count,
-                0,
             );
         }
     }
@@ -918,13 +919,7 @@ impl MetalRenderer {
                 instance_bindings.native_views.offset,
                 SurfaceInputIndex::Surfaces as usize,
             );
-            command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
-                MTLPrimitiveType::TriangleStrip,
-                0,
-                4,
-                native_views.len(),
-                native_views.start,
-            );
+            draw_instances(command_encoder, native_views.start, native_views.len());
         }
     }
 
@@ -967,13 +962,7 @@ impl MetalRenderer {
                 instance_bindings.path_paints.offset,
                 PathTileInputIndex::Paints as usize,
             );
-            command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
-                MTLPrimitiveType::TriangleStrip,
-                0,
-                4,
-                tiles.len(),
-                tiles.start,
-            );
+            draw_instances(command_encoder, tiles.start, tiles.len());
         }
     }
 
@@ -1001,13 +990,7 @@ impl MetalRenderer {
                 instance_bindings.shadows.offset,
                 ShadowInputIndex::Shadows as usize,
             );
-            command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
-                MTLPrimitiveType::TriangleStrip,
-                0,
-                4,
-                shadows.len(),
-                shadows.start,
-            );
+            draw_instances(command_encoder, shadows.start, shadows.len());
         }
     }
 
@@ -1035,13 +1018,7 @@ impl MetalRenderer {
                 instance_bindings.quads.offset,
                 QuadInputIndex::Quads as usize,
             );
-            command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
-                MTLPrimitiveType::TriangleStrip,
-                0,
-                4,
-                quads.len(),
-                quads.start,
-            );
+            draw_instances(command_encoder, quads.start, quads.len());
         }
     }
 
@@ -1069,13 +1046,7 @@ impl MetalRenderer {
                 instance_bindings.underlines.offset,
                 UnderlineInputIndex::Underlines as usize,
             );
-            command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
-                MTLPrimitiveType::TriangleStrip,
-                0,
-                4,
-                underlines.len(),
-                underlines.start,
-            );
+            draw_instances(command_encoder, underlines.start, underlines.len());
         }
     }
 
@@ -1120,13 +1091,7 @@ impl MetalRenderer {
                 Some(&texture),
                 SpriteInputIndex::AtlasTexture as usize,
             );
-            command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
-                MTLPrimitiveType::TriangleStrip,
-                0,
-                4,
-                sprites.len(),
-                sprites.start,
-            );
+            draw_instances(command_encoder, sprites.start, sprites.len());
         }
     }
 
@@ -1171,13 +1136,7 @@ impl MetalRenderer {
                 Some(&texture),
                 SpriteInputIndex::AtlasTexture as usize,
             );
-            command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
-                MTLPrimitiveType::TriangleStrip,
-                0,
-                4,
-                sprites.len(),
-                sprites.start,
-            );
+            draw_instances(command_encoder, sprites.start, sprites.len());
         }
     }
 
@@ -1272,16 +1231,41 @@ impl MetalRenderer {
 
             // SAFETY: This draws one instance within the uploaded scene's surface range.
             unsafe {
-                command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
-                    MTLPrimitiveType::TriangleStrip,
-                    0,
-                    4,
-                    1,
-                    first_surface + index,
-                );
+                draw_instances(command_encoder, first_surface + index, 1);
             }
         }
         Ok(())
+    }
+}
+
+/// Draws `count` instances from `first` on.
+///
+/// Caelum: the GPUs before the A9, which iOS 12 still runs on, cannot start at
+/// an instance other than zero. The vertex shaders add `first` themselves.
+///
+/// # Safety
+///
+/// The bound buffers must have the instances, as the pipeline's shaders read them.
+unsafe fn draw_instances(
+    command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
+    first: usize,
+    count: usize,
+) {
+    let first = first as u32;
+    // SAFETY: Metal copies the value, which matches every vertex shader's
+    // `GlobalInputIndex_FirstInstance` argument. The caller answers for the instances.
+    unsafe {
+        command_encoder.setVertexBytes_length_atIndex(
+            ptr::NonNull::from(&first).cast(),
+            mem::size_of_val(&first),
+            GlobalInputIndex::FirstInstance as usize,
+        );
+        command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount(
+            MTLPrimitiveType::TriangleStrip,
+            0,
+            4,
+            count,
+        );
     }
 }
 
@@ -1597,6 +1581,8 @@ impl InstanceBufferWriter {
 enum GlobalInputIndex {
     ViewportSize = 0,
     DepthScale = 1,
+    // Caelum: see `draw_instances`. Past those of every shader.
+    FirstInstance = 6,
 }
 
 #[repr(C)]

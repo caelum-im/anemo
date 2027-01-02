@@ -1374,7 +1374,7 @@ impl CaelumApp {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let touch = cfg!(target_os = "android");
+        let touch = caelum_core::MOBILE;
         let row = div()
             .flex()
             .items_end()
@@ -1454,7 +1454,7 @@ impl CaelumApp {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let touch = cfg!(target_os = "android");
+        let touch = caelum_core::MOBILE;
         let chat = self.chat.read(cx);
         let open = chat
             .pages

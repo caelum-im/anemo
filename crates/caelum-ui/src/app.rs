@@ -145,7 +145,7 @@ const SIDE_WIDTH: f32 = 300.;
 const MEMBERS_LAYOUT: f32 = 1100.;
 /// Whether Enter sends in the composer. Phones follow the mobile convention:
 /// Enter starts a new line and the Send button sends.
-const ENTER_SENDS: bool = !cfg!(target_os = "android");
+const ENTER_SENDS: bool = !caelum_core::MOBILE;
 
 /// Where the texts of the timeline's message `ix` are among the texts a
 /// selection takes in, which is the order they are copied in: after the
@@ -648,8 +648,12 @@ impl CaelumApp {
 
 impl Render for CaelumApp {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().child(self.panes.window.clone()).when(
-            cfg!(not(any(target_os = "android", target_family = "wasm"))),
+        let root = div()
+            .size_full()
+            .child(self.panes.window.clone())
+            .child(Self::back_swipe(cx));
+        root.when(
+            !caelum_core::MOBILE && !cfg!(target_family = "wasm"),
             |root| {
                 // Observe before scrolling lists consume the event, including
                 // over dialogs that occlude the root's own hitbox.

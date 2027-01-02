@@ -18,10 +18,10 @@ pub fn touch_screen() -> bool {
     if simulated::on() {
         return true;
     }
-    cfg!(target_os = "android")
+    caelum_core::MOBILE
 }
 
-/// Android's control sizes on the desktop, for tests and screenshots.
+/// A phone's control sizes on the desktop, for tests and screenshots.
 #[cfg(any(test, feature = "demo"))]
 pub mod simulated {
     use std::cell::Cell;

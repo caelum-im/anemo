@@ -167,10 +167,17 @@ mod apple_build {
             .expect("Cargo sets CARGO_CFG_TARGET_OS for build scripts");
         let target_env = env::var("CARGO_CFG_TARGET_ENV")
             .expect("Cargo sets CARGO_CFG_TARGET_ENV for build scripts");
+        // Caelum: from iOS 12 on, or as the build asks.
+        println!("cargo:rerun-if-env-changed=IPHONEOS_DEPLOYMENT_TARGET");
+        let ios_minimum =
+            env::var("IPHONEOS_DEPLOYMENT_TARGET").unwrap_or_else(|_| "12.0".to_owned());
         let (sdk, minimum_version_argument) = match (target_os.as_str(), target_env.as_str()) {
-            ("macos", _) => ("macosx", "-mmacosx-version-min=12.0"),
-            ("ios", "sim") => ("iphonesimulator", "-mios-simulator-version-min=15.0"),
-            ("ios", "") => ("iphoneos", "-mios-version-min=15.0"),
+            ("macos", _) => ("macosx", "-mmacosx-version-min=12.0".to_owned()),
+            ("ios", "sim") => (
+                "iphonesimulator",
+                format!("-mios-simulator-version-min={ios_minimum}"),
+            ),
+            ("ios", "") => ("iphoneos", format!("-mios-version-min={ios_minimum}")),
             _ => {
                 println!(
                     "cargo::error=unsupported Metal shader target: target_os={target_os}, target_env={target_env}"
@@ -208,7 +215,7 @@ mod apple_build {
             .args([
                 "metal",
                 "-gline-tables-only",
-                minimum_version_argument,
+                minimum_version_argument.as_str(),
                 "-MO",
                 "-c",
             ])

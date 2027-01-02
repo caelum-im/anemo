@@ -23,20 +23,22 @@ use image::codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder};
 use image::{AnimationDecoder, Delay, DynamicImage, Frame, ImageDecoder, Rgba, RgbaImage};
 use imagesize::ImageType;
 
+/// Phones and tablets, which end apps that take much memory.
+const MOBILE: bool = cfg!(any(target_os = "android", target_os = "ios"));
 const MAX_PIXELS: u32 = 16 * 1024 * 1024;
 /// The most a picture without animation may have where someone opened it,
 /// or sends it: as many as the largest cameras make.
 const MAX_STILL_PIXELS: u32 = if cfg!(target_family = "wasm") {
     // The page's memory never shrinks again.
     64 * 1024 * 1024
-} else if cfg!(target_os = "android") {
+} else if MOBILE {
     128 * 1024 * 1024
 } else {
     256 * 1024 * 1024
 };
 /// The most it may have to be kept in all its detail, which takes four
 /// bytes for each.
-const MAX_DETAIL_PIXELS: u32 = if cfg!(any(target_family = "wasm", target_os = "android")) {
+const MAX_DETAIL_PIXELS: u32 = if MOBILE || cfg!(target_family = "wasm") {
     64 * 1024 * 1024
 } else {
     128 * 1024 * 1024

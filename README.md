@@ -3,7 +3,7 @@
 # Anemo
 
 A chat client for **[Matrix](https://matrix.org)** on Linux, macOS, Windows,
-Android and the web, written in Rust with [GPUI](https://www.gpui.rs/),
+Android, iOS and the web, written in Rust with [GPUI](https://www.gpui.rs/),
 [gpui-base](https://crates.io/crates/gpui-base) and
 [gpui-mobile](https://github.com/itsbalamurali/gpui-mobile).
 
@@ -171,7 +171,7 @@ Android and the web, written in Rust with [GPUI](https://www.gpui.rs/),
   than those on Android, encrypted. They come through `caelum-push`, a separate
   repository.
 - Sessions persist. Passwords, tokens and store keys go in the OS keyring:
-  Secret Service on Linux, Keychain on macOS and Credential Manager on
+  Secret Service on Linux, Keychain on macOS and iOS, and Credential Manager on
   Windows. On Android they are encrypted with a key held in the Android
   Keystore. In the browser they are kept in the site's storage, as other web
   clients keep theirs. Set a passphrase in **Settings → This app** to encrypt
@@ -189,12 +189,12 @@ Android and the web, written in Rust with [GPUI](https://www.gpui.rs/),
   while you are in another conversation: a bar at the top pauses or stops
   them, and leads back to the message. Voice messages are recorded from the
   microphone button that takes the Send button's place while nothing is typed.
-  Desktop plays and records Ogg Opus itself; Android uses its own media player
+  Desktop and iOS play and record Ogg Opus themselves; Android uses its own media player
   and recorder (Ogg Opus from Android 10, AAC before). The browser plays what
   it knows itself, and records Ogg Opus, or AAC where it has no Opus.
 - Tapping a video plays it over the window, in the same viewer as pictures. A
-  tap, Space or K pauses it, M mutes it, and a slider seeks. Desktop decodes
-  videos in Rust, with no codecs to install: H.264, HEVC, VP8, VP9 and AV1 in
+  tap, Space or K pauses it, M mutes it, and a slider seeks. Desktop and iOS
+  decode videos in Rust, with no codecs to install: H.264, HEVC, VP8, VP9 and AV1 in
   MP4, MOV, WebM and Matroska files. Android and the browser use their own
   players. A video that cannot be played can be opened in another app from
   there.
@@ -558,6 +558,33 @@ handshake, and those can be megabytes. Anemo loads the lists of the
 certificates it meets after the handshake instead, once a day, and checks
 against those it has (`crates/caelum-core/src/tls/revocation.rs`).
 
+### iOS
+
+The app runs on iPhones and iPads from iOS 12 on, so also on an iPhone 5s. You
+need a Mac with Xcode and its iOS platform, CMake, and the Rust targets:
+
+```sh
+brew install cmake pkgconf
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+scripts/build-ios.sh              # target/ios/anemo-release.ipa, for devices
+scripts/build-ios.sh --simulator  # target/ios/simulator/Anemo.app, a debug build
+scripts/run-ios-simulator.sh shot.png  # starts that one and takes a picture of it
+```
+
+The two for the simulator need a Mac with Apple silicon.
+
+The `.ipa` is not signed, and iOS installs only what is. A tool that signs apps
+with your Apple ID as it installs them, such as AltStore or Sideloadly, takes it
+as it is. With a free Apple ID, an app has to be signed again every seven days.
+
+`minimum` in `scripts/build-ios.sh` is the oldest version of iOS the app is for.
+Apple's store takes none below 15. The system's libraries are those of the
+newest iOS when the app is built, and it would not start where a function of
+them is missing, so `scripts/check-ios-symbols.py` looks each one up in Apple's
+headers as part of the build. Simulators on a Mac with Apple silicon begin at
+iOS 14: what is done differently before that (`available!` in
+`crates/caelum-ios` and `patches/gpui_platform_ios`) takes a device to try.
+
 ### Web
 
 Anemo also runs in the browser, as a static page with a WebAssembly module, on
@@ -638,7 +665,7 @@ npx cf deploy
   - Linux: `~/.local/share/anemo`
   - macOS: `~/Library/Application Support/anemo`
   - Windows: `%APPDATA%\anemo`
-  - Android: app-private storage
+  - Android and iOS: app-private storage
   - Browser: the site's IndexedDB (`anemo-files`, and matrix-sdk's databases
     beside it). Clearing the site's data signs every account out. The page
     asks the browser to keep it when space runs short; browsers grant that to
@@ -662,6 +689,7 @@ npx cf deploy
 apps/anemo/
   desktop/          the program for Linux, macOS and Windows
   android/          the Android library, manifest and resources
+  ios/              the program for iOS, its Info.plist, icon and launch screen
   web/  web-wake/   the modules of the page and of its service worker
   icons/
 crates/
@@ -677,6 +705,8 @@ crates/
   caelum-translate/ translating messages on the device
   caelum-ui/        GPUI views and app state; `--features demo` adds sample data
   caelum-desktop/   what the program does on Linux, macOS and Windows
+  caelum-ios/       what the program does on iOS
+  caelum-native/    what those two share: sound, video, Apple's notifications
   caelum-android/   what the library does on Android (android_main)
   caelum-web/       what the page does, with index.html and the service worker
   caelum-web-wake/  what the service worker runs to read a pushed message, and
@@ -712,8 +742,8 @@ belongs to the open conversation goes in `OpenConversation`
 
 Calls are split in two. The backend does the signalling and tells the UI how to connect (`CallCommand` and `CallEvent`). The UI's state
 (`state/calls.rs`) then runs the call with `caelum-call`: on
-[str0m](https://github.com/algesten/str0m) with Opus and VP8 on the desktop
-and Android, on the browser's own WebRTC on the web, and with the
+[str0m](https://github.com/algesten/str0m) with Opus and VP8 on the desktop,
+Android and iOS, on the browser's own WebRTC on the web, and with the
 microphone, speakers, camera and screen the platform gives it as a
 `CallDevice`.
 
@@ -738,8 +768,8 @@ under `fixed` in `upstream.json`.
 gpui-mobile (pinned to a git revision) depends on the official `gpui =0.3.0`.
 gpui-base **1.0.0** and gpui-icons **0.11.0** are built against that exact
 GPUI, so all of them are pinned with `=`. Moving any of them means moving
-gpui-mobile, `gpui`, `gpui_platform`, `gpui_platform_web` and
-`gpui_renderer_wgpu` (both vendored in `patches/`), gpui-base and gpui-icons
+gpui-mobile, `gpui`, `gpui_platform` with the `gpui_platform_*` crates and
+`gpui_renderer_wgpu` (vendored in `patches/`), gpui-base and gpui-icons
 together. `cargo tree -i gpui` must show a single version.
 
 ## Development
@@ -913,7 +943,7 @@ scripts/try-screen.py cargo test -p caelum-desktop -- --ignored screen
 - **Search** reaches back about three months, less in very busy rooms. Further
   back you start it for one room at a time, or let Anemo load the
   whole history of your rooms in the background, which takes data, space and
-  maybe days. Of a room with more than 100,000 messages (20,000 on Android and
+  maybe days. Of a room with more than 100,000 messages (20,000 on phones and
   in the browser) it loads the newest ones.
 - **Notifications:** without a UnifiedPush distributor there is no push: on
   Android, the app then offers to stay connected while it is closed, which
@@ -934,7 +964,7 @@ scripts/try-screen.py cargo test -p caelum-desktop -- --ignored screen
   VideoToolbox on macOS. The processor decodes all others (HEVC, VP9 and AV1
   among them), so a large one of those may drop pictures on a slow computer.
   The picture viewer shows a picture of more than 128 megapixels (64 on
-  Android and in the browser) with less detail when zoomed in; opening it in
+  phones and in the browser) with less detail when zoomed in; opening it in
   another app shows all of it. Desktop plays Opus, Vorbis, MP3, AAC (in MP4),
   FLAC and WAV. Downloaded media is kept for 14 days. On Android, saved files
   go to Downloads (on Android 8 and 9, the app's own downloads folder), as
@@ -956,8 +986,17 @@ scripts/try-screen.py cargo test -p caelum-desktop -- --ignored screen
   certificate is refused from the second one on, and a connection that is
   already open stays open. If a list cannot be loaded, the certificate counts
   as good.
-- **Android composer:** Enter starts a new line, as in most phone chat apps;
+- **Composer on phones:** Enter starts a new line, as in most phone chat apps;
   use the Send button to send.
+- **iOS:** new, and tried only in a simulator so far, not on a device with an old
+  iOS. It lacks what needs the camera (QR codes and your picture in a call, where
+  you still see the others'), sharing where you are, unlocking the app with Face
+  ID or Touch ID, and sharing into the app from others. iOS halts an app soon
+  after you leave it, unless a call or a recording goes on, so messages
+  notify only while it is open. One picture or video can be picked at a time.
+  The processor decodes all videos, so a large one may drop pictures on an old
+  device. Saved files go to the app's folder in Files. The app's data stays out
+  of the device's backups: on a new device, sign in again.
 - **Android debug builds:** wgpu's debug object labels are switched off (see
   `Cargo.toml`), because they crash the emulator's Vulkan driver.
 - **Web:** while no tab is open and a passphrase locks the accounts,

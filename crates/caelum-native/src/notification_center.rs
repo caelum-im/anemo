@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
-//! Notifications through macOS's Notification Center, one per conversation.
-//! GPUI's there have no pictures.
+//! Notifications through the Notification Center of macOS and iOS, one per
+//! conversation. GPUI's have no pictures, and none of them show on iOS.
 //!
 //! They come and go on a thread of their own, as calls to the notification
 //! center can wait for its service.
@@ -21,7 +21,7 @@ use caelum_ui::{
 use gpui::App;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{Bool, ProtocolObject};
-use objc2::{AnyThread, DefinedClass, define_class, msg_send};
+use objc2::{AnyThread, DefinedClass, available, define_class, msg_send};
 use objc2_foundation::{
     NSArray, NSBundle, NSError, NSObject, NSObjectProtocol, NSSet, NSString, NSURL,
 };
@@ -52,13 +52,13 @@ enum Command {
     DismissAll,
 }
 
-pub struct MacNotifier {
+pub struct AppleNotifier {
     commands: Sender<Command>,
     /// The notification center does not keep it.
     _delegate: Retained<Delegate>,
 }
 
-impl MacNotifier {
+impl AppleNotifier {
     /// Starts the notifier; what the user does with notifications arrives
     /// on the receiver. `None` outside an app bundle, where the
     /// notification center aborts the program.
@@ -84,7 +84,7 @@ impl MacNotifier {
     }
 }
 
-impl Notifier for MacNotifier {
+impl Notifier for AppleNotifier {
     fn show(&self, tag: &str, notification: &Notification, _: &mut App) {
         self.commands
             .try_send(Command::Show {
@@ -189,7 +189,12 @@ fn category(id: &str, buttons: [(&str, &str); 2]) -> Retained<UNNotificationCate
         UNNotificationAction::actionWithIdentifier_title_options(
             &NSString::from_str(id),
             &NSString::from_str(label),
-            UNNotificationActionOptions::empty(),
+            // On iOS, the others are done without showing the app.
+            if [REPLY_ACTION, ANSWER_ACTION].contains(&id) {
+                UNNotificationActionOptions::Foreground
+            } else {
+                UNNotificationActionOptions::empty()
+            },
         )
     });
     UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
@@ -269,6 +274,13 @@ define_class!(
                 DECLINE_ACTION => NotificationAction::Decline,
                 _ => NotificationAction::Open,
             };
+            #[cfg(target_os = "ios")]
+            if matches!(
+                action,
+                NotificationAction::MarkRead | NotificationAction::Decline
+            ) {
+                stay_awake();
+            }
             self.ivars().actions.try_send((tag, action)).ok();
             done.call(());
         }
@@ -282,12 +294,54 @@ define_class!(
             _: &UNNotification,
             done: &block2::DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
         ) {
-            done.call((
-                UNNotificationPresentationOptions::Banner | UNNotificationPresentationOptions::List,
-            ));
+            let how = if available!(ios = 14.0, macos = 11.0) {
+                UNNotificationPresentationOptions::Banner | UNNotificationPresentationOptions::List
+            } else {
+                #[expect(deprecated, reason = "the others are newer")]
+                UNNotificationPresentationOptions::Alert
+            };
+            done.call((how,));
         }
     }
 );
+
+/// Gives what a button asks for some time to reach the server. These buttons
+/// do not open the app, which iOS halts again right after they are told.
+#[cfg(target_os = "ios")]
+fn stay_awake() {
+    use std::cell::Cell;
+
+    use objc2::MainThreadMarker;
+    use objc2_foundation::NSTimer;
+    use objc2_ui_kit::UIApplication;
+
+    /// Less than iOS allows, which is half a minute.
+    const SECONDS: f64 = 20.;
+
+    let Some(main_thread) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = UIApplication::sharedApplication(main_thread);
+    let task = Rc::new(Cell::new(None));
+    let end = {
+        let (app, task) = (app.clone(), task.clone());
+        move || {
+            if let Some(task) = task.take() {
+                app.endBackgroundTask(task);
+            }
+        }
+    };
+    // iOS ends an app that does not end this when told.
+    let told = RcBlock::new(end.clone());
+    task.set(Some(
+        app.beginBackgroundTaskWithExpirationHandler(Some(&told)),
+    ));
+    let over = RcBlock::new(move |_| end());
+    // SAFETY: the timer runs on this thread, where the block stays.
+    unsafe {
+        NSTimer::scheduledTimerWithTimeInterval_repeats_block(SECONDS, false, &over);
+    }
+}
 
 impl Delegate {
     fn new(actions: Sender<NotificationResponse>) -> Retained<Self> {

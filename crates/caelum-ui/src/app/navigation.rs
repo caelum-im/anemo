@@ -223,6 +223,35 @@ impl CaelumApp {
         }
     }
 
+    /// Goes back when the user swipes in from the screen's edge, which GPUI
+    /// reports on iOS. Like [`Self::system_back`], this is for whatever lies
+    /// on top, so it listens before the dialogs that cover the root do.
+    pub(super) fn back_swipe(cx: &Context<Self>) -> impl gpui::IntoElement {
+        use gpui::{BackGestureEvent, BackGesturePhase, Styled as _};
+
+        let app = cx.weak_entity();
+        gpui::canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                window.on_mouse_event(move |swipe: &BackGestureEvent, phase, window, cx| {
+                    if !phase.capture() {
+                        return;
+                    }
+                    let _ = app.update(cx, |this, cx| match swipe.phase {
+                        // This has iOS go on with it.
+                        BackGesturePhase::Started if this.back_target(cx).is_some() => {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                        BackGesturePhase::Committed => this.system_back(window, cx),
+                        _ => {}
+                    });
+                });
+            },
+        )
+        .absolute()
+    }
+
     pub(super) fn system_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(target) = self.back_target(cx) else {
             return;

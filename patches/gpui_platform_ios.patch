@@ -1,0 +1,343 @@
+diff --git a/src/ios/application.rs b/src/ios/application.rs
+index a767971..91f0ec1 100644
+--- a/src/ios/application.rs
++++ b/src/ios/application.rs
+@@ -2,7 +2,8 @@ use super::{CallbackSlot, platform::IosPlatformState, window::IosWindowState};
+ use gpui::{AppLifecyclePhase, WindowVisibility};
+ use gpui_platform_apple::main_thread_marker;
+ use objc2::{
+-    ClassType, DefinedClass, MainThreadOnly, Message, define_class, extern_class, extern_methods,
++    ClassType, DefinedClass, MainThreadOnly, Message, available, define_class, extern_class,
++    extern_methods,
+     msg_send,
+     rc::{Allocated, Retained},
+     runtime::AnyObject,
+@@ -10,12 +11,12 @@ use objc2::{
+ };
+ use objc2_foundation::{
+     NSDictionary, NSObject, NSObjectProtocol, NSRunLoop, NSRunLoopCommonModes, NSSet, NSString,
+-    NSUserActivity, NSUserActivityTypeBrowsingWeb,
++    NSURL, NSUserActivity, NSUserActivityTypeBrowsingWeb,
+ };
+ use objc2_quartz_core::CADisplayLink;
+ use objc2_ui_kit::{
+-    UIApplication, UIApplicationDelegate, UIApplicationLaunchOptionsKey, UIOpenURLContext, UIScene,
+-    UISceneConfiguration, UISceneConnectionOptions, UISceneDelegate, UISceneSession, UIWindowScene,
++    UIApplication, UIApplicationDelegate, UIApplicationLaunchOptionsKey, UIApplicationState,
++    UIOpenURLContext, UIScene, UISceneConfiguration, UISceneConnectionOptions, UISceneDelegate, UISceneSession, UIWindowScene,
+     UIWindowSceneDelegate,
+ };
+ use std::{
+@@ -47,6 +48,12 @@ pub(super) fn current_platform() -> Option<Rc<IosPlatformState>> {
+     CURRENT_PLATFORM.with_borrow(Weak::upgrade)
+ }
+ 
++/// Caelum: whether UIKit has scenes. Before iOS 13 the application delegate
++/// hears what the scene delegate does on later ones.
++fn has_scenes() -> bool {
++    available!(ios = 13.0)
++}
++
+ pub(super) fn run(platform: &Rc<IosPlatformState>, on_finish_launching: Box<dyn FnOnce()>) {
+     let main_thread = main_thread_marker().expect("UIKit requires the main thread");
+     CURRENT_PLATFORM.with_borrow_mut(|current| {
+@@ -65,7 +72,9 @@ pub(super) fn run(platform: &Rc<IosPlatformState>, on_finish_launching: Box<dyn
+         .finish_launching
+         .set(on_finish_launching);
+     // UIKit can restore a scene delegate by class name without asking for a new configuration.
+-    SceneDelegate::class();
++    if has_scenes() {
++        SceneDelegate::class();
++    }
+     let delegate_class = NSString::from_class(AppDelegate::class());
+     UIApplication::main(None, Some(&delegate_class), main_thread);
+ }
+@@ -78,6 +87,20 @@ impl IosApplicationState {
+         }
+     }
+ 
++    /// Draws a frame by `target`'s `renderFrame:` each time the screen does, once unpaused.
++    fn start_display_link(&self, target: &AnyObject) {
++        self.stop_display_link();
++        // SAFETY: both delegates implement `renderFrame:`, and the link retains its target.
++        let display_link = unsafe {
++            let display_link =
++                CADisplayLink::displayLinkWithTarget_selector(target, sel!(renderFrame:));
++            display_link.setPaused(true);
++            display_link.addToRunLoop_forMode(&NSRunLoop::mainRunLoop(), NSRunLoopCommonModes);
++            display_link
++        };
++        *self.display_link.borrow_mut() = Some(display_link);
++    }
++
+     fn stop_display_link(&self) {
+         let display_link = self.display_link.borrow_mut().take();
+         if let Some(display_link) = display_link {
+@@ -219,19 +242,98 @@ define_class!(
+             let this = this.set_ivars(platform);
+             unsafe { msg_send![super(this), init] }
+         }
++
++        #[unsafe(method(renderFrame:))]
++        fn render_frame(&self, _display_link: &CADisplayLink) {
++            if let Some(platform) = self.ivars().upgrade() {
++                platform.application.with_windows(IosWindowState::request_frame);
++            }
++        }
+     }
+ 
+     unsafe impl UIApplicationDelegate for AppDelegate {
+         #[unsafe(method(application:didFinishLaunchingWithOptions:))]
+         unsafe fn did_finish_launching(
+             &self,
+-            _application: &UIApplication,
++            application: &UIApplication,
+             _options: Option<&NSDictionary<UIApplicationLaunchOptionsKey, AnyObject>>,
+         ) -> bool {
+             // GPUI's launch callback runs when a scene is ready to host its window.
++            // Caelum: without scenes, that is now.
++            if let Some(platform) = self.platform_without_scenes() {
++                platform.application.finish_launching();
++                platform.application.start_display_link(self);
++                if application.applicationState() != UIApplicationState::Background {
++                    platform.application.set_display_link_paused(false);
++                    platform.application.notify_app_lifecycle(AppLifecyclePhase::Foreground);
++                }
++            }
+             true
+         }
+ 
++        // Caelum: UIKit asks these of the application only where it has no scenes.
++        #[unsafe(method(applicationWillEnterForeground:))]
++        fn will_enter_foreground(&self, _application: &UIApplication) {
++            if let Some(platform) = self.platform_without_scenes() {
++                platform.application.set_display_link_paused(false);
++                platform.application.notify_app_lifecycle(AppLifecyclePhase::Foreground);
++            }
++        }
++
++        #[unsafe(method(applicationDidBecomeActive:))]
++        fn did_become_active(&self, _application: &UIApplication) {
++            if let Some(platform) = self.platform_without_scenes() {
++                platform.application.notify_app_lifecycle(AppLifecyclePhase::Active);
++            }
++        }
++
++        #[unsafe(method(applicationWillResignActive:))]
++        fn will_resign_active(&self, _application: &UIApplication) {
++            if let Some(platform) = self.platform_without_scenes() {
++                platform.application.notify_app_lifecycle(AppLifecyclePhase::Inactive);
++            }
++        }
++
++        #[unsafe(method(applicationDidEnterBackground:))]
++        fn did_enter_background(&self, _application: &UIApplication) {
++            if let Some(platform) = self.platform_without_scenes() {
++                platform.application.set_display_link_paused(true);
++                platform.application.notify_app_lifecycle(AppLifecyclePhase::Background);
++            }
++        }
++
++        #[unsafe(method(application:openURL:options:))]
++        fn open_url(
++            &self,
++            _application: &UIApplication,
++            url: &NSURL,
++            _options: &NSDictionary<NSString, AnyObject>,
++        ) -> bool {
++            let platform = self.platform_without_scenes();
++            platform
++                .zip(url.absoluteString())
++                .and_then(|(platform, url)| {
++                    platform
++                        .application
++                        .open_urls
++                        .with(|callback| callback(vec![url.to_string()]))
++                })
++                .is_some()
++        }
++
++        #[unsafe(method(application:continueUserActivity:restorationHandler:))]
++        fn continue_user_activity(
++            &self,
++            _application: &UIApplication,
++            activity: &NSUserActivity,
++            _restoration_handler: &block2::DynBlock<dyn Fn(*mut AnyObject)>,
++        ) -> bool {
++            let platform = self.platform_without_scenes();
++            platform
++                .map(|platform| platform.application.continue_user_activity(activity))
++                .is_some()
++        }
++
+         #[unsafe(method_id(application:configurationForConnectingSceneSession:options:))]
+         fn configuration_for_scene(
+             &self,
+@@ -268,6 +370,15 @@ define_class!(
+     }
+ );
+ 
++impl AppDelegate {
++    fn platform_without_scenes(&self) -> Option<Rc<IosPlatformState>> {
++        if has_scenes() {
++            return None;
++        }
++        self.ivars().upgrade()
++    }
++}
++
+ define_class!(
+     #[unsafe(super = NSObject)]
+     #[thread_kind = MainThreadOnly]
+@@ -328,18 +439,7 @@ define_class!(
+                 }
+             }
+ 
+-            application.stop_display_link();
+-            let display_link = unsafe {
+-                let display_link =
+-                    CADisplayLink::displayLinkWithTarget_selector(self, sel!(renderFrame:));
+-                display_link.setPaused(true);
+-                display_link.addToRunLoop_forMode(
+-                    &NSRunLoop::mainRunLoop(),
+-                    NSRunLoopCommonModes,
+-                );
+-                display_link
+-            };
+-            *application.display_link.borrow_mut() = Some(display_link);
++            application.start_display_link(self);
+         }
+ 
+         #[unsafe(method(sceneDidDisconnect:))]
+diff --git a/src/ios/text_input.rs b/src/ios/text_input.rs
+index 5464d6f..03dbd21 100644
+--- a/src/ios/text_input.rs
++++ b/src/ios/text_input.rs
+@@ -200,6 +200,9 @@ define_class!(
+         }
+         #[unsafe(method(insertText:))]
+         fn insert_text(&self, text: &NSString) {
++            if text.to_string() == "\n" && self.press_return() {
++                return;
++            }
+             self.edit(|handler| handler.replace_text_in_range(None, &text.to_string()));
+         }
+         #[unsafe(method(deleteBackward))]
+@@ -535,6 +538,19 @@ impl TextInputView {
+             .flatten()
+     }
+ 
++    /// Caelum: the return key as a key press, where it does something other than
++    /// begin a new line, such as sending a form. Whether anything took it.
++    fn press_return(&self) -> bool {
++        let action = self.ivars().configuration.borrow().input_action;
++        if matches!(action, TextInputAction::Unspecified | TextInputAction::Enter) {
++            return false;
++        }
++        self.ivars()
++            .window
++            .with_window(|window| window.press_key("enter"))
++            .unwrap_or(false)
++    }
++
+     fn edit(&self, callback: impl FnOnce(&mut PlatformInputHandler)) {
+         let previous = self.ivars().native_edit.replace(true);
+         self.with_handler(|handler| {
+diff --git a/src/ios/window.rs b/src/ios/window.rs
+index e9e73aa..bb147ef 100644
+--- a/src/ios/window.rs
++++ b/src/ios/window.rs
+@@ -14,7 +14,7 @@ use super::text_input::TextInputView;
+ use super::{CallbackSlot, IosDisplay, platform::IosPlatformState};
+ use gpui::{
+     AnyWindowHandle, BackGestureEvent, BackGesturePhase, Bounds, Capslock, Corners, DevicePixels,
+-    DispatchEventResult, DisplayId, Edges, GpuSpecs, Modifiers, Pixels, PlatformAtlas,
++    DispatchEventResult, DisplayId, Edges, GpuSpecs, KeyDownEvent, Keystroke, Modifiers, Pixels, PlatformAtlas,
+     PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton,
+     PromptLevel, RequestFrameOptions, Scene, Size, TextInputConfiguration, TextInputStateChange,
+     TouchEvent, TouchId, TouchPhase, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
+@@ -27,7 +27,8 @@ use gpui_platform_apple::{
+ use objc2::rc::Retained;
+ use objc2::runtime::{AnyClass, AnyObject, ProtocolObject};
+ use objc2::{
+-    ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel,
++    ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, available, define_class, msg_send,
++    sel,
+ };
+ use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+ use objc2_foundation::{
+@@ -93,8 +94,11 @@ define_class!(
+             let style = STATUS_BAR_STYLE.load(std::sync::atomic::Ordering::Relaxed);
+             if style == 1 {
+                 UIStatusBarStyle::LightContent
+-            } else {
++            } else if available!(ios = 13.0) {
+                 UIStatusBarStyle::DarkContent
++            } else {
++                // Caelum: dark before iOS 13, which has no dark appearance to follow.
++                UIStatusBarStyle::Default
+             }
+         }
+ 
+@@ -157,6 +161,10 @@ define_class!(
+         fn trait_collection_did_change(&self, previous: Option<&UITraitCollection>) {
+             unsafe {
+                 let _: () = msg_send![super(self), traitCollectionDidChange: previous];
++                // Caelum: the appearance cannot change before iOS 13.
++                if !available!(ios = 13.0) {
++                    return;
++                }
+                 if self
+                     .traitCollection()
+                     .hasDifferentColorAppearanceComparedToTraitCollection(previous)
+@@ -370,7 +378,10 @@ impl IosWindow {
+                 Some(sel!(handleScroll:)),
+             )
+         };
+-        scroll_recognizer.setAllowedScrollTypesMask(UIScrollTypeMask::All);
++        // Caelum: earlier versions have no scrolling by trackpads or wheels.
++        if available!(ios = 13.4) {
++            scroll_recognizer.setAllowedScrollTypesMask(UIScrollTypeMask::All);
++        }
+         scroll_recognizer.setAllowedTouchTypes(&NSArray::new());
+         scroll_recognizer.setCancelsTouchesInView(false);
+         view.addGestureRecognizer(&scroll_recognizer);
+@@ -531,6 +542,23 @@ impl IosWindowState {
+         self.handle_touch_sample(touch, id);
+     }
+ 
++    /// Caelum: presses a key in what has the focus, and returns whether anything
++    /// took it.
++    pub(super) fn press_key(&self, key: &str) -> bool {
++        let event = KeyDownEvent {
++            keystroke: Keystroke {
++                key: key.into(),
++                key_char: None,
++                modifiers: Modifiers::default(),
++            },
++            is_held: false,
++            prefer_character_input: false,
++        };
++        self.input_callback
++            .with(|callback| callback(PlatformInput::KeyDown(event)))
++            .is_some_and(|result| !result.propagate)
++    }
++
+     fn handle_touch_sample(&self, touch: &UITouch, id: TouchId) {
+         let position = touch_location_in_view(touch, &self.view);
+         self.mouse_position.set(position);
+diff --git a/tests/text_input.rs b/tests/text_input.rs
+index 158f1e2..b161237 100644
+--- a/tests/text_input.rs
++++ b/tests/text_input.rs
+@@ -29,6 +29,10 @@ mod window {
+         ) -> Option<R> {
+             None
+         }
++
++        pub(crate) fn press_key(&self, _key: &str) -> bool {
++            false
++        }
+     }
+ 
+     #[derive(Default)]

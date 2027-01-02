@@ -128,6 +128,78 @@ fn system_back_unwinds_one_layer_at_a_time(cx: &mut TestAppContext) {
     assert!(changes.is_empty());
 }
 
+/// As GPUI reports it on iOS.
+#[gpui::test]
+fn a_swipe_from_the_edge_goes_back(cx: &mut TestAppContext) {
+    use gpui::{BackGestureEvent, BackGesturePhase, InputEvent as _};
+
+    cx.update(gpui_base::init);
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::new(dir.path(), false).unwrap();
+    let chat = cx.new(|cx| ChatState::new(storage, cx));
+    let mut view = None;
+    let window = cx.add_window(|window, cx| {
+        let app = cx.new(|cx| CaelumApp::new(chat.clone(), Default::default(), window, cx));
+        view = Some(app.clone());
+        gpui_base::Root::new(app, window, cx)
+    });
+    let app = view.unwrap();
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    // Whether iOS is to go on with the swipe.
+    let swipe = |cx: &mut VisualTestContext, phase| {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+            let event = BackGestureEvent {
+                phase,
+                start_position: gpui::point(gpui::px(1.), gpui::px(200.)),
+                progress: 0.,
+            };
+            let done = window.dispatch_event(event.to_platform_input(), cx);
+            done.default_prevented
+        })
+    };
+    assert!(!swipe(&mut cx, BackGesturePhase::Started));
+
+    let room = Conversation::new("!room:example.org", "Room", ConversationKind::Group);
+    let id = room.id.clone();
+    chat.update(&mut cx, |chat, cx| {
+        chat.add_demo_account(
+            Protocol::Matrix,
+            "@me:example.org",
+            vec![BackendEvent::Room(RoomEvent::ConversationUpserted(room))],
+            cx,
+        );
+    });
+    app.update(&mut cx, |app, cx| app.open_conversation(id.clone(), cx));
+    let open = |cx: &VisualTestContext| {
+        chat.read_with(cx, |chat, _| chat.active_conversation.as_ref() == Some(&id))
+    };
+    // Changed their mind.
+    assert!(swipe(&mut cx, BackGesturePhase::Started));
+    swipe(&mut cx, BackGesturePhase::Progressed);
+    swipe(&mut cx, BackGesturePhase::Cancelled);
+    assert!(open(&cx));
+
+    // The dialog that covers the conversation goes first.
+    app.update_in(&mut cx, |app, window, cx| {
+        let account = chat.read(cx).active_account.clone().unwrap();
+        app.security
+            .update(cx, |panel, cx| panel.open(&account, window, cx));
+    });
+    let secured = |cx: &VisualTestContext| {
+        app.read_with(cx, |app, cx| app.back_target(cx))
+            == Some(super::navigation::BackTarget::Security)
+    };
+    assert!(secured(&cx));
+    assert!(swipe(&mut cx, BackGesturePhase::Started));
+    swipe(&mut cx, BackGesturePhase::Committed);
+    assert!(!secured(&cx) && open(&cx));
+    assert!(swipe(&mut cx, BackGesturePhase::Started));
+    swipe(&mut cx, BackGesturePhase::Committed);
+    assert!(!open(&cx));
+}
+
 #[gpui::test]
 fn each_conversation_keeps_its_own_draft(cx: &mut TestAppContext) {
     cx.update(gpui_base::init);

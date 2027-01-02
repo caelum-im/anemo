@@ -510,7 +510,7 @@ impl CaelumApp {
         if !active {
             self.save_draft(cx);
             // On a phone, no longer to be seen either.
-            if cfg!(target_os = "android") {
+            if caelum_core::MOBILE {
                 self.pause_film(cx);
             }
         }

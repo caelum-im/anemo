@@ -299,7 +299,7 @@ pub(crate) fn follow<M: InputModeKind>(
     true
 }
 
-#[cfg(all(test, not(target_os = "android")))]
+#[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
 mod tests {
     use super::*;
     use crate::PlatformHooks;

@@ -174,7 +174,7 @@ jobs:
       - if: matrix.clippy
         run: >
           cargo clippy --locked
-          -p anemo-desktop -p caelum-desktop
+          -p anemo-desktop -p caelum-desktop -p caelum-native
           -p caelum-camera -p caelum-video -p caelum-ui
           -- -D warnings
       - run: cargo build -p anemo-desktop --locked
@@ -184,7 +184,7 @@ jobs:
       - if: matrix.clippy
         run: >
           cargo test --locked
-          -p anemo-desktop -p caelum-desktop
+          -p anemo-desktop -p caelum-desktop -p caelum-native
           -p caelum-core -p caelum-image
           -p caelum-audio -p caelum-camera -p caelum-video
 
