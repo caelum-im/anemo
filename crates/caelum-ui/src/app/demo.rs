@@ -406,6 +406,18 @@ impl CaelumApp {
         });
     }
 
+    /// Selects a word of what is being written, for the bar that marks it,
+    /// which shows its colours with `colors`.
+    pub fn demo_format(&mut self, colors: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_composer("The **new** screens are in".into(), window, cx);
+        self.composer.update(cx, |composer, cx| {
+            composer.focus(window, cx);
+            composer.set_selected_range(6..9, cx);
+        });
+        self.open.coloring = colors;
+        cx.notify();
+    }
+
     /// Chooses the high-contrast theme and another accent.
     pub fn demo_high_contrast(&mut self, cx: &mut Context<Self>) {
         self.chat.update(cx, |chat, cx| {

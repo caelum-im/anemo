@@ -9740,6 +9740,51 @@ fn a_held_message_has_its_menu_at_the_foot_of_a_phone(cx: &mut TestAppContext) {
     assert!(shown(&mut cx, "menu-sheet").is_none());
 }
 
+/// What is selected while writing is marked from a bar over the composer,
+/// which leaves the keyboard, and the selection, where they are.
+#[gpui::test]
+fn what_is_selected_while_writing_is_marked(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, _dir, _id) = chat_fixture(cx);
+    cx.update(|_, cx| bind_keys(cx));
+    let a = ConversationId("!a:example.org".into());
+    chat.update(&mut cx, |chat, cx| chat.open_conversation(a, cx));
+    draw(&mut cx);
+    let select = |range: std::ops::Range<usize>, cx: &mut VisualTestContext| {
+        app.update_in(cx, |app, window, cx| {
+            app.composer.update(cx, |composer, cx| {
+                composer.focus(window, cx);
+                composer.set_selected_range(range, cx);
+            })
+        });
+        draw(cx);
+    };
+    let written = |cx: &VisualTestContext| {
+        app.read_with(cx, |app, cx| {
+            let composer = app.composer.read(cx);
+            let text = composer.value().to_string();
+            let held = text[composer.selected_range()].to_owned();
+            (text, held)
+        })
+    };
+    app.update_in(&mut cx, |app, window, cx| {
+        app.set_composer("a good day".into(), window, cx)
+    });
+    select(2..2, &mut cx);
+    assert!(shown(&mut cx, "format-bold").is_none(), "nothing selected");
+    select(2..6, &mut cx);
+    press(&mut cx, "format-bold");
+    assert_eq!(written(&cx), ("a **good** day".into(), "good".into()));
+    press(&mut cx, "format-color");
+    press(&mut cx, "format-color-red");
+    let red = "a {red|**good**} day".to_owned();
+    assert_eq!(written(&cx), (red, "good".into()));
+    assert!(shown(&mut cx, "format-bold").is_some(), "back to the marks");
+    cx.simulate_keystrokes("ctrl-b");
+    assert_eq!(written(&cx).0, "a {red|good} day");
+    cx.simulate_keystrokes("ctrl-z");
+    assert_eq!(written(&cx).0, "a {red|**good**} day");
+}
+
 /// The accent and the contrast change at once, and stay so.
 #[gpui::test]
 fn the_accent_and_the_contrast_are_chosen_in_the_settings(cx: &mut TestAppContext) {

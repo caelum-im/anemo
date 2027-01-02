@@ -15,4 +15,5 @@ list-favourites = Favourites
 
 row-add-favourite = Add to favourites
 row-remove-favourite = Remove from favourites
+format-color = Colour
 part-accent = Accent colour

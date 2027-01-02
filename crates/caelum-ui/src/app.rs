@@ -26,6 +26,7 @@ use crate::about::AboutPanel;
 use crate::i18n::t;
 use crate::icons::{Icon, icon};
 use crate::login::LoginView;
+use crate::markup::Mark;
 use crate::motion::HoverFadeExt as _;
 use crate::security::SecurityPanel;
 use crate::settings::SettingsPanel;
@@ -49,6 +50,11 @@ gpui::actions!(
         SearchConversation,
         /// Search every conversation.
         SearchMessages,
+        /// Mark what is selected in the composer, or unmark it.
+        WriteBold,
+        WriteItalic,
+        WriteStrikethrough,
+        WriteCode,
         /// Show the keyboard shortcuts, or hide them.
         ShowShortcuts,
     ]
@@ -69,6 +75,14 @@ pub fn bind_keys(cx: &mut gpui::App) {
         KeyBinding::new("cmd-f", SearchConversation, context),
         KeyBinding::new("ctrl-shift-f", SearchMessages, context),
         KeyBinding::new("cmd-shift-f", SearchMessages, context),
+        KeyBinding::new("ctrl-b", WriteBold, context),
+        KeyBinding::new("cmd-b", WriteBold, context),
+        KeyBinding::new("ctrl-i", WriteItalic, context),
+        KeyBinding::new("cmd-i", WriteItalic, context),
+        KeyBinding::new("ctrl-shift-x", WriteStrikethrough, context),
+        KeyBinding::new("cmd-shift-x", WriteStrikethrough, context),
+        KeyBinding::new("ctrl-e", WriteCode, context),
+        KeyBinding::new("cmd-e", WriteCode, context),
         KeyBinding::new("ctrl-/", ShowShortcuts, context),
         KeyBinding::new("cmd-/", ShowShortcuts, context),
         // The slash is not a key of its own on every keyboard.
@@ -188,6 +202,7 @@ mod emoji;
 mod encryption;
 mod files;
 mod folders;
+mod format_bar;
 mod gifs;
 mod header;
 mod info;
@@ -904,6 +919,18 @@ impl CaelumApp {
                 if open && chat.thread.is_none() {
                     this.open_search(window, cx);
                 }
+            }))
+            .on_action(cx.listener(|this, _: &WriteBold, window, cx| {
+                this.mark_written(Mark::Bold, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &WriteItalic, window, cx| {
+                this.mark_written(Mark::Italic, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &WriteStrikethrough, window, cx| {
+                this.mark_written(Mark::Strike, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &WriteCode, window, cx| {
+                this.mark_written(Mark::Code, window, cx)
             }))
             .on_action(cx.listener(|this, _: &SearchMessages, window, cx| {
                 this.open_search_all(None, window, cx)

@@ -373,7 +373,7 @@ impl CaelumApp {
     }
 
     /// Puts `text` in place of what was typed at `range` in the composer.
-    fn replace_typed(
+    pub(super) fn replace_typed(
         &mut self,
         range: Range<usize>,
         text: String,
@@ -589,6 +589,9 @@ impl CaelumApp {
             self.render_input_row(palette, window, cx)
         };
         let handles = room_for_handles(&self.composer, keyboard, window, cx);
+        let over = self
+            .render_suggestions(palette, cx)
+            .or_else(|| self.render_format_bar(palette, window, cx));
         div()
             .flex()
             .flex_col()
@@ -607,7 +610,7 @@ impl CaelumApp {
                     // over what is inside, is behind them.
                     .border_1()
                     // Before the box, for its shadow to fall behind that.
-                    .children(self.render_suggestions(palette, cx))
+                    .children(over)
                     .child(
                         div()
                             .absolute()

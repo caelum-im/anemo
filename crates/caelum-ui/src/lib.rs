@@ -25,6 +25,7 @@ mod layout;
 mod login;
 pub mod magnifier;
 mod main_window;
+mod markup;
 mod mention;
 pub mod missing_fonts;
 mod motion;

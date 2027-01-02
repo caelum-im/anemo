@@ -319,9 +319,23 @@ write-send = Send
 write-nothing = Write a message to send
 write-everyone = Everyone here
 write-mention = Mention { $name }
+
+## The bar over what is selected while writing
+
+format-bold = Bold
+format-italic = Italic
+format-strike = Strikethrough
+format-code = Code
+format-link = Link
+format-quote = Quote
+format-spoiler = Spoiler
+format-color = Color
+color-red = Red
 color-orange = Orange
+color-gold = Gold
 color-green = Green
 color-blue = Blue
+color-purple = Purple
 color-teal = Teal
 color-violet = Violet
 color-rose = Rose

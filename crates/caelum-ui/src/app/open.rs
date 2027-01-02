@@ -208,6 +208,8 @@ pub(super) struct OpenConversation {
     pub suggestion_chosen: usize,
     /// Where the "@" or ":" is whose suggestions the user closed.
     pub suggestions_dismissed: Option<usize>,
+    /// The bar over the composer shows the colours.
+    pub coloring: bool,
     /// The Send button was pressed while the composer was typed in, which
     /// goes on after.
     pub sending_from_field: bool,

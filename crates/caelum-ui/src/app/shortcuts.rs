@@ -51,6 +51,10 @@ const WRITING: &[Shortcut] = &[
     shortcut("up", "Edit your last message, with nothing typed"),
     shortcut("tab", "Pick the person to mention, or the emoji"),
     shortcut("secondary-v", "Paste text, a picture or files"),
+    shortcut("secondary-b", "Make what is selected bold"),
+    shortcut("secondary-i", "Make it italic"),
+    shortcut("secondary-shift-x", "Strike it through"),
+    shortcut("secondary-e", "Make it code"),
 ];
 
 const PICTURES: &[Shortcut] = &[
