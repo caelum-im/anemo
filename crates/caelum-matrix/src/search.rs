@@ -133,13 +133,14 @@ impl Texts {
 }
 
 /// The messages of `room` that match `query`, newest first, each with its
-/// latest edit.
+/// latest edit, and without what the `sieve` leaves out.
 #[cfg(not(target_family = "wasm"))]
 pub(crate) async fn search(
     room: &Room,
     query: &str,
     own: &UserId,
     _texts: &Texts,
+    sieve: &Sieve,
     _report: impl FnMut(Vec<Message>),
 ) -> anyhow::Result<Vec<Message>> {
     let query = index_query(query);
@@ -167,7 +168,9 @@ pub(crate) async fn search(
                 // New messages move those already read to the next page.
                 && messages.iter().all(|m: &Message| m.id != message.id)
             {
-                messages.push(message);
+                let mut found = vec![message];
+                sieve.keep(&mut found);
+                messages.append(&mut found);
                 keep_newest(&mut messages, LIMIT);
             }
         }
@@ -192,13 +195,14 @@ pub(crate) async fn search(
     query: &str,
     own: &UserId,
     texts: &Texts,
+    sieve: &Sieve,
     report: impl FnMut(Vec<Message>),
 ) -> anyhow::Result<Vec<Message>> {
-    newest_of(room, query, own, texts, LIMIT, |_| (), report).await
+    newest_of(room, query, own, texts, LIMIT, sieve, report).await
 }
 
-/// The newest `limit` messages of `room` that match, without what `sift`
-/// leaves out.
+/// The newest `limit` messages of `room` that match, without what the
+/// `sieve` leaves out.
 #[cfg(target_family = "wasm")]
 async fn newest_of(
     room: &Room,
@@ -206,7 +210,7 @@ async fn newest_of(
     own: &UserId,
     texts: &Texts,
     limit: usize,
-    sift: impl Fn(&mut Vec<Message>),
+    sieve: &Sieve,
     mut report: impl FnMut(Vec<Message>),
 ) -> anyhow::Result<Vec<Message>> {
     /// How often it is told.
@@ -250,7 +254,7 @@ async fn newest_of(
                 && holds(&now, &query)
             {
                 let mut found = vec![message];
-                sift(&mut found);
+                sieve.keep(&mut found);
                 if !found.is_empty() {
                     reading.found(text.message.clone());
                     messages.append(&mut found);
@@ -391,8 +395,8 @@ pub(crate) async fn everywhere(
     for room in rooms {
         // One room that cannot be read does not keep the others from it.
         let sieve = sieve(&room);
-        let sift = |messages: &mut Vec<Message>| sieve.keep(messages);
-        let found_here = newest_of(&room, query, own, texts, LIMIT_EVERYWHERE, sift, |_| ()).await;
+        let found_here =
+            newest_of(&room, query, own, texts, LIMIT_EVERYWHERE, &sieve, |_| ()).await;
         let messages = match found_here {
             Ok(messages) => messages,
             Err(e) => {

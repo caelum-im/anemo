@@ -1878,3 +1878,90 @@ async fn a_list_of_ones_own_says_whom_to_keep_away_from() {
     expect_lists(&anemo, "only the server", &[("My pests", [0, 1, 0])]).await;
     anemo.stop().await;
 }
+
+/// As many newer messages as a search finds do not hide the older ones, if
+/// the user does not get to see who sent them.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a homeserver; see the module docs"]
+async fn those_kept_away_do_not_fill_a_search() {
+    let hs = homeserver();
+    let (user, friend, pest) = (unique("user"), unique("friend"), unique("pest"));
+    for name in [&user, &friend, &pest] {
+        register(&hs, name).await;
+    }
+    let friend = OtherDevice::sign_in(&hs, &friend).await.client;
+    let pest = OtherDevice::sign_in(&hs, &pest).await.client;
+    let mut public = create_room::v3::Request::new();
+    public.preset = Some(create_room::v3::RoomPreset::PublicChat);
+    let square = friend.create_room(public).await.unwrap();
+    let id = ConversationId(square.room_id().to_string());
+    let theirs = pest.join_room_by_id(square.room_id()).await.unwrap();
+
+    let anemo = Anemo::sign_in(&hs, &user);
+    anemo.handle.send(RoomCommand::CreatePolicyList {
+        name: "My pests".into(),
+    });
+    let list = anemo.ready("the new list").await;
+    anemo.handle.send(RoomCommand::Join {
+        target: id.0.clone(),
+        via: Vec::new(),
+        reason: None,
+    });
+    assert_eq!(anemo.ready("the square").await, id);
+    let say = async |room: &matrix_sdk::Room, body: &str| {
+        let content = RoomMessageEventContent::text_plain(body);
+        room.send(content).await.unwrap();
+    };
+    // What is found once it is as `wanted`: messages take a moment to come in.
+    let found = async |wanted: &dyn Fn(&[String]) -> bool| {
+        let mut found: Vec<String> = Vec::new();
+        let all = tokio::time::timeout(STEP, async {
+            while !wanted(&found) {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                anemo.handle.send(ConversationCommand::Search {
+                    conversation: id.clone(),
+                    query: "offer".into(),
+                });
+                found = anemo
+                    .expect("what was found", |e| match e {
+                        BackendEvent::Timeline(TimelineEvent::SearchResults {
+                            messages,
+                            done: true,
+                            ..
+                        }) => Some(messages.iter().map(|m| m.body.clone()).collect()),
+                        _ => None,
+                    })
+                    .await;
+            }
+        });
+        if all.await.is_err() {
+            panic!("found {found:?}");
+        }
+        found
+    };
+    say(&square, "I offer soup").await;
+    found(&|found| found == ["I offer soup"]).await;
+    // A sync leaves some out if many were sent since the last one.
+    let mut sent = 0;
+    let mut latest = Vec::new();
+    while latest.len() < 50 || latest.iter().any(|body| body == "I offer soup") {
+        assert!(sent < 200, "found {latest:?}");
+        for _ in 0..10 {
+            sent += 1;
+            say(&theirs, &format!("Special offer {sent}")).await;
+        }
+        let last = format!("Special offer {sent}");
+        latest = found(&|found| found.first() == Some(&last)).await;
+    }
+
+    anemo.handle.send(RoomCommand::AddPolicyRule {
+        conversation: list,
+        rule: caelum_core::PolicyRule {
+            entity: pest.user_id().unwrap().to_string(),
+            reason: "spam".into(),
+        },
+    });
+    expect_lists(&anemo, "the pest", &[("My pests", [1, 0, 0])]).await;
+    found(&|found| found == ["I offer soup"]).await;
+    anemo.stop().await;
+}
