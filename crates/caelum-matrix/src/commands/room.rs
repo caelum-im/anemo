@@ -83,7 +83,7 @@ impl Session {
                 // Now, as the user goes on to look at other rooms.
                 let via = self.via(target.trim(), &via);
                 let entering = self.server.joining.start_at(&self.client, target.trim());
-                self.errand_for_conversation(move |server| async move {
+                self.enter(true, move |server| async move {
                     server.join(target, via, reason, entering).await
                 })
             }

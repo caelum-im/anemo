@@ -63,6 +63,11 @@ The changes to the code, marked "Caelum patch" in the source:
 - The answers to key queries are taken in one after the other. Upstream takes
   them in at the same time, so a device could stay known, and get keys, that an
   answer said is gone, if the one before had only just told of it.
+- Joining a room and knocking on it wait two minutes for the answer rather than
+  30 seconds, and ask again if the connection fails. A homeserver can take
+  minutes to join a large room of another server, and joins it also if nobody
+  waits any more, so upstream reports an error for rooms that the user gets
+  into.
 
 The integration tests are left out, and with them their entry in `Cargo.toml`.
 

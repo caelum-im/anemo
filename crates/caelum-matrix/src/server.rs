@@ -189,6 +189,15 @@ impl Errands {
         }
     }
 
+    /// Runs `errand` once those before it are done, here and in `others`.
+    pub fn add_after(&self, others: &Self, errand: impl Future<Output = ()> + MaybeSend + 'static) {
+        if let Some(queue) = self.queue.clone() {
+            others.add(async move {
+                let _ = queue.send(Box::pin(errand));
+            });
+        }
+    }
+
     /// Waits for the errands to be done, but not for long.
     pub async fn finish(&mut self) {
         self.queue = None;
@@ -207,7 +216,7 @@ impl Errands {
 
 impl Session {
     /// Has something done that the user asked for, after what they asked for
-    /// before. They are told if it fails.
+    /// before, other than to join a room. They are told if it fails.
     pub(crate) fn errand<F>(&self, errand: impl FnOnce(Server) -> F)
     where
         F: Future<Output = Result<()>> + MaybeSend + 'static,
@@ -224,6 +233,18 @@ impl Session {
     {
         self.errands
             .add(self.server.reports(errand(self.server.clone()), true));
+    }
+
+    /// As [`Self::errand`], for the way into a room, which can take minutes.
+    /// Only others like it wait for that. Where it `asks_for_conversation`, as
+    /// [`Self::errand_for_conversation`].
+    pub(crate) fn enter<F>(&self, asks_for_conversation: bool, errand: impl FnOnce(Server) -> F)
+    where
+        F: Future<Output = Result<()>> + MaybeSend + 'static,
+    {
+        let errand = errand(self.server.clone());
+        let errand = self.server.reports(errand, asks_for_conversation);
+        self.entering.add_after(&self.errands, errand);
     }
 
     /// As [`Self::errand`], for the pages of a room directory.
@@ -271,6 +292,26 @@ mod tests {
         assert!(done.lock().unwrap().is_empty());
         errands.finish().await;
         assert_eq!(*done.lock().unwrap(), [1, 2, 3]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_way_into_a_room_holds_nothing_else_up() {
+        let (mut errands, mut entering) = (Errands::start(events()), Errands::start(events()));
+        let done = Arc::new(Mutex::new(Vec::new()));
+        let errand = |name, takes| {
+            let done = done.clone();
+            async move {
+                rt::time::sleep(Duration::from_secs(takes)).await;
+                done.lock().unwrap().push(name);
+            }
+        };
+        errands.add(errand("leave", 1));
+        entering.add_after(&errands, errand("join", 3));
+        entering.add_after(&errands, errand("leave again", 0));
+        errands.add(errand("rename", 1));
+        tokio::join!(errands.finish(), entering.finish());
+        let done = done.lock().unwrap();
+        assert_eq!(*done, ["leave", "rename", "join", "leave again"]);
     }
 
     #[tokio::test(start_paused = true)]

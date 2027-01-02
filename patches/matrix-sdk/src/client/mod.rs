@@ -856,6 +856,14 @@ impl Client {
         self.inner.http_client.request_config
     }
 
+    /// Caelum patch: the config of requests to join a room or to knock on it.
+    /// The homeserver asks others for these, which can take it minutes in a
+    /// large room. It goes on with that when nobody waits for its answer, and
+    /// takes a request made again for the same one.
+    fn joining_config(&self) -> RequestConfig {
+        self.request_config().timeout(Duration::from_secs(2 * 60)).retry_limit(5)
+    }
+
     /// Check whether the client has been activated.
     ///
     /// A client is considered active when:
@@ -2201,7 +2209,8 @@ impl Client {
         let pre_join_info = self.prepare_join_room_by_id(room_id).await;
 
         let request = join_room_by_id::v3::Request::new(room_id.to_owned());
-        let response = self.send(request).await?;
+        // Caelum patch: with more patience.
+        let response = self.send(request).with_request_config(self.joining_config()).await?;
         self.finish_join_room(&response.room_id, pre_join_info).await
     }
 
@@ -2229,7 +2238,8 @@ impl Client {
         let request = assign!(join_room_by_id_or_alias::v3::Request::new(alias.to_owned()), {
             via: server_names.to_owned(),
         });
-        let response = self.send(request).await?;
+        // Caelum patch: with more patience.
+        let response = self.send(request).with_request_config(self.joining_config()).await?;
         self.finish_join_room(&response.room_id, pre_join_info).await
     }
 
@@ -4423,7 +4433,8 @@ impl Client {
     ) -> Result<Room> {
         let request =
             assign!(knock_room::v3::Request::new(room_id_or_alias), { reason, via: server_names });
-        let response = self.send(request).await?;
+        // Caelum patch: with more patience.
+        let response = self.send(request).with_request_config(self.joining_config()).await?;
         let base_room = self.inner.base_client.room_knocked(&response.room_id).await?;
         Ok(Room::new(self.clone(), base_room))
     }

@@ -164,15 +164,42 @@ pub async fn in_front_of(
     hs: &str,
     answers: impl Fn(&str, &str) -> Option<(u16, &'static str)> + Send + Sync + 'static,
 ) -> String {
+    slowly_in_front_of(hs, answers, |_| Holds::default()).await
+}
+
+/// How long [`slowly_in_front_of`] holds on to a request.
+#[derive(Clone, Copy, Default)]
+#[allow(dead_code)] // Not every test program needs it.
+pub struct Holds {
+    /// Before the homeserver gets it.
+    pub request: Duration,
+    /// Once the homeserver has answered it.
+    pub answer: Duration,
+}
+
+/// As [`in_front_of`], but `holds` says by path which requests take longer.
+#[allow(dead_code)] // Not every test program needs one.
+pub async fn slowly_in_front_of(
+    hs: &str,
+    answers: impl Fn(&str, &str) -> Option<(u16, &'static str)> + Send + Sync + 'static,
+    holds: impl Fn(&str) -> Holds + Send + Sync + 'static,
+) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let hs = hs.trim_end_matches('/').to_owned();
     let http = reqwest::Client::new();
     let answers = Arc::new(answers);
+    let holds = Arc::new(holds);
     tokio::spawn(async move {
         loop {
             let (stream, _) = listener.accept().await.unwrap();
-            tokio::spawn(forward(stream, hs.clone(), http.clone(), answers.clone()));
+            tokio::spawn(forward(
+                stream,
+                hs.clone(),
+                http.clone(),
+                answers.clone(),
+                holds.clone(),
+            ));
         }
     });
     base
@@ -185,6 +212,7 @@ async fn forward(
     hs: String,
     http: reqwest::Client,
     answers: Arc<impl Fn(&str, &str) -> Option<(u16, &'static str)>>,
+    holds: Arc<impl Fn(&str) -> Holds>,
 ) {
     use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
     let mut stream = tokio::io::BufReader::new(stream);
@@ -239,6 +267,8 @@ async fn forward(
         } else if path.starts_with("/.well-known/") {
             (404, "application/json".to_owned(), b"{}".to_vec())
         } else {
+            let held = holds(&path);
+            tokio::time::sleep(held.request).await;
             let method = reqwest::Method::from_bytes(method.as_bytes()).unwrap();
             let Ok(response) = http
                 .request(method, format!("{hs}{path}"))
@@ -265,6 +295,7 @@ async fn forward(
             let Ok(answer) = response.bytes().await else {
                 return;
             };
+            tokio::time::sleep(held.answer).await;
             (status, kind, answer.to_vec())
         };
         let head = format!(

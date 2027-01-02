@@ -19,7 +19,7 @@ use matrix_sdk::ruma::events::room::history_visibility::{
 use matrix_sdk::ruma::events::room::message::{MessageType, Relation, RoomMessageEventContent};
 use matrix_sdk::ruma::events::{InitialStateEvent, Mentions};
 
-use crate::common::STEP;
+use crate::common::{Holds, STEP, slowly_in_front_of};
 use crate::support::{
     Anemo, OtherDevice, expect_details, expect_listed, expect_notification, expect_thread,
     expect_timeline, homeserver, hs_name, register, room_settings, unique,
@@ -71,6 +71,84 @@ async fn room_list_includes_rooms_beyond_the_first_two_hundred() {
         })
         .await;
     anemo.stop().await;
+}
+
+/// Joins a public room by its alias through a server that takes as long as
+/// `holds` says, and waits for the room to be listed and ready.
+async fn join_slowly(holds: Holds) {
+    let hs = homeserver();
+    let (user, friend) = (unique("user"), unique("friend"));
+    for name in [&user, &friend] {
+        register(&hs, name).await;
+    }
+    let friend = OtherDevice::sign_in(&hs, &friend).await.client;
+    let mut request = create_room::v3::Request::new();
+    request.preset = Some(create_room::v3::RoomPreset::PublicChat);
+    request.room_alias_name = Some(unique("slow"));
+    let room = friend.create_room(request.clone()).await.unwrap();
+    let id = ConversationId(room.room_id().to_string());
+    let alias = format!(
+        "#{}:{}",
+        request.room_alias_name.unwrap(),
+        hs_name(&hs).await
+    );
+
+    let front = slowly_in_front_of(
+        &hs,
+        |_, _| None,
+        move |path| match path.contains("/join/") {
+            true => holds,
+            false => Holds::default(),
+        },
+    )
+    .await;
+    let anemo = Anemo::sign_in(&front, &user);
+    anemo
+        .expect("the end of syncing", |e| match e {
+            BackendEvent::Status(s) if s.is_empty() => Some(()),
+            _ => None,
+        })
+        .await;
+    anemo.handle.send(RoomCommand::Join {
+        target: alias,
+        via: Vec::new(),
+        reason: None,
+    });
+    let (mut listed, mut ready) = (false, false);
+    anemo
+        .expect("the room", |e| {
+            match e {
+                BackendEvent::Room(RoomEvent::ConversationsReset(list)) => {
+                    listed = list.iter().any(|c| c.id == id && c.joined());
+                }
+                BackendEvent::Room(RoomEvent::ConversationReady(room)) => ready |= *room == id,
+                _ => {}
+            }
+            (listed && ready).then_some(())
+        })
+        .await;
+    anemo.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a homeserver; see the module docs"]
+async fn a_server_may_take_long_to_join_a_room() {
+    // Longer than other requests may take.
+    join_slowly(Holds {
+        request: Duration::from_secs(35),
+        ..Holds::default()
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a homeserver; see the module docs"]
+async fn a_joined_room_opens_though_the_answer_is_lost() {
+    join_slowly(Holds {
+        answer: Duration::from_secs(600),
+        ..Holds::default()
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

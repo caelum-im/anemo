@@ -905,6 +905,8 @@ struct Session {
     /// The pages of a room directory they asked for, which may be a slow
     /// server's: nothing else waits for them.
     browsing: Errands,
+    /// The rooms they are on the way into, which can take minutes.
+    entering: Errands,
     /// What came of these.
     news: mpsc::UnboundedReceiver<News>,
     sync: Arc<SyncService>,
@@ -1217,6 +1219,7 @@ impl Session {
             client,
             errands: Errands::start(ctx.events.clone()),
             browsing: Errands::start(ctx.events.clone()),
+            entering: Errands::start(ctx.events.clone()),
             ctx,
             server,
             news,
@@ -2276,7 +2279,7 @@ impl Session {
     /// Has what the user asked for done before the session ends.
     async fn finish_errands(&mut self) {
         self.browsing.stop();
-        self.errands.finish().await;
+        futures_util::join!(self.errands.finish(), self.entering.finish());
         while let Ok(news) = self.news.try_recv() {
             self.learn_news(news).await;
         }

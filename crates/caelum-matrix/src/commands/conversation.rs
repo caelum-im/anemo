@@ -11,7 +11,7 @@ use matrix_sdk::{Room, RoomState};
 
 use crate::error::SdkResult as _;
 use crate::joining::forget_not_encrypted;
-use crate::server::News;
+use crate::server::{News, Server};
 use crate::{
     Session, mark_notified_read, mention, notify, read_all, request_history, search, send_event,
     strangers,
@@ -181,7 +181,7 @@ impl Session {
             self.open_invites.remove(&id);
         }
         let entering = accept.then(|| self.server.joining.start(vec![room.room_id().to_owned()]));
-        self.errand(move |server| async move {
+        self.enter(false, move |server| async move {
             if !accept {
                 let left = room.leave().await.into_anyhow();
                 return left.context("declining the invitation");
@@ -197,11 +197,12 @@ impl Session {
 
     fn leave_conversation(&self, id: ConversationId, reason: Option<String>) -> Result<()> {
         let room = self.room(&id)?;
+        let entering = self.server.joining.is_joining(room.room_id());
         // The rooms it was upgraded from are left with it.
         let joined = with_predecessors(&room)
             .filter(|room| room.state() == RoomState::Joined)
             .collect::<Vec<_>>();
-        self.errand(move |server| async move {
+        let leave = move |server: Server| async move {
             // A rejected leave must keep the current subscriptions alive.
             room.leave_with_reason(reason)
                 .await
@@ -218,7 +219,12 @@ impl Session {
                 }
             }
             Ok(())
-        });
+        };
+        // Once it is joined, if the user is on the way into it.
+        match entering {
+            true => self.enter(false, leave),
+            false => self.errand(leave),
+        }
         Ok(())
     }
 

@@ -6,9 +6,11 @@
 //! finding a room to join it: looking at it first, and through which servers.
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow};
-use caelum_core::{BackendEvent, RoomEvent, rt::JoinHandle};
+use caelum_core::rt::{self, JoinHandle};
+use caelum_core::{BackendEvent, RoomEvent};
 use caelum_core::{ConversationId, EventSink, JoinRule, RoomPreview, Space, SpaceChild};
 use futures_util::{StreamExt as _, future::join_all};
 use matrix_sdk::room_preview::RoomPreview as SdkPreview;
@@ -25,11 +27,12 @@ use matrix_sdk::ruma::events::{InitialStateEvent, RoomAccountDataEventType, Stat
 use matrix_sdk::ruma::room::{JoinRuleSummary, RoomType};
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{
-    OwnedRoomId, OwnedServerName, RoomOrAliasId, SpaceChildOrder, UserId, uint,
+    OwnedRoomId, OwnedServerName, RoomId, RoomOrAliasId, SpaceChildOrder, UserId, uint,
 };
 use matrix_sdk::{Client, Room, RoomState};
 use matrix_sdk_ui::spaces::room_list::SpaceRoomListPaginationState;
 use matrix_sdk_ui::spaces::{SpaceFilter, SpaceRoom, SpaceService};
+use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc;
 
 use crate::Session;
@@ -39,6 +42,10 @@ use crate::policies;
 use crate::server::{News, Server};
 use crate::space_order::{self, Entry};
 use crate::topic;
+
+/// How long the server's answer to a join may take once the sync says that the
+/// user is in.
+const ANSWER: Duration = Duration::from_secs(3);
 
 /// The spaces to filter the room list by, and what the user may do in them.
 pub async fn spaces(client: &Client, filters: impl Iterator<Item = &SpaceFilter>) -> Vec<Space> {
@@ -313,6 +320,34 @@ impl Server {
         Ok(())
     }
 
+    /// Has the server join a room. Its answer can take minutes and get lost on
+    /// the way, so the sync may say first that the user is in.
+    async fn ask_to_join(
+        &self,
+        target: &RoomOrAliasId,
+        via: &[OwnedServerName],
+    ) -> matrix_sdk::Result<Room> {
+        let id = match <&RoomId>::try_from(target) {
+            Ok(id) => id.to_owned(),
+            Err(alias) => self.client.resolve_room_alias(alias).await?.room_id,
+        };
+        let asking = self.client.join_room_by_id_or_alias(target, via);
+        let known = self.client.get_room(&id);
+        if known.is_some_and(|room| room.state() == RoomState::Invited) {
+            // The SDK has more to do with an invitation after the answer.
+            return asking.await;
+        }
+        let synced = async {
+            let room = synced_in(&self.client, &id).await;
+            rt::time::sleep(ANSWER).await;
+            room
+        };
+        tokio::select! {
+            asked = asking => asked,
+            room = synced => Ok(room),
+        }
+    }
+
     /// Joins a room through the servers `via`, or asks to be let in.
     pub(crate) async fn join(
         &self,
@@ -323,7 +358,7 @@ impl Server {
     ) -> Result<()> {
         let target = <&RoomOrAliasId>::try_from(target.trim())
             .map_err(|_| anyhow!("not a room ID or alias: {target}"))?;
-        let room = match self.client.join_room_by_id_or_alias(target, &via).await {
+        let room = match self.ask_to_join(target, &via).await {
             Ok(room) => {
                 forget_not_encrypted(&room).await;
                 drop(entering);
@@ -355,6 +390,21 @@ impl Server {
         forget_not_encrypted(&room).await;
         self.tell(News::Knocked(conversation_of(&room)));
         Ok(())
+    }
+}
+
+/// Waits until the sync says that the user is in a room.
+async fn synced_in(client: &Client, room: &RoomId) -> Room {
+    let mut updates = client.subscribe_to_all_room_updates();
+    loop {
+        if let Some(room) = client.get_room(room)
+            && room.state() == RoomState::Joined
+        {
+            return room;
+        }
+        if let Err(RecvError::Closed) = updates.recv().await {
+            return std::future::pending().await;
+        }
     }
 }
 
