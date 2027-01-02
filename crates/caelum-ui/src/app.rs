@@ -309,6 +309,11 @@ pub struct CaelumApp {
     search_debounce: Option<Task<()>>,
     /// Receives key bindings when nothing inside has focus.
     focus: FocusHandle,
+    /// The composer with the buttons around it, and the bar that marks text.
+    composing: FocusHandle,
+    /// The button of that bar that opens the colours, and the one that leaves
+    /// them: each takes the other's place, and the focus with it.
+    coloring: FocusHandle,
     /// Where focus was before a dialog or a menu opened, to go back to.
     beneath: navigation::Beneath,
     _subscriptions: Vec<Subscription>,

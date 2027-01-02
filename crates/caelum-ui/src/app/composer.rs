@@ -602,6 +602,7 @@ impl CaelumApp {
             .pb(px(16. + handles + keyboard))
             .child(
                 div()
+                    .track_focus(&self.composing)
                     .relative()
                     .flex()
                     .flex_col()

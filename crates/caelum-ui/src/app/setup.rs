@@ -321,6 +321,8 @@ impl CaelumApp {
             zoom: zoom::factor(),
             search_debounce: None,
             focus: cx.focus_handle(),
+            composing: cx.focus_handle(),
+            coloring: cx.focus_handle(),
             beneath: Default::default(),
             _subscriptions: subscriptions,
             _tasks: tasks,

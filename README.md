@@ -108,7 +108,8 @@ Android and the web, written in Rust with [GPUI](https://www.gpui.rs/),
   result to see it in the timeline, which loads back to it.
 - Select text while you write, and a bar over the composer makes it bold,
   italic, struck through, code, a quote, a link, a spoiler or coloured.
-  `Ctrl` or `⌘` with `B`, `I`, `E`, or `Shift` and `X`, do some of it too.
+  `Ctrl` or `⌘` with `B`, `I`, `E`, or `Shift` and `X`, do some of it too, and
+  `Shift` + `Tab` leads to the bar.
 - An emoji picker, by group or searched by name: the smiley after a message's
   quick reactions reacts with any emoji, and the smiley beside the composer
   writes one. It has every emoji up to Emoji 17.0, drawn as Twemoji on every

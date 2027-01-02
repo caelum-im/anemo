@@ -19,7 +19,7 @@ use caelum_core::{
     RoomCommand, RoomEvent, RoomPreview, SettingsField, SettingsForm, SettingsInput, Space,
     SpaceChild, Storage, ThreadCommand, ThreadSummary, TimelineEvent, Visit,
 };
-use gpui::{AppContext as _, Focusable as _, TestAppContext, VisualTestContext};
+use gpui::{AppContext as _, Focusable as _, KeyUpEvent, TestAppContext, VisualTestContext};
 
 #[gpui::test]
 fn system_back_unwinds_one_layer_at_a_time(cx: &mut TestAppContext) {
@@ -9854,6 +9854,69 @@ fn what_is_selected_while_writing_is_marked(cx: &mut TestAppContext) {
     assert_eq!(written(&cx).0, "a {red|good} day");
     cx.simulate_keystrokes("ctrl-z");
     assert_eq!(written(&cx).0, "a {red|**good**} day");
+}
+
+/// The keyboard gets to the bar as the pointer does, and back to writing with
+/// what it chose there.
+#[gpui::test]
+fn the_keyboard_reaches_the_bar_that_marks_text(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, _dir, _id) = chat_fixture(cx);
+    cx.update(|_, cx| bind_keys(cx));
+    let a = ConversationId("!a:example.org".into());
+    chat.update(&mut cx, |chat, cx| chat.open_conversation(a, cx));
+    app.update_in(&mut cx, |app, window, cx| {
+        app.set_composer("a good day".into(), window, cx);
+        app.composer.update(cx, |composer, cx| {
+            composer.focus(window, cx);
+            composer.set_selected_range(2..6, cx);
+        })
+    });
+    draw(&mut cx);
+    let keys = |keys: &'static str, cx: &mut VisualTestContext| {
+        for key in keys.split(' ') {
+            cx.simulate_keystrokes(key);
+            // Which presses a button.
+            let keystroke = gpui::Keystroke::parse(key).unwrap();
+            cx.simulate_event(KeyUpEvent { keystroke });
+            draw(cx);
+        }
+    };
+    let state = |cx: &mut VisualTestContext| {
+        app.update_in(cx, |app, window, cx| {
+            let composer = app.composer.read(cx);
+            let text = composer.value().to_string();
+            let held = text[composer.selected_range()].to_owned();
+            let writing = composer.focus_handle(cx).is_focused(window);
+            (text, held, writing, app.coloring.is_focused(window))
+        })
+    };
+    let said = |text: &str, writing, coloring| (text.into(), "good".into(), writing, coloring);
+    // Past the button that attaches files, which the bar stays for.
+    keys("shift-tab", &mut cx);
+    assert_eq!(state(&mut cx), said("a good day", false, false));
+    assert!(shown(&mut cx, "format-bold").is_some());
+    keys("shift-tab", &mut cx);
+    assert_eq!(state(&mut cx), said("a good day", false, true));
+    keys("enter", &mut cx);
+    assert!(shown(&mut cx, "format-color-red").is_some());
+    assert_eq!(state(&mut cx), said("a good day", false, true));
+    keys("enter", &mut cx);
+    assert!(shown(&mut cx, "format-bold").is_some(), "back again");
+    assert_eq!(state(&mut cx), said("a good day", false, true));
+    keys("enter tab enter", &mut cx);
+    let red = "a {red|good} day";
+    assert_eq!(state(&mut cx), said(red, true, false));
+    // The first of the bar's eight.
+    keys("shift-tab shift-tab shift-tab shift-tab", &mut cx);
+    keys("shift-tab shift-tab shift-tab shift-tab", &mut cx);
+    keys("shift-tab enter", &mut cx);
+    let bold = "a **{red|good}** day";
+    assert_eq!(state(&mut cx), said(bold, true, false));
+    // Elsewhere the keys are not for the text, and the bar is gone.
+    app.update_in(&mut cx, |app, window, cx| window.focus(&app.focus, cx));
+    keys("ctrl-b", &mut cx);
+    assert!(shown(&mut cx, "format-bold").is_none());
+    assert_eq!(state(&mut cx), said(bold, false, false));
 }
 
 /// The accent and the contrast change at once, and stay so.

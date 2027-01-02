@@ -32,12 +32,20 @@ const COLORS: [(&str, u32); 6] = [
 ];
 
 impl CaelumApp {
-    /// What is selected in the composer, while the user writes there.
+    /// What is selected in the composer, while the user writes there or goes
+    /// through the buttons around it with Tab, as this bar is among them.
     fn composer_selection(&self, window: &Window, cx: &gpui::App) -> Option<Range<usize>> {
         let composer = self.composer.read(cx);
         let range = composer.selected_range();
-        let focused = composer.focus_handle(cx).is_focused(window);
-        (focused
+        let beside = || {
+            let other_field = self.writing.along.hides_attached.as_ref();
+            self.composing.contains_focused(window, cx)
+                && !other_field.is_some_and(|d| d.reason.focus_handle(cx).is_focused(window))
+                && self.open.menu.is_none()
+                && self.open.emoji.is_none()
+                && !self.media.recording()
+        };
+        ((composer.focus_handle(cx).is_focused(window) || beside())
             && !composer
                 .text()
                 .slice(range.clone())
@@ -47,17 +55,25 @@ impl CaelumApp {
         .then_some(range)
     }
 
-    /// Marks what is selected in the composer, or takes the mark away.
+    /// Marks what is selected in the composer, or takes the mark away. The
+    /// user writes on there, also when the keyboard was on a button.
     pub(super) fn mark_written(&mut self, mark: Mark, window: &mut Window, cx: &mut Context<Self>) {
         let composer = self.composer.read(cx);
-        if !composer.focus_handle(cx).is_focused(window) {
-            return;
-        }
-        let range = composer.selected_range();
+        let writing = composer.focus_handle(cx).is_focused(window);
+        let range = match writing {
+            true => composer.selected_range(),
+            false => match self.composer_selection(window, cx) {
+                Some(range) => range,
+                None => return,
+            },
+        };
         let change = markup::toggle(&composer.value(), range, mark);
         self.replace_typed(change.range, change.text, window, cx);
         self.composer.update(cx, |composer, cx| {
-            composer.set_selected_range(change.selected, cx)
+            composer.set_selected_range(change.selected, cx);
+            if !writing {
+                composer.focus(window, cx);
+            }
         });
         self.open.coloring = false;
         cx.notify();
@@ -151,21 +167,25 @@ impl CaelumApp {
                             cx.notify();
                         }),
                     )
+                    .map(|button| button.track_focus(&self.coloring))
                     .debug_selector(|| "format-color".into()),
                 ),
             true => bar
-                .child(icon_button_in(
-                    "format-back",
-                    Icon::ArrowLeft,
-                    18.,
-                    palette.foreground,
-                    t("back"),
-                    palette,
-                    cx.listener(|this, _, _, cx| {
-                        this.open.coloring = false;
-                        cx.notify();
-                    }),
-                ))
+                .child(
+                    icon_button_in(
+                        "format-back",
+                        Icon::ArrowLeft,
+                        18.,
+                        palette.foreground,
+                        t("back"),
+                        palette,
+                        cx.listener(|this, _, _, cx| {
+                            this.open.coloring = false;
+                            cx.notify();
+                        }),
+                    )
+                    .map(|button| button.track_focus(&self.coloring)),
+                )
                 .children(COLORS.map(|(name, rgb)| {
                     let mark = Mark::Color(name);
                     let on = has(mark);
