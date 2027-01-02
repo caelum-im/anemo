@@ -106,7 +106,10 @@ def compiles(sdk, headers, body, minimum, folder):
         "-fno-builtin", "-fno-caret-diagnostics", "-target", f"arm64-apple-ios{minimum}",
         "-isysroot", sdk, str(source),
     )  # fmt: skip
-    return [line for line in done.stderr.splitlines() if "error:" in line]
+    errors = [line for line in done.stderr.splitlines() if "error:" in line]
+    if done.returncode != 0 and not errors:
+        sys.exit(f"clang ended with {done.returncode}: {done.stderr}")
+    return errors
 
 
 def main():

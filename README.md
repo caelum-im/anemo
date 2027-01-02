@@ -571,6 +571,8 @@ scripts/build-ios.sh --simulator  # target/ios/simulator/Anemo.app, a debug buil
 scripts/run-ios-simulator.sh shot.png  # starts that one and takes a picture of it
 ```
 
+The two for the simulator need a Mac with Apple silicon.
+
 The `.ipa` is not signed, and iOS installs only what is. A tool that signs apps
 with your Apple ID as it installs them, such as AltStore or Sideloadly, takes it
 as it is. With a free Apple ID, an app has to be signed again every seven days.

@@ -200,6 +200,9 @@ define_class!(
         }
         #[unsafe(method(insertText:))]
         fn insert_text(&self, text: &NSString) {
+            if text.to_string() == "\n" && self.press_return() {
+                return;
+            }
             self.edit(|handler| handler.replace_text_in_range(None, &text.to_string()));
         }
         #[unsafe(method(deleteBackward))]
@@ -533,6 +536,19 @@ impl TextInputView {
             .window
             .with_window(|window| window.with_input_handler(callback))
             .flatten()
+    }
+
+    /// Caelum: the return key as a key press, where it does something other than
+    /// begin a new line, such as sending a form. Whether anything took it.
+    fn press_return(&self) -> bool {
+        let action = self.ivars().configuration.borrow().input_action;
+        if matches!(action, TextInputAction::Unspecified | TextInputAction::Enter) {
+            return false;
+        }
+        self.ivars()
+            .window
+            .with_window(|window| window.press_key("enter"))
+            .unwrap_or(false)
     }
 
     fn edit(&self, callback: impl FnOnce(&mut PlatformInputHandler)) {

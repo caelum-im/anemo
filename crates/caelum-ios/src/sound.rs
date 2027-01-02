@@ -197,7 +197,26 @@ struct CallSound;
 impl sound::Devices for CallSound {
     fn open(&self, io: Arc<Io>) -> Opened {
         now(|uses| uses.call = true);
-        System.open(io)
+        let opened = System.open(io);
+        // For as long as the call has them: its thread may still be opening
+        // them as the user hangs up.
+        let in_use = InUse(opened.open);
+        Opened {
+            open: in_use.0.is_some().then(|| Box::new(in_use) as _),
+            problem: opened.problem,
+        }
+    }
+}
+
+/// The open microphone and speakers of a call.
+struct InUse(Option<Box<dyn sound::Open>>);
+
+impl sound::Open for InUse {}
+
+impl Drop for InUse {
+    fn drop(&mut self) {
+        self.0.take();
+        now(|uses| uses.call = false);
     }
 }
 
@@ -233,7 +252,6 @@ impl CallDevice for IosCalls {
     fn in_call(&self, call: Option<InCall>) {
         if call.is_none() {
             self.loudspeaker.set(false);
-            now(|uses| uses.call = false);
         }
     }
 

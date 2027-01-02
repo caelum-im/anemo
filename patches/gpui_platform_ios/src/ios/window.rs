@@ -14,7 +14,7 @@ use super::text_input::TextInputView;
 use super::{CallbackSlot, IosDisplay, platform::IosPlatformState};
 use gpui::{
     AnyWindowHandle, BackGestureEvent, BackGesturePhase, Bounds, Capslock, Corners, DevicePixels,
-    DispatchEventResult, DisplayId, Edges, GpuSpecs, Modifiers, Pixels, PlatformAtlas,
+    DispatchEventResult, DisplayId, Edges, GpuSpecs, KeyDownEvent, Keystroke, Modifiers, Pixels, PlatformAtlas,
     PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton,
     PromptLevel, RequestFrameOptions, Scene, Size, TextInputConfiguration, TextInputStateChange,
     TouchEvent, TouchId, TouchPhase, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
@@ -540,6 +540,23 @@ impl IosWindowState {
         // samples here would make them appear simultaneous and distort fling velocity.
         let id = touch_id(touch);
         self.handle_touch_sample(touch, id);
+    }
+
+    /// Caelum: presses a key in what has the focus, and returns whether anything
+    /// took it.
+    pub(super) fn press_key(&self, key: &str) -> bool {
+        let event = KeyDownEvent {
+            keystroke: Keystroke {
+                key: key.into(),
+                key_char: None,
+                modifiers: Modifiers::default(),
+            },
+            is_held: false,
+            prefer_character_input: false,
+        };
+        self.input_callback
+            .with(|callback| callback(PlatformInput::KeyDown(event)))
+            .is_some_and(|result| !result.propagate)
     }
 
     fn handle_touch_sample(&self, touch: &UITouch, id: TouchId) {

@@ -37,7 +37,8 @@
     "omit": [
       ".cargo_vcs_info.json",
       "Cargo.toml.orig",
-      "Cargo.lock"
+      "Cargo.lock",
+      "examples"
     ],
     "test": {
       "skip": "they need iOS"

@@ -19,3 +19,12 @@ version before it uses what came later (`available!`):
   mouse for iOS 13.4.
 
 Drop this patch when Caelum no longer runs on iOS 14 and older.
+
+Another patch has the return key submit a form. Upstream gives it to text fields
+as a new line, which those of a single line leave out. Where the field says that
+the key does something else (its `input_action`), it is now a press of Enter
+first (`press_return` in `text_input.rs`).
+
+Drop this patch when upstream presses Enter itself.
+
+The example is left out, as its script expects GPUI's own repository.

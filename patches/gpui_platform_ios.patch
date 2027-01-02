@@ -209,10 +209,53 @@ index a767971..91f0ec1 100644
          }
  
          #[unsafe(method(sceneDidDisconnect:))]
+diff --git a/src/ios/text_input.rs b/src/ios/text_input.rs
+index 5464d6f..03dbd21 100644
+--- a/src/ios/text_input.rs
++++ b/src/ios/text_input.rs
+@@ -200,6 +200,9 @@ define_class!(
+         }
+         #[unsafe(method(insertText:))]
+         fn insert_text(&self, text: &NSString) {
++            if text.to_string() == "\n" && self.press_return() {
++                return;
++            }
+             self.edit(|handler| handler.replace_text_in_range(None, &text.to_string()));
+         }
+         #[unsafe(method(deleteBackward))]
+@@ -535,6 +538,19 @@ impl TextInputView {
+             .flatten()
+     }
+ 
++    /// Caelum: the return key as a key press, where it does something other than
++    /// begin a new line, such as sending a form. Whether anything took it.
++    fn press_return(&self) -> bool {
++        let action = self.ivars().configuration.borrow().input_action;
++        if matches!(action, TextInputAction::Unspecified | TextInputAction::Enter) {
++            return false;
++        }
++        self.ivars()
++            .window
++            .with_window(|window| window.press_key("enter"))
++            .unwrap_or(false)
++    }
++
+     fn edit(&self, callback: impl FnOnce(&mut PlatformInputHandler)) {
+         let previous = self.ivars().native_edit.replace(true);
+         self.with_handler(|handler| {
 diff --git a/src/ios/window.rs b/src/ios/window.rs
-index e9e73aa..84376f1 100644
+index e9e73aa..bb147ef 100644
 --- a/src/ios/window.rs
 +++ b/src/ios/window.rs
+@@ -14,7 +14,7 @@ use super::text_input::TextInputView;
+ use super::{CallbackSlot, IosDisplay, platform::IosPlatformState};
+ use gpui::{
+     AnyWindowHandle, BackGestureEvent, BackGesturePhase, Bounds, Capslock, Corners, DevicePixels,
+-    DispatchEventResult, DisplayId, Edges, GpuSpecs, Modifiers, Pixels, PlatformAtlas,
++    DispatchEventResult, DisplayId, Edges, GpuSpecs, KeyDownEvent, Keystroke, Modifiers, Pixels, PlatformAtlas,
+     PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton,
+     PromptLevel, RequestFrameOptions, Scene, Size, TextInputConfiguration, TextInputStateChange,
+     TouchEvent, TouchId, TouchPhase, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
 @@ -27,7 +27,8 @@ use gpui_platform_apple::{
  use objc2::rc::Retained;
  use objc2::runtime::{AnyClass, AnyObject, ProtocolObject};
@@ -259,3 +302,27 @@ index e9e73aa..84376f1 100644
          scroll_recognizer.setAllowedTouchTypes(&NSArray::new());
          scroll_recognizer.setCancelsTouchesInView(false);
          view.addGestureRecognizer(&scroll_recognizer);
+@@ -531,6 +542,23 @@ impl IosWindowState {
+         self.handle_touch_sample(touch, id);
+     }
+ 
++    /// Caelum: presses a key in what has the focus, and returns whether anything
++    /// took it.
++    pub(super) fn press_key(&self, key: &str) -> bool {
++        let event = KeyDownEvent {
++            keystroke: Keystroke {
++                key: key.into(),
++                key_char: None,
++                modifiers: Modifiers::default(),
++            },
++            is_held: false,
++            prefer_character_input: false,
++        };
++        self.input_callback
++            .with(|callback| callback(PlatformInput::KeyDown(event)))
++            .is_some_and(|result| !result.propagate)
++    }
++
+     fn handle_touch_sample(&self, touch: &UITouch, id: TouchId) {
+         let position = touch_location_in_view(touch, &self.view);
+         self.mouse_position.set(position);

@@ -27,7 +27,7 @@ use objc2_ui_kit::{
     UINavigationControllerDelegate, UIPopoverArrowDirection, UIViewController,
 };
 
-use crate::plain::free_name;
+use crate::plain::copy_beside;
 
 /// The picked files, or an error for the user.
 type Picked = Result<Vec<PathBuf>, String>;
@@ -60,7 +60,7 @@ pub fn save(path: &Path, name: &str) -> Result<String, String> {
     let home = std::env::var_os("HOME").ok_or("this app has no folder")?;
     let folder = Path::new(&home).join("Documents");
     std::fs::create_dir_all(&folder)
-        .and_then(|()| std::fs::copy(path, free_name(&folder, name)))
+        .and_then(|()| copy_beside(path, &folder, name))
         .map_err(|e| e.to_string())?;
     Ok(format!("the {} folder in Files", app().name))
 }
