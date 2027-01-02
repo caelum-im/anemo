@@ -1590,7 +1590,7 @@ impl CaelumApp {
         };
         let forward = linked_in(&message.id).0.to_owned();
         let gif = (!sending && !portrait && chat.is_gif(message)).then(|| message.clone());
-        let saved_gif = gif.is_some() && self.saved_gif(message, cx).is_some();
+        let saved_gif = gif.is_some() && chat.saved_gif(message).is_some();
         let save = message.clone();
         let open = message.clone();
         div()

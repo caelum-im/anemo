@@ -148,8 +148,6 @@ pub(super) enum Then {
     Open(String),
     /// Showing the picture whole or playing the video, in the viewer.
     View(MediaKey),
-    /// Saving it among the user's GIFs, under this name.
-    KeepGif(String),
 }
 
 /// The MIME type of an attachment another app may open: an image, video
@@ -573,7 +571,6 @@ impl CaelumApp {
                 }
                 Then::Open(mime) => self.open_path(&path, &mime, cx),
                 Then::View(key) => self.viewed_saved(&key, &path, cx),
-                Then::KeepGif(name) => self.keep_gif(name, &path, cx),
             }
         }
         true
@@ -613,7 +610,7 @@ impl CaelumApp {
                 cx.notify();
             }
             Then::View(key) => self.viewed_failed(&key, cx),
-            Then::Play(_) | Then::Open(_) | Then::KeepGif(_) => {}
+            Then::Play(_) | Then::Open(_) => {}
         }
     }
 

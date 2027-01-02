@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use anyhow::Context as _;
 use caelum_core::markup::Rich;
 use caelum_core::{
     Attachment, AttachmentKind, CallRecord, Conversation, ConversationKind, Doubt, IdentityTrust,
@@ -16,7 +17,7 @@ use matrix_sdk::encryption::identities::UserIdentity;
 use matrix_sdk::media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings};
 use matrix_sdk::ruma::events::location::AssetType;
 use matrix_sdk::ruma::events::poll::start::PollKind;
-use matrix_sdk::ruma::events::room::message::MessageType;
+use matrix_sdk::ruma::events::room::message::{ImageMessageEventContent, MessageType};
 use matrix_sdk::ruma::events::room::{ImageInfo, MediaSource};
 use matrix_sdk::ruma::events::sticker::StickerEventContent;
 use matrix_sdk::ruma::media::Method;
@@ -1005,6 +1006,31 @@ fn gallery_file(file: &MessageType) -> Option<Attachment> {
     })
 }
 
+/// The server name in the addresses the SDK gives files it has yet to upload.
+const NOT_UPLOADED: &str = "send-queue.localhost";
+
+/// What the file of an image is found by, to send it again: the content of a
+/// message with it, without a caption. In encrypted rooms that has the key.
+fn image_link(image: &ImageMessageEventContent) -> Option<String> {
+    let uri = match &image.source {
+        MediaSource::Plain(uri) => uri,
+        MediaSource::Encrypted(file) => &file.url,
+    };
+    let (server, _) = uri.parts().ok()?;
+    if server.as_str() == NOT_UPLOADED {
+        return None;
+    }
+    let name = image.filename().to_owned();
+    let mut copy = ImageMessageEventContent::new(name, image.source.clone());
+    copy.info = image.info.clone();
+    serde_json::to_string(&copy).ok()
+}
+
+/// The image that [`image_link`] gave `link` for.
+pub fn linked_image(link: &str) -> anyhow::Result<ImageMessageEventContent> {
+    serde_json::from_str(link).context("not a link to a picture on a Matrix server")
+}
+
 /// The kind and text of a message, and its attachment. A media message's
 /// text is its caption: empty when the body is only the file name.
 pub fn message_type(msgtype: &MessageType) -> (MessageKind, String, Option<Attachment>) {
@@ -1044,6 +1070,7 @@ pub fn message_type(msgtype: &MessageType) -> (MessageKind, String, Option<Attac
             );
             if let Some(attachment) = &mut image.2 {
                 attachment.blurhash = info.and_then(|i| i.blurhash.clone());
+                attachment.link = image_link(i);
             }
             image
         }
@@ -1394,6 +1421,40 @@ mod tests {
         assert!(
             matches!(avatar_request("mxc://example.org/avatar").unwrap().format, MediaFormat::Thumbnail(settings) if settings.animated)
         );
+    }
+
+    #[test]
+    fn an_image_is_found_again_by_its_link() {
+        let image = |url: &str| {
+            let mut image = ImageMessageEventContent::plain("look at it".into(), url.into());
+            image.filename = Some("cat.gif".into());
+            image.info = Some(Box::new(ImageInfo::new()));
+            image
+        };
+        let sent = image("mxc://example.org/cat");
+        let again = linked_image(&image_link(&sent).unwrap()).unwrap();
+        assert_eq!((again.filename(), again.caption()), ("cat.gif", None));
+        assert!(matches!(again.source, MediaSource::Plain(url) if url == "mxc://example.org/cat"));
+        // An encrypted one comes with its key.
+        let file = serde_json::from_value(serde_json::json!({
+            "url": "mxc://example.org/cat",
+            "key": {
+                "kty": "oct", "key_ops": ["encrypt", "decrypt"], "alg": "A256CTR",
+                "k": "GRAgOUnbbkcd-UWoX5kTiIXJII81qwpSCnxLd5X6pxU", "ext": true,
+            },
+            "iv": "kZeoJfx4ehoAAAAAAAAAAA",
+            "hashes": { "sha256": "WDOJYFegjAHNlaJmOhEPpE/3reYeD1pRvPVcta4Tgbg" },
+            "v": "v2",
+        }));
+        let source = MediaSource::Encrypted(Box::new(file.unwrap()));
+        let secret = ImageMessageEventContent::new("cat.gif".into(), source);
+        let again = linked_image(&image_link(&secret).unwrap()).unwrap();
+        assert_eq!(
+            serde_json::to_value(again).unwrap(),
+            serde_json::to_value(secret).unwrap()
+        );
+        assert_eq!(image_link(&image("mxc://send-queue.localhost/1")), None);
+        assert!(linked_image("https://example.org/cat.gif").is_err());
     }
 
     #[test]

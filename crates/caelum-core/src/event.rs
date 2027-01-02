@@ -431,8 +431,8 @@ pub enum MediaEvent {
         path: std::path::PathBuf,
         error: String,
     },
-    /// The content of a picture `FetchAvatar`, `FetchImage` or
-    /// `FetchPicture` asked for, by its key.
+    /// The content of a picture `FetchAvatar`, `FetchImage`, `FetchPicture`
+    /// or `FetchGif` asked for, by its key.
     Avatar {
         key: String,
         result: Result<std::sync::Arc<Vec<u8>>, String>,

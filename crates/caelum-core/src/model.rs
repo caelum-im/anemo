@@ -1682,6 +1682,11 @@ pub struct Attachment {
     /// Its own text, as one of several files of a message (Matrix). That of a
     /// file on its own is the message's.
     pub caption: Option<crate::markup::Rich>,
+    /// What the backend finds the file of an image by on the server, to send
+    /// it again without uploading it; `None` until it is there. It may hold
+    /// the key to an encrypted file.
+    #[serde(skip)]
+    pub link: Option<String>,
 }
 
 impl Attachment {

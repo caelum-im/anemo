@@ -305,6 +305,16 @@ pub enum MessageCommand {
         /// As for `SendText`.
         thread: Option<String>,
     },
+    /// Send a picture that is on the server already, by the
+    /// [`link`](crate::Attachment::link) of the attachment it was, without
+    /// uploading it again.
+    SendGif {
+        conversation: ConversationId,
+        link: String,
+        reply_to: Option<String>,
+        /// As for `SendText`.
+        thread: Option<String>,
+    },
     /// Add the user's reaction `key` to a message, or remove it if present.
     ToggleReaction {
         conversation: ConversationId,
@@ -464,6 +474,10 @@ pub enum MediaCommand {
     /// Load a picture among a message's text by its key, larger than those;
     /// answered by `Avatar`.
     FetchPicture(String),
+    /// Load a saved GIF whole, by the [`link`](crate::Attachment::link) of
+    /// the attachment it was or by its web address, which the homeserver
+    /// then learns; answered by `Avatar`.
+    FetchGif(String),
     /// What a link in a message of the conversation points at, answered
     /// by `LinkPreview`. Without `asked`, the backend answers `AskFirst`
     /// where fetching it would tell someone not trusted about the user. With

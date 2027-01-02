@@ -389,7 +389,7 @@ impl CaelumApp {
             let files = std::iter::once(message.clone()).chain(message.further_files());
             let gifs = files.chain(linked.clone());
             for gif in gifs.filter(|file| self.chat.read(cx).is_gif(file)) {
-                let (glyph, label) = match self.saved_gif(&gif, cx) {
+                let (glyph, label) = match self.chat.read(cx).saved_gif(&gif) {
                     Some(_) => (Icon::StarOff, t("menu-remove-gif")),
                     None => (Icon::Star, t("menu-save-gif")),
                 };
