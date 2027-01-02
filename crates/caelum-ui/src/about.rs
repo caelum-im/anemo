@@ -14,6 +14,7 @@ use gpui::{
 };
 use serde::Deserialize;
 
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::layout::{Edge as _, target_size};
 use crate::motion::HoverFadeExt as _;
@@ -153,10 +154,10 @@ impl AboutPanel {
 
     fn title(&self) -> SharedString {
         match self.page {
-            Page::About => format!("About {}", app_name()).into(),
-            Page::License => "License".into(),
-            Page::Exception => "App store exception".into(),
-            Page::Components => "Third-party licenses".into(),
+            Page::About => tr!("about", app = app_name()).into(),
+            Page::License => t("about-license").into(),
+            Page::Exception => t("about-app-store-exception").into(),
+            Page::Components => t("about-third-party-licenses").into(),
             Page::Component(ix) => self
                 .component(ix)
                 .map_or_else(SharedString::default, |(_, c)| c.name.clone().into()),
@@ -203,22 +204,17 @@ impl AboutPanel {
             .text_color(palette.foreground)
             .child(selectable_in_order(
                 "about-version",
-                format!("Version {VERSION}"),
+                tr!("about-version", version = VERSION),
                 0,
             ))
             .child(selectable_in_order(
                 "about-license",
-                format!(
-                    "{} is free software: you can use, study, share and change it under the GNU \
-                     Affero General Public License, version 3 or later. An additional permission \
-                     allows distributing it through app stores. It comes without any warranty.",
-                    app_name()
-                ),
+                tr!("about-free-software-use-study", app = app_name()),
                 1,
             ))
             .child(div().flex().child(button(
                 "about-source",
-                "Get the source code",
+                t("about-get-source-code"),
                 ButtonKind::Outline,
                 palette,
                 cx.listener(|this, _, _, cx| this.hooks.open_url(SOURCE, cx)),
@@ -228,10 +224,10 @@ impl AboutPanel {
                     .flex()
                     .flex_col()
                     .fill_past_edges()
-                    .child(self.link("about-agpl", "License", Page::License, palette, cx))
+                    .child(self.link("about-agpl", t("about-license"), Page::License, palette, cx))
                     .child(self.link(
                         "about-exception",
-                        "App store exception",
+                        t("about-app-store-exception"),
                         Page::Exception,
                         palette,
                         cx,
@@ -239,7 +235,7 @@ impl AboutPanel {
                     .when(caelum_core::licenses().is_some(), |d| {
                         d.child(self.link(
                             "about-components",
-                            "Third-party licenses",
+                            t("about-third-party-licenses"),
                             Page::Components,
                             palette,
                             cx,
@@ -256,7 +252,7 @@ impl AboutPanel {
                 .pb_5()
                 .t_small()
                 .text_color(palette.muted_foreground)
-                .child("The licenses could not be read.")
+                .child(t("about-licenses-could-not-read"))
                 .into_any_element();
         };
         let (foreground, muted, hover) = (
@@ -331,13 +327,15 @@ impl AboutPanel {
     ) -> Option<gpui::Div> {
         let (_, component) = self.component(ix)?;
         let page = component.page.clone();
-        let mut facts = component.license.clone();
+        let mut facts = Vec::new();
         if !component.version.is_empty() {
-            facts = format!("Version {} · {facts}", component.version);
+            facts.push(tr!("about-version", version = component.version.as_str()));
         }
+        facts.push(component.license.clone());
         if component.changed {
-            facts.push_str(" · changed by Caelum");
+            facts.push(t("about-changed").to_owned());
         }
+        let facts = facts.join(" · ");
         Some(
             div()
                 .flex()
@@ -356,7 +354,7 @@ impl AboutPanel {
                 )
                 .child(button(
                     "about-page",
-                    "Source",
+                    t("about-source"),
                     ButtonKind::Outline,
                     palette,
                     cx.listener(move |this, _, _, cx| this.hooks.open_url(&page, cx)),
@@ -453,7 +451,7 @@ impl Render for AboutPanel {
                                     icon_button(
                                         "about-back",
                                         Icon::ArrowLeft,
-                                        "Back",
+                                        t("back"),
                                         &palette,
                                         cx.listener(|this, _, _, cx| this.back(cx)),
                                     )
@@ -473,7 +471,7 @@ impl Render for AboutPanel {
                                 icon_button(
                                     "about-close",
                                     Icon::X,
-                                    "Close",
+                                    t("close"),
                                     &palette,
                                     cx.listener(|this, _, _, cx| this.close(cx)),
                                 )

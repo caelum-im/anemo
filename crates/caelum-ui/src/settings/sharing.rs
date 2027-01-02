@@ -11,12 +11,10 @@ use gpui_base::input::InputState;
 
 use super::privacy::Addresses;
 use super::{Page, SettingsPanel};
+use crate::i18n::{t, tr};
 use crate::state::Account;
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{ButtonKind, button, radio_list, switch_row};
-
-/// Nobody was chosen yet, as it is at first.
-const NOBODY: &str = "Nobody sees it for now: your server shows it only to those you choose.";
 
 fn leave(address: String) -> AccountCommand {
     AccountCommand::SharePresence {
@@ -76,17 +74,17 @@ impl SettingsPanel {
         cx: &Context<Self>,
     ) -> gpui::Div {
         let text = match sharing.nobody() {
-            true => NOBODY,
-            false => "Your server shows it only to those you choose.",
+            true => t("sharing-nobody"),
+            false => t("sharing-server-shows-choose"),
         };
         let choose = button(
             "settings-who-sees",
-            "Choose who sees it",
+            t("sharing-choose-sees"),
             ButtonKind::Outline,
             palette,
             cx.listener(|this, _, _, cx| {
                 this.show(Some(Page::Privacy), cx);
-                this.first = Some("part-who-sees");
+                this.first = Some(t("part-who-sees"));
             }),
         )
         .debug_selector(|| "settings-who-sees".into());
@@ -113,13 +111,13 @@ impl SettingsPanel {
     ) -> gpui::Div {
         let on = sharing.own_server;
         let server = match account.user_id.split_once(':') {
-            Some((_, server)) => format!("People on {server}"),
-            None => "People on your server".to_owned(),
+            Some((_, server)) => tr!("sharing-people", server = server),
+            None => t("sharing-people-server").to_owned(),
         };
         let own_server = switch_row(
             "share-own-server",
             server,
-            "Everyone there who is in a room or a chat with you",
+            t("sharing-everyone-room-chat"),
             on,
             palette,
         )
@@ -133,22 +131,19 @@ impl SettingsPanel {
         }));
         let shown = Addresses {
             id: "shown-to",
-            label: "Show it to a person",
-            add: "Show",
-            undo: "Remove",
-            note: Some("Once you are in a room or a chat with them."),
+            label: t("sharing-show-person"),
+            add: t("show"),
+            undo: t("remove"),
+            note: Some(t("sharing-once-room-chat")),
             input: &self.shown_to,
             entries: &sharing.shown,
         };
         let hidden = Addresses {
             id: "hidden-from",
-            label: "Hide it from a person or a server",
-            add: "Hide",
-            undo: "Remove",
-            note: Some(
-                "A person never sees it then. Hiding it from a server covers its people in the \
-                 rooms above, but not those you add by name.",
-            ),
+            label: t("sharing-hide-person-server"),
+            add: t("hide"),
+            undo: t("remove"),
+            note: Some(t("sharing-person-never-sees-hiding")),
             input: &self.hidden_from,
             entries: &sharing.hidden,
         };
@@ -162,7 +157,7 @@ impl SettingsPanel {
                         .debug_selector(|| "shares-with-nobody".into())
                         .t_small()
                         .text_color(palette.muted_foreground)
-                        .child(NOBODY),
+                        .child(t("sharing-nobody")),
                 )
             })
             .child(radio_list().child(own_server))
@@ -213,7 +208,7 @@ impl SettingsPanel {
                 )
                 .child(button(
                     gpui::ElementId::Name(format!("shared-room-remove-{}", room.0).into()),
-                    "Remove",
+                    t("remove"),
                     ButtonKind::Outline,
                     palette,
                     cx.listener(move |this, _, _, cx| {
@@ -235,14 +230,14 @@ impl SettingsPanel {
                     .t_meta()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(palette.muted_foreground)
-                    .child("Members of rooms"),
+                    .child(t("sharing-members-rooms")),
             )
             .children(rows)
             .child(
                 div()
                     .t_meta()
                     .text_color(palette.muted_foreground)
-                    .child("Add a room from its info, if the room lets its members share it."),
+                    .child(t("sharing-add-room-info-room")),
             )
     }
 }

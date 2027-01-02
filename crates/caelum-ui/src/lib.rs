@@ -15,6 +15,7 @@ mod dialog;
 mod drafts;
 mod emoji_fonts;
 mod errors;
+mod hints;
 pub mod i18n;
 mod icons;
 mod images;
@@ -25,6 +26,7 @@ mod layout;
 mod login;
 pub mod magnifier;
 mod main_window;
+mod markup;
 mod mention;
 pub mod missing_fonts;
 mod motion;
@@ -35,6 +37,7 @@ mod security;
 pub mod select_handles;
 mod settings;
 mod shortcode;
+mod skeleton;
 mod state;
 mod theme;
 mod times;
@@ -42,6 +45,7 @@ mod widgets;
 mod words;
 pub mod zoom;
 
+use crate::i18n::t;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -152,7 +156,7 @@ impl Notifier for GpuiNotifier {
             body: notification.body().into(),
             // Toasts through GPUI take no text: Reply opens the chat.
             actions: if notification.call {
-                [(DECLINE_ACTION, "Decline"), (ANSWER_ACTION, "Answer")]
+                [(DECLINE_ACTION, t("decline")), (ANSWER_ACTION, t("answer"))]
                     .map(|(id, label)| gpui::SystemNotificationAction {
                         id: id.into(),
                         label: label.into(),
@@ -162,11 +166,11 @@ impl Notifier for GpuiNotifier {
                 vec![
                     gpui::SystemNotificationAction {
                         id: MARK_READ_ACTION.into(),
-                        label: "Mark as read".into(),
+                        label: t("row-mark-read").into(),
                     },
                     gpui::SystemNotificationAction {
                         id: REPLY_ACTION.into(),
-                        label: "Reply".into(),
+                        label: t("reply").into(),
                     },
                 ]
             } else {

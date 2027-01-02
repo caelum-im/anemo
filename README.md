@@ -17,27 +17,38 @@ Android and the web, written in Rust with [GPUI](https://www.gpui.rs/),
 
 - A Discord-style layout: a rail of spaces, a sidebar of conversations in
   sections (requests, favourites, direct messages, rooms), the timeline, and
-  on wide windows the members of the open group chat beside it. **Info** and
-  **Members** are the two tabs of that panel.
+  on wide windows the members of the open group chat beside it. That panel has
+  three tabs: **Info**, **Members**, where you can look for one by name, and
+  **Media**, the pictures, videos and files sent there. Drag the edge of the
+  list or of the panel to make it wider or narrower; a double click on the
+  edge sets it back.
 - The pencil over the list has every way to start a conversation. A right
   click on a conversation in the list, or a long press, opens its menu: what
   of it notifies you, leaving it, marking it unread and filing it, without
   opening it.
 - Folders for conversations, made from the pencil. Drag a conversation into
-  one, or choose **Move to** in its menu. A folder's menu sets what of
-  everything in it notifies you, renames it and deletes it. **Close chat**
-  hides a conversation until a new message comes or you search for it and open
-  it; a muted one waits for you to open it. Folders and closed conversations
-  are kept on this device, and go in backups.
+  one, choose **Move to** in its menu, or pick one in its info. A folder's
+  menu sets what of everything in it notifies you, renames it and deletes it.
+  Your server learns which folder you put a conversation in, so it goes in the
+  same one on your other devices; an empty folder, the order of the folders
+  and what notifies you of one stay on this device. Folders from before Anemo
+  did so stay on this device until you move something or rename them.
+- **Close chat** hides a conversation until a new message comes or you search
+  for it and open it; a muted one waits for you to open it. **Undo** brings it
+  back right away. Closed conversations are kept on this device, and go in
+  backups with the folders.
 - Several accounts at once, with one conversation list per account. The
   account panel at the foot of the sidebar opens the account menu: switch or
   add accounts, and say whether you are there.
-- **Settings**, behind the gear beside it, in pages: for the account, your
-  profile, notifications, privacy and security, and the account itself; for
-  the app on this device, light or dark, the size of everything, roomy or
-  compact messages on desktop, a list of conversations by name or with their
-  pictures and last messages, a clock of 24 or 12 hours, and a color to tell
-  your accounts apart by.
+- **Settings**, behind the gear beside it, in pages, with a field over them
+  that finds a setting by its name. For the account: your profile,
+  notifications, privacy and security, sessions, and the account itself. For
+  this device: **Appearance**, with the language, light or dark, high
+  contrast, the accent color, the size of everything, roomy or compact
+  messages on desktop, a list of conversations by name or with their pictures
+  and last messages, a clock of 24 or 12 hours, and a color to tell your
+  accounts apart by; **Data and backup**; and **App lock**. What you switch or
+  choose counts at once; what you type, once you save it.
 - Pictures of people, rooms and your own account where they have one, and
   initials where they do not, for people on a tint of their own. Each run of
   messages from one sender starts with their picture and name; the time of the
@@ -52,8 +63,9 @@ Android and the web, written in Rust with [GPUI](https://www.gpui.rs/),
 - Text you write and do not send stays with its conversation, or thread, as a
   draft, also across restarts. Until the app closes, so do the files attached
   to it, the message it replies to and whom it mentions.
-- A message that was not sent says so, and **Try again** beside it sends it once
-  more, encrypted if its conversation is.
+- A message on its way has a clock beside it. One that was not sent says so,
+  and **Try again** beside it sends it once more, encrypted if its
+  conversation is.
 - While an account is offline, its conversations say so, and why.
 - The pointer on a reaction shows who sent it, and **Who reacted** in the
   message's menu lists everyone who did.
@@ -64,15 +76,18 @@ Android and the web, written in Rust with [GPUI](https://www.gpui.rs/),
   happens on the device, except in the browser version, which cannot. The first
   time, it downloads what a language needs, 15 to 40 MB: the models of
   [Firefox Translations](https://github.com/mozilla/translations).
-- The list of conversations, the conversations, the message menus and the
-  names in the settings come in 36 languages: **Settings → This app →
-  Language**. The rest is in English for now. The texts are in
+- The interface comes in 36 languages: **Settings → Appearance → Language**.
+  Notifications, the tray menu, the connection's state, most messages about
+  errors and the words that stand for a file in the list of conversations are
+  in English for now. The texts are in
   [`crates/caelum-ui/locales`](crates/caelum-ui/locales/README.md), where
-  corrections are welcome: a language model wrote the translations.
-- **Settings → This app → Backup** saves the accounts, settings and drafts to a
-  file under a passphrase, and restores them, there or on the sign-in page.
-  Encryption keys and sessions are not in it, as two devices with the same ones
-  break encryption: where it is restored becomes a new device of yours.
+  corrections are welcome: a language model wrote the translations, and no
+  speaker of these languages has read them yet.
+- **Settings → Data and backup → Backup** saves the accounts, settings and
+  drafts to a file under a passphrase, and restores them, there or on the
+  sign-in page. Encryption keys and sessions are not in it, as two devices with
+  the same ones break encryption: where it is restored becomes a new device of
+  yours.
 - **Settings → App lock** keeps others out of the app on a device that is
   unlocked. When the app starts, and when you come back after its window was out
   of focus or closed for more than 15 seconds, it asks for Windows Hello on
@@ -87,8 +102,14 @@ Android and the web, written in Rust with [GPUI](https://www.gpui.rs/),
 - For screen readers, each message is one item with its sender, its time and
   its text, and links in it can be followed. New ones are read out as they
   come. `Tab` stays inside an open dialog.
-- Search the open conversation from the magnifier in its header, and tap a
+- Search the open conversation from the magnifier in its header. To search all
+  of them at once, type in the search over the list and choose **Search
+  messages for …**, or press `Ctrl` + `Shift` + `F` (`⌘` on a Mac). Tap a
   result to see it in the timeline, which loads back to it.
+- Select text while you write, and a bar over the composer makes it bold,
+  italic, struck through, code, a quote, a link, a spoiler or coloured.
+  `Ctrl` or `⌘` with `B`, `I`, `E`, or `Shift` and `X`, do some of it too, and
+  `Shift` + `Tab` leads to the bar.
 - An emoji picker, by group or searched by name: the smiley after a message's
   quick reactions reacts with any emoji, and the smiley beside the composer
   writes one. It has every emoji up to Emoji 17.0, drawn as Twemoji on every
@@ -174,7 +195,7 @@ Android and the web, written in Rust with [GPUI](https://www.gpui.rs/),
   Secret Service on Linux, Keychain on macOS and Credential Manager on
   Windows. On Android they are encrypted with a key held in the Android
   Keystore. In the browser they are kept in the site's storage, as other web
-  clients keep theirs. Set a passphrase in **Settings → This app** to encrypt
+  clients keep theirs. Set a passphrase in **Settings → App lock** to encrypt
   them there: the app then asks for it each time it opens (see Known
   limitations).
 - Animated GIF, WebP, PNG (APNG) and AVIF pictures play inline while the
@@ -268,12 +289,12 @@ behaviour updates it in the same commit.
   and bridges apart where the room names them (MSC4171), and invites someone
   where your power level allows. You can say why you invite someone, would like
   to join or leave.
-- Markdown sending.
+- Markdown sending, typed or from the bar over what you select.
 - Mention people in a group chat by typing @ and picking them from its
   members; their clients notify them (`m.mentions`). `@room` mentions
   everyone, where your power level allows.
 - Coloured text: write `{red|like this}`, `{on gold|like this}` or
-  `{#0a7|like this}`.
+  `{#0a7|like this}`, or pick a colour for what you select.
 - Parts that unfold: write what shows first behind `+++`, what is inside on the
   lines after that, and a line with only `+++`.
 - **Send later**, from the attach button, has your homeserver send what you
@@ -332,9 +353,9 @@ behaviour updates it in the same commit.
   the pencil beside one changes it, its picture and whether it is for emoji,
   stickers or both; the globe beside a pack offers it in all your rooms.
 - Search, on the device, of about the last three months of your rooms and
-  whatever else it has loaded, encrypted rooms included, and with **Search
-  older messages** back to the start of the room. A setting loads the whole
-  history of all rooms in the background instead.
+  whatever else it has loaded, encrypted rooms included: in one room, and there
+  with **Search older messages** back to its start, or in all of them at once.
+  A setting loads the whole history of all rooms in the background instead.
 - Link previews come from your homeserver; in encrypted rooms only once you
   tap them, as the server learns the link, or with the message, if its sender
   added one (MSC4095). **Add a preview** over the text you write does that.
@@ -361,15 +382,16 @@ behaviour updates it in the same commit.
   private read receipts, your sessions (rename them, sign one out, or
   all at once), the people you ignore, the email addresses and phone numbers
   linked to the account, changing your password, and closing the account.
-- Organize rooms: favourites, which have a section of their own, low priority
-  and your own groups, with chips over the list to show only some, and **Mark
-  as unread**. The server forgets the rooms you leave.
+- Organize rooms: favourites, which have a section of their own, low
+  priority, and **Mark as unread**, with chips over the list to show only what
+  is unread or low priority. The server forgets the rooms you leave.
 - See who is online, and their status: in direct chats, and for someone in a
   room once you tap them in its list of members, where your server tells. If
   it tells of every change, the list itself shows who is there. Where your
   server shows your own availability only to those you choose, choose them in
   **Settings**, or in the info of a chat or a room.
-- Pinned messages, over the timeline and in a room's info.
+- Pinned messages, in a bar over the timeline, where a click goes to one and
+  then to the one pinned before it, and in a room's info.
 - What your server has to say for now, say that it is full, over the list of
   conversations.
 - **Browse public rooms**, under the pencil over the list, on your server or
@@ -783,6 +805,8 @@ CAELUM_TEST_PRESENCE_HOMESERVER=http://localhost:8048 cargo test -p caelum-matri
 cargo test -p caelum-video -- --ignored graphics_card
 # Take screenshots into target/screenshots (renders offscreen with demo data; needs Vulkan):
 cargo run -p caelum-ui --features demo --example screenshots -- target/screenshots
+# Only some of them, in German:
+SHOTS=phone-chat,settings LANGUAGE_CODE=de cargo run -p caelum-ui --features demo --example screenshots -- target/screenshots
 ```
 
 `git config core.hooksPath scripts/hooks` has Git check the formatting and run

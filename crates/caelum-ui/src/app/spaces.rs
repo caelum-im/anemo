@@ -16,9 +16,10 @@ use gpui_base::input::InputState;
 
 use super::add::AddBox;
 use super::info::render_topic;
-use super::page::{RoomsPage, member_count};
-use super::rooms::{field_row, typed_reason};
+use super::page::{RoomsPage, member_count, rooms_failed};
+use super::rooms::{field_row, save_row, typed_reason};
 use super::{CaelumApp, choice_chip};
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::layout::{Edge as _, chip_row, row_gap};
 use crate::motion::HoverFadeExt as _;
@@ -65,7 +66,7 @@ impl CaelumApp {
                 let joined = room.joined;
                 let members = member_count(room.members).to_string();
                 let members = match room.suggested {
-                    true => format!("Suggested · {members}"),
+                    true => format!("{} · {members}", t("space-suggested")),
                     false => members,
                 };
                 div()
@@ -137,12 +138,12 @@ impl CaelumApp {
                             .flex_none()
                             .t_meta()
                             .text_color(palette.muted_foreground)
-                            .child("Joined")
+                            .child(t("joined"))
                             .into_any_element()
                     } else {
                         button(
                             gpui::ElementId::Name(format!("join-{}", room.id).into()),
-                            "Join",
+                            t("join"),
                             ButtonKind::Secondary,
                             palette,
                             cx.listener({
@@ -164,7 +165,7 @@ impl CaelumApp {
                                 Icon::X,
                                 14.,
                                 palette.muted_foreground,
-                                "Take it out of the space",
+                                t("space-take-out-space"),
                                 palette,
                                 cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
@@ -181,7 +182,7 @@ impl CaelumApp {
         let settings = icon_button(
             "space-settings",
             Icon::Settings,
-            "Space settings",
+            t("space-settings"),
             palette,
             cx.listener(|this, _, window, cx| {
                 this.start_space_edit(SpaceEdit::Settings, window, cx)
@@ -198,9 +199,9 @@ impl CaelumApp {
                 space.map(|space| self.render_space_top(space, listing, palette, window, cx)),
             ),
             rows,
-            loading: listing.loading,
-            error: listing.error.clone(),
-            nothing: "This space lists no rooms.".into(),
+            loading: listing.loading.then(|| t("loading")),
+            error: listing.error.as_deref().map(rooms_failed),
+            nothing: t("space-lists-no-rooms").into(),
             more: listing.more,
         }
     }
@@ -245,9 +246,9 @@ impl CaelumApp {
                 16.,
                 palette.foreground,
                 if suggested {
-                    "Stop suggesting it"
+                    t("space-stop-suggesting")
                 } else {
-                    "Suggest it to members"
+                    t("space-suggest-members")
                 },
                 palette,
                 cx.listener(move |this, _, _, cx| {
@@ -256,8 +257,13 @@ impl CaelumApp {
                         .update(cx, |chat, cx| chat.suggest_space_room(&id, !suggested, cx));
                 }),
             ))
-            .child(step(Icon::ChevronUp, "Move up", true, ix > 0))
-            .child(step(Icon::ChevronDown, "Move down", false, ix < last))
+            .child(step(Icon::ChevronUp, t("row-move-up"), true, ix > 0))
+            .child(step(
+                Icon::ChevronDown,
+                t("row-move-down"),
+                false,
+                ix < last,
+            ))
             .into_any_element()
     }
 
@@ -289,14 +295,19 @@ impl CaelumApp {
         let edits = [
             (
                 SpaceEdit::Invite,
-                "Invite",
+                t("invite"),
                 Icon::UserPlus,
                 space.can_invite,
             ),
-            (SpaceEdit::Rooms, "Add rooms", Icon::Plus, space.can_edit),
+            (
+                SpaceEdit::Rooms,
+                t("space-add-rooms"),
+                Icon::Plus,
+                space.can_edit,
+            ),
             (
                 SpaceEdit::Order,
-                "Arrange",
+                t("space-arrange"),
                 Icon::ListOrdered,
                 space.can_edit && !listing.rooms.is_empty(),
             ),
@@ -324,7 +335,7 @@ impl CaelumApp {
             .chain(space.can_edit.then(|| {
                 choice_chip(
                     "space-new-subspace".into(),
-                    "New subspace",
+                    t("new-subspace"),
                     Some(icon(Icon::Layers, 14., palette.foreground)),
                     false,
                     palette,
@@ -337,7 +348,7 @@ impl CaelumApp {
                 let link = ChatLink::to_room(&space.id, space.alias.as_deref(), &space.via);
                 choice_chip(
                     "space-link".into(),
-                    "Copy link",
+                    t("copy-link"),
                     Some(icon(Icon::Link, 14., palette.foreground)),
                     false,
                     palette,
@@ -354,9 +365,7 @@ impl CaelumApp {
         };
         let form = listing.edit.map(|edit| match edit {
             SpaceEdit::Rooms => self.render_outside_rooms(palette, cx),
-            SpaceEdit::Order => {
-                hint("Everyone in the space sees this order. The star suggests a room to them.")
-            }
+            SpaceEdit::Order => hint(t("space-everyone-space-sees-order")),
             SpaceEdit::Invite => {
                 let input = &self.rooms.space_invite;
                 div()
@@ -365,9 +374,9 @@ impl CaelumApp {
                     .gap_3()
                     .child(field_row(
                         "space-invite",
-                        "User ID",
+                        t("space-user-id"),
                         input,
-                        "Invite",
+                        t("invite"),
                         palette,
                         window,
                         cx,
@@ -408,12 +417,12 @@ impl CaelumApp {
         window: &Window,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let field = |id, label, input, action, change| {
-            field_row(
+        let field = |id, label, input, saved, change| {
+            save_row(
                 id,
                 label,
                 input,
-                action,
+                saved,
                 palette,
                 window,
                 cx,
@@ -425,15 +434,22 @@ impl CaelumApp {
             .then(|| self.render_space_picture(space, palette, cx));
         let name = space.can_rename.then(|| {
             let input = &self.rooms.space_name;
-            field("space-name", "Name", input, "Rename", SpaceChange::Name)
+            field(
+                "space-name",
+                t("name"),
+                input,
+                &space.name,
+                SpaceChange::Name,
+            )
         });
         let topic = space.can_set_topic.then(|| {
             let input = &self.rooms.space_topic;
-            field("space-topic", "Topic", input, "Set", SpaceChange::Topic)
+            let saved = space.topic.as_deref().unwrap_or_default();
+            field("space-topic", t("topic"), input, saved, SpaceChange::Topic)
         });
         let leave = button(
             "space-leave",
-            "Leave this space…",
+            t("space-leave-space"),
             ButtonKind::Danger,
             palette,
             cx.listener(|this, _, window, cx| this.start_space_edit(SpaceEdit::Leave, window, cx)),
@@ -464,7 +480,7 @@ impl CaelumApp {
                 div()
                     .t_small()
                     .text_color(palette.foreground)
-                    .child(format!("Leave {}? You stay in its rooms.", space.name)),
+                    .child(tr!("space-leave-stay-rooms", name = space.name.as_str())),
             )
             .child(self.render_leave_reason(palette, window, cx))
             .child(
@@ -473,7 +489,7 @@ impl CaelumApp {
                     .gap_2()
                     .child(button(
                         "space-leave-cancel",
-                        "Cancel",
+                        t("cancel"),
                         ButtonKind::Outline,
                         palette,
                         cx.listener(|this, _, window, cx| {
@@ -482,7 +498,7 @@ impl CaelumApp {
                     ))
                     .child(button(
                         "space-leave-confirm",
-                        "Leave",
+                        t("leave"),
                         ButtonKind::Danger,
                         palette,
                         cx.listener(|this, _, _, cx| {
@@ -521,9 +537,9 @@ impl CaelumApp {
             .child(button(
                 "space-picture",
                 if has {
-                    "Change picture"
+                    t("change-picture")
                 } else {
-                    "Choose a picture"
+                    t("choose-picture")
                 },
                 ButtonKind::Secondary,
                 palette,
@@ -535,7 +551,7 @@ impl CaelumApp {
             .when(has, |d| {
                 d.child(button(
                     "space-picture-remove",
-                    "Remove",
+                    t("remove"),
                     ButtonKind::Secondary,
                     palette,
                     cx.listener(move |this, _, _, cx| {
@@ -559,7 +575,7 @@ impl CaelumApp {
             return div()
                 .t_small()
                 .text_color(palette.muted_foreground)
-                .child("It lists all your rooms.")
+                .child(t("space-lists-rooms"))
                 .into_any_element();
         }
         let rows = outside.into_iter().map(|(id, name)| {
@@ -579,7 +595,7 @@ impl CaelumApp {
                 .child(
                     button(
                         gpui::ElementId::Name(format!("space-add-{id}").into()),
-                        "Add",
+                        t("add"),
                         ButtonKind::Secondary,
                         palette,
                         cx.listener(move |this, _, _, cx| this.list_in_space(id.clone(), true, cx)),

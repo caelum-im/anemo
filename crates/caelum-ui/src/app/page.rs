@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
-//! Pages that list rooms to open or join, a space's or a server's, in the
-//! place of a conversation: beside the list on wide windows, a screen of
+//! Pages that list rooms to open or join, a space's or a server's, or the
+//! messages found in all of them, in the place of a conversation: beside the list on wide windows, a screen of
 //! their own on phones.
 
 use gpui::prelude::FluentBuilder as _;
@@ -12,6 +12,7 @@ use gpui::{
 };
 
 use super::CaelumApp;
+use crate::i18n::{t, tr};
 use crate::icons::Icon;
 use crate::layout::{button_inset, header};
 use crate::motion::HoverFade;
@@ -23,15 +24,17 @@ use crate::zoom::px;
 /// stay near each other.
 const WIDTH: f32 = 960.;
 
-/// What a page of rooms shows, and where loading them is at.
+/// What a page of rooms or messages shows, and where loading them is at.
 pub(super) struct RoomsPage {
     pub title: String,
     /// Buttons at the end of the header.
     pub actions: Vec<HoverFade<gpui_base::Button>>,
-    /// What stands over the rooms.
+    /// What stands over them.
     pub top: gpui::Div,
     pub rows: Vec<AnyElement>,
-    pub loading: bool,
+    /// What to say while they load.
+    pub loading: Option<&'static str>,
+    /// What to say of why they did not.
     pub error: Option<String>,
     /// What to say when there are none.
     pub nothing: String,
@@ -40,7 +43,7 @@ pub(super) struct RoomsPage {
 }
 
 impl CaelumApp {
-    /// The page of rooms that is open, if one is.
+    /// The page that is open, if one is.
     pub(super) fn render_page(
         &self,
         palette: &Palette,
@@ -50,10 +53,14 @@ impl CaelumApp {
     ) -> Option<AnyElement> {
         let chat = self.chat.read(cx);
         let account = chat.active()?;
-        let page = match (&chat.pages.space_rooms, &chat.pages.directory) {
-            (Some(listing), _) => self.space_page(account, listing, palette, window, cx),
-            (None, Some(directory)) => self.directory_page(account, directory, palette, window, cx),
-            (None, None) => return None,
+        let pages = &chat.pages;
+        let page = if let Some(listing) = &pages.space_rooms {
+            self.space_page(account, listing, palette, window, cx)
+        } else if let Some(directory) = &pages.directory {
+            self.directory_page(account, directory, palette, window, cx)
+        } else {
+            let search = pages.messages.as_ref()?;
+            self.search_all_page(account, search, palette, window, cx)
         };
         Some(self.render_rooms_page(page, palette, narrow, cx))
     }
@@ -67,7 +74,7 @@ impl CaelumApp {
     ) -> AnyElement {
         let muted = palette.muted_foreground;
         let line = |text: String, color| div().p_4().t_small().text_color(color).child(text);
-        let none = page.rows.is_empty() && !page.loading && page.error.is_none();
+        let none = page.rows.is_empty() && page.loading.is_none() && page.error.is_none();
         let head = header()
             .gap_1()
             .pr(button_inset())
@@ -80,7 +87,7 @@ impl CaelumApp {
                 d.child(icon_button(
                     "page-back",
                     Icon::ArrowLeft,
-                    "Back to the conversations",
+                    t("back-to-conversations"),
                     palette,
                     cx.listener(|this, _, _, cx| this.close_page(cx)),
                 ))
@@ -98,7 +105,7 @@ impl CaelumApp {
                 d.child(icon_button(
                     "page-close",
                     Icon::X,
-                    "Close",
+                    t("close"),
                     palette,
                     cx.listener(|this, _, _, cx| this.close_page(cx)),
                 ))
@@ -109,18 +116,13 @@ impl CaelumApp {
             .mx_auto()
             .child(page.top)
             .children(page.rows)
-            .when(page.loading, |d| d.child(line("Loading…".into(), muted)))
-            .when_some(page.error, |d, error| {
-                d.child(line(
-                    format!("Couldn’t load the list: {error}"),
-                    palette.destructive,
-                ))
-            })
+            .children(page.loading.map(|text| line(text.into(), muted)))
+            .children(page.error.map(|text| line(text, palette.destructive)))
             .when(none, |d| d.child(line(page.nothing, muted)))
-            .when(page.more && !page.loading, |d| {
+            .when(page.more && page.loading.is_none(), |d| {
                 d.child(div().px_4().py_3().child(button(
                     "page-more",
-                    "Load more",
+                    t("load-more"),
                     ButtonKind::Secondary,
                     palette,
                     cx.listener(|this, _, _, cx| {
@@ -149,10 +151,12 @@ impl CaelumApp {
     }
 }
 
+/// What a page says when its rooms do not load.
+pub(super) fn rooms_failed(error: &str) -> String {
+    tr!("page-failed", error = error)
+}
+
 /// How many are in a room.
 pub(super) fn member_count(members: u64) -> SharedString {
-    match members {
-        1 => "1 member".into(),
-        n => format!("{n} members").into(),
-    }
+    tr!("members", count = members).into()
 }

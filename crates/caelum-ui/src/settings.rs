@@ -7,6 +7,7 @@
 mod account;
 mod backup;
 mod device;
+mod find;
 mod keys;
 mod listed;
 mod lock;
@@ -20,12 +21,13 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crate::app::choice_chip;
+use crate::hints::hint;
 use crate::i18n::t;
 use crate::layout::chip_row;
 use crate::zoom::px;
 use caelum_core::{
-    AccountId, BackendCommand, DeviceTrust, InviteFilter, LinkedAddress, ListedPerson, Presence,
-    ResetAuth, Standing,
+    AccountCommand, AccountId, BackendCommand, DeviceTrust, InviteFilter, LinkedAddress,
+    ListedPerson, Presence, ResetAuth, Standing,
 };
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _,
@@ -38,11 +40,11 @@ use crate::icons::{Icon, icon};
 use crate::pages::{Entry, Group, Inner, Pages, section};
 use crate::state::{Account, ChatState};
 use crate::theme::{Palette, Type as _};
-use crate::widgets::{ButtonKind, KeepInView, button, text_field};
+use crate::widgets::{ButtonKind, KeepInView, button, radio_list, switch_row, text_field};
 
 pub(crate) use backup::pick_backup;
 use keys::KeyTransfer;
-pub(crate) use notifications::PERSON_LEVELS;
+pub(crate) use notifications::person_levels;
 pub use profile::{presence_chip, presence_choices};
 pub(crate) use sessions::last_seen;
 
@@ -54,12 +56,16 @@ pub enum Page {
     Privacy,
     Sessions,
     Account,
-    /// The app on this device, whichever the account.
-    App,
+    /// How the app looks on this device, whichever the account.
+    Appearance,
     /// Its language, which that page leads to.
     Language,
+    /// What it keeps on this device.
+    Data,
     /// Locking it.
     Lock,
+    /// What it is, which has a dialog of its own.
+    About,
 }
 
 /// What the settings lead to outside them.
@@ -146,9 +152,11 @@ pub struct SettingsPanel {
     new_list: Entity<InputState>,
     /// Those on a list whom the user asked to ban, to confirm.
     banning: Vec<ListedPerson>,
-    /// The part of the page that the user came for, by the key of its title:
-    /// it comes first.
+    /// The part of the page that the user came for, by its title: it comes
+    /// first.
     first: Option<&'static str>,
+    /// What the user looks for among the settings.
+    find: Entity<InputState>,
     /// An email address or phone number to link to the account, the code
     /// sent to it, and the password that confirms it.
     address: Entity<InputState>,
@@ -196,9 +204,10 @@ impl SettingsPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Your name"));
-        let status =
-            cx.new(|cx| InputState::new(window, cx).placeholder("In a meeting, on holiday…"));
+        let name = cx.new(|cx| InputState::new(window, cx));
+        hint(&name, || t("settings-name"), window, cx);
+        let status = cx.new(|cx| InputState::new(window, cx));
+        hint(&status, || t("settings-meeting-holiday"), window, cx);
         let device_name = cx.new(|cx| InputState::new(window, cx));
         let password = cx.new(|cx| InputState::new(window, cx).masked(true));
         let current_password = cx.new(|cx| InputState::new(window, cx).masked(true));
@@ -208,10 +217,10 @@ impl SettingsPanel {
         let key_passphrase = cx.new(|cx| InputState::new(window, cx).masked(true));
         let backup_passphrase = cx.new(|cx| InputState::new(window, cx).masked(true));
         let key_repeat = cx.new(|cx| InputState::new(window, cx).masked(true));
-        let recovery_key = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("EsTx xxxx xxxx … or your passphrase")
-        });
-        let keyword = cx.new(|cx| InputState::new(window, cx).placeholder("A word or a name"));
+        let recovery_key = cx.new(|cx| InputState::new(window, cx));
+        hint(&recovery_key, || t("recovery-key-example"), window, cx);
+        let keyword = cx.new(|cx| InputState::new(window, cx));
+        hint(&keyword, || t("settings-word-name"), window, cx);
         let person = cx.new(|cx| InputState::new(window, cx).placeholder("@friend:example.org"));
         let refused = cx.new(|cx| InputState::new(window, cx).placeholder("@someone:example.org"));
         let allowed = cx.new(|cx| InputState::new(window, cx).placeholder("@friend:example.org"));
@@ -220,15 +229,18 @@ impl SettingsPanel {
             cx.new(|cx| InputState::new(window, cx).placeholder("@someone:example.org"));
         let policy_list = cx.new(|cx| InputState::new(window, cx).placeholder("#list:example.org"));
         let pronouns = cx.new(|cx| InputState::new(window, cx).placeholder("they/them"));
-        let biography = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .auto_grow(2, 8)
-                .placeholder("Anything you would like others to know")
-        });
+        let biography = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8));
+        hint(
+            &biography,
+            || t("settings-anything-like-others-know"),
+            window,
+            cx,
+        );
         hooks.bind_input(&biography, crate::ime::Field::Prose, window, cx);
-        let new_list = cx.new(|cx| InputState::new(window, cx).placeholder("Spammers"));
-        let address =
-            cx.new(|cx| InputState::new(window, cx).placeholder("you@example.org or +44 …"));
+        let new_list = cx.new(|cx| InputState::new(window, cx));
+        hint(&new_list, || t("settings-spammers"), window, cx);
+        let address = cx.new(|cx| InputState::new(window, cx));
+        hint(&address, || t("settings-example-org"), window, cx);
         let address_code = cx.new(|cx| InputState::new(window, cx));
         let address_password = cx.new(|cx| InputState::new(window, cx).masked(true));
         for input in [
@@ -265,12 +277,21 @@ impl SettingsPanel {
             input
         });
         let app_lock = lock::LockForm::new(&hooks, window, cx);
+        let find = cx.new(|cx| InputState::new(window, cx));
+        hint(&find, || t("settings-find"), window, cx);
+        hooks.bind_input(&find, crate::ime::Field::Prose, window, cx);
         let transfer = |this: &mut Self, event: &InputEvent, cx: &mut Context<Self>| {
             if let InputEvent::PressEnter { .. } = event {
                 this.transfer_keys(cx);
             }
         };
         let mut subscriptions = vec![
+            cx.observe(&find, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&find, window, |this, _, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    this.show_first_found(window, cx);
+                }
+            }),
             cx.subscribe(&key_passphrase, move |this, _, event, cx| {
                 if matches!(this.keys, Some(KeyTransfer::Import(_))) {
                     transfer(this, event, cx);
@@ -490,6 +511,7 @@ impl SettingsPanel {
             new_list,
             banning: Vec::new(),
             first: None,
+            find,
             address,
             address_code,
             address_password,
@@ -551,6 +573,7 @@ impl SettingsPanel {
             &self.address_code,
             &self.address_password,
             &self.recovery_key,
+            &self.find,
         ];
         for input in fields.into_iter().chain(&self.lock) {
             input.update(cx, |input, cx| input.set_value("", window, cx));
@@ -590,7 +613,7 @@ impl SettingsPanel {
     pub fn open_lists(&mut self, account: &AccountId, window: &mut Window, cx: &mut Context<Self>) {
         self.open(account, window, cx);
         self.show(Some(Page::Privacy), cx);
-        self.first = Some("part-lists");
+        self.first = Some(t("part-lists"));
     }
 
     /// Shows the page called `label` at once.
@@ -608,27 +631,35 @@ impl SettingsPanel {
         self.show(Some(page), cx);
     }
 
-    /// One step back: out of a rename, sign-out or closing the account, from
-    /// the languages to the page that leads to them, on a phone from a page to the list of them, else closed.
-    pub fn back(&mut self, narrow: bool, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.deleting)
+    /// Out of a rename, or what was asked before something is done for good.
+    /// False if there was nothing of that.
+    fn cancel(&mut self, cx: &mut Context<Self>) -> bool {
+        let asked = std::mem::take(&mut self.deleting)
             || std::mem::take(&mut self.ending_all)
             || self.keys.take().is_some()
             || std::mem::take(&mut self.keeping_messages)
             || self.removing_address.take().is_some()
-            || !std::mem::take(&mut self.banning).is_empty()
-        {
-        } else if self.renaming.take().is_some() || self.signing_out.take().is_some() {
-            if let Some(id) = &self.open {
-                let id = id.clone();
-                self.chat
-                    .update(cx, |chat, cx| chat.cancel_sign_out(&id, cx));
-            }
+            || !std::mem::take(&mut self.banning).is_empty();
+        let session =
+            !asked && (self.renaming.take().is_some() || self.signing_out.take().is_some());
+        if let Some(id) = self.open.clone().filter(|_| session) {
+            self.chat
+                .update(cx, |chat, cx| chat.cancel_sign_out(&id, cx));
+        }
+        cx.notify();
+        asked || session
+    }
+
+    /// One step back: out of what the user was asked, from the languages to
+    /// the page that leads to them, on a phone from a page to the list of
+    /// them, out of a search, else closed.
+    pub fn back(&mut self, narrow: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cancel(cx) {
         } else if self.page == Some(Page::Language) {
-            self.show(Some(Page::App), cx);
+            self.show(Some(Page::Appearance), cx);
         } else if narrow && self.page.is_some() {
             self.show(None, cx);
-        } else {
+        } else if !self.end_find(narrow, window, cx) {
             self.open = None;
         }
         cx.notify();
@@ -688,8 +719,10 @@ impl SettingsPanel {
             Group {
                 label: Some(t("page-device").into()),
                 entries: vec![
-                    entry(Page::App, t("page-app"), Icon::SlidersHorizontal),
+                    entry(Page::Appearance, t("page-appearance"), Icon::Palette),
+                    entry(Page::Data, t("page-data"), Icon::Database),
                     entry(Page::Lock, t("page-lock"), Icon::LockKeyhole),
+                    entry(Page::About, t("part-about"), Icon::Info),
                 ],
             },
         ]
@@ -718,17 +751,16 @@ impl SettingsPanel {
                     sections.push((t("part-notifies"), content));
                 }
                 if let Some(on) = account.pause_mobile {
-                    let switch = crate::widgets::switch_row(
+                    let content = self.render_switch(
                         "pause-mobile",
                         t("pause-mobile"),
                         t("pause-mobile-about"),
                         on,
                         palette,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.send(caelum_core::AccountCommand::SetPauseMobile(!on), cx);
-                    }));
-                    sections.push((t("part-mobile"), crate::widgets::radio_list().child(switch)));
+                        cx,
+                        |this, on, cx| this.send(AccountCommand::SetPauseMobile(on), cx),
+                    );
+                    sections.push((t("part-mobile"), content));
                 }
                 let closed = t("part-closed");
                 if let Some(running) = &self.hooks.running {
@@ -791,10 +823,6 @@ impl SettingsPanel {
                     }
                     sections.push((t("part-lists"), content));
                 }
-                let first = self.first.map(t);
-                if let Some(ix) = sections.iter().position(|(title, _)| Some(*title) == first) {
-                    sections[..=ix].rotate_right(1);
-                }
             }
             Page::Sessions => {
                 sections.push((
@@ -832,10 +860,11 @@ impl SettingsPanel {
                     self.render_close_account(account, palette, window, cx),
                 ));
             }
-            Page::App => {
+            Page::Appearance => {
                 // First, for those who cannot read the rest.
                 sections.push((t("part-language"), self.render_language(palette, cx)));
                 sections.push((t("part-theme"), self.render_theme(palette, cx)));
+                sections.push((t("part-accent"), self.render_accent(cx)));
                 sections.push((t("part-size"), self.render_size(palette, cx)));
                 // Phones have no room for the roomy ones.
                 if !narrow {
@@ -845,13 +874,11 @@ impl SettingsPanel {
                 sections.push((t("part-clock"), self.render_clock(palette, cx)));
                 sections.push((t("part-emojis"), self.render_emojis(palette, cx)));
                 sections.push((t("part-avatar"), self.render_color(account, palette, cx)));
+            }
+            Page::Data => {
                 let content = self.render_search_depth(account, palette, cx);
                 sections.push((t("part-search"), content));
-                if self.hooks.passphrase_changed.is_some() {
-                    sections.push((t("part-passphrase"), self.render_lock(palette, window, cx)));
-                }
                 sections.push((t("part-backup"), self.render_backup(palette, window, cx)));
-                sections.push((t("part-about"), self.render_about(palette, cx)));
             }
             Page::Language => {
                 sections.push(("", self.render_languages(palette, cx)));
@@ -859,13 +886,59 @@ impl SettingsPanel {
             Page::Lock => {
                 let content = self.render_app_lock(palette, window, cx);
                 sections.push((t("page-lock"), content));
+                if self.hooks.passphrase_changed.is_some() {
+                    sections.push((t("part-passphrase"), self.render_lock(palette, window, cx)));
+                }
                 if let Some(hooks) = &self.hooks.screenshots {
                     let content = self.render_screenshots(hooks, palette, cx);
                     sections.push((t("part-screenshots"), content));
                 }
             }
+            Page::About => {}
+        }
+        let first = sections
+            .iter()
+            .position(|(title, _)| Some(*title) == self.first);
+        if let Some(ix) = first {
+            sections[..=ix].rotate_right(1);
         }
         sections
+    }
+
+    /// Something to turn on or off, and what that does.
+    #[allow(clippy::too_many_arguments)]
+    fn render_switch(
+        &self,
+        id: &'static str,
+        label: impl Into<gpui::SharedString>,
+        meaning: impl Into<gpui::SharedString>,
+        on: bool,
+        palette: &Palette,
+        cx: &Context<Self>,
+        set: impl Fn(&mut Self, bool, &mut Context<Self>) + 'static,
+    ) -> gpui::Div {
+        let set =
+            move |this: &mut Self, on, _: &mut Window, cx: &mut Context<Self>| set(this, on, cx);
+        self.render_switch_in(id, label, meaning, on, palette, cx, set)
+    }
+
+    /// The same for what takes the window to turn on.
+    #[allow(clippy::too_many_arguments)]
+    fn render_switch_in(
+        &self,
+        id: &'static str,
+        label: impl Into<gpui::SharedString>,
+        meaning: impl Into<gpui::SharedString>,
+        on: bool,
+        palette: &Palette,
+        cx: &Context<Self>,
+        set: impl Fn(&mut Self, bool, &mut Window, &mut Context<Self>) + 'static,
+    ) -> gpui::Div {
+        let row = switch_row(id, label, meaning, on, palette);
+        radio_list().child(row.on_click(cx.listener(move |this, _, window, cx| {
+            set(this, !on, window, cx);
+            cx.notify();
+        })))
     }
 
     /// A choice of one among a few that need no explanation.
@@ -926,12 +999,16 @@ impl Render for SettingsPanel {
             inner: vec![Inner {
                 page: Page::Language,
                 label: t("part-language"),
-                of: Page::App,
+                of: Page::Appearance,
             }],
             chosen: self.page,
+            find: Some(self.render_find(account, chat, narrow, &palette, window, cx)),
             narrow,
             pick: Rc::new(move |page, _, cx| {
-                pick.update(cx, |this, cx| this.show(page, cx));
+                pick.update(cx, |this, cx| match page {
+                    Some(Page::About) => cx.emit(SettingsEvent::About),
+                    page => this.show(page, cx),
+                });
             }),
             close: Rc::new(move |_, cx| {
                 this.update(cx, |this, cx| {
@@ -1001,4 +1078,24 @@ fn field_with_button(
             )
             .min_w(px(crate::widgets::FIELD_ACTION_WIDTH)),
         )
+}
+
+/// A field for something that is `saved` as it is: **Save** can be pressed
+/// once it says something else.
+#[allow(clippy::too_many_arguments)]
+fn save_field(
+    id: &'static str,
+    label: &'static str,
+    input: &Entity<InputState>,
+    saved: &str,
+    palette: &Palette,
+    window: &Window,
+    cx: &Context<SettingsPanel>,
+    save: impl Fn(&mut SettingsPanel, &mut Context<SettingsPanel>) + 'static,
+) -> gpui::Div {
+    let submit = cx.listener(move |this, _, _, cx| {
+        save(this, cx);
+        cx.notify();
+    });
+    crate::widgets::save_field(id, label, input, saved, palette, window, cx, submit)
 }

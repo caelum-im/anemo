@@ -44,7 +44,6 @@ impl Protocol {
                 forwards_stickers: true,
                 favourites: true,
                 organize: true,
-                groups_rooms: true,
                 room_settings: true,
                 room_reports: true,
                 display_name: true,
@@ -106,9 +105,6 @@ pub struct Capabilities {
     pub favourites: bool,
     /// Conversations can be low priority or marked unread.
     pub organize: bool,
-    /// The user's own groups can hold any conversation, rather than only
-    /// contacts.
-    pub groups_rooms: bool,
     /// Rooms have access, history, address and version settings.
     pub room_settings: bool,
     /// Rooms can be reported, not only people.
@@ -203,7 +199,6 @@ impl Capabilities {
         forwards_stickers: false,
         favourites: false,
         organize: false,
-        groups_rooms: false,
         room_settings: false,
         room_reports: false,
         display_name: false,
@@ -361,7 +356,8 @@ pub struct Conversation {
     /// The user marked it low priority (Matrix `m.lowpriority` tag):
     /// listed last.
     pub low_priority: bool,
-    /// The user's own groups it is in (Matrix `u.*` tags), by name.
+    /// The user's own groups the server has it in (Matrix `u.*` tags), by
+    /// name: the folders their devices put it in.
     pub tags: Vec<String>,
     /// The user marked it unread to come back to it, whatever its unread
     /// count says (Matrix `m.marked_unread`).
@@ -414,6 +410,25 @@ pub enum NotifyLevel {
     Mentions,
     /// Nothing.
     Off,
+}
+
+/// How far a search of the messages on this device went.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SearchReach {
+    /// Through what this device happened to load.
+    #[default]
+    Loaded,
+    /// Through that, while the last months are being loaded.
+    Filling,
+    /// Through about the last three months, or less in very busy rooms.
+    Months,
+    /// Through the whole conversation.
+    Whole,
+    /// Through about this many of the newest messages of the conversation.
+    Newest(usize),
+    /// Through all conversations, but for the oldest messages of very long
+    /// ones.
+    Everything,
 }
 
 /// Whose invitations the user takes (Matrix).
@@ -924,17 +939,6 @@ impl Member {
     pub fn is_everyone(&self) -> bool {
         self.id == EVERYONE
     }
-
-    /// What their power level makes them, as people call it.
-    pub fn role(&self) -> Option<&'static str> {
-        match self.power {
-            OWNER_POWER => Some("Owner"),
-            p if p >= 100 => Some("Admin"),
-            p if p >= 50 => Some("Moderator"),
-            p if p > 0 => Some("Custom role"),
-            _ => None,
-        }
-    }
 }
 
 /// What people write to mention everyone in a group chat.
@@ -1048,12 +1052,10 @@ impl Conversation {
 }
 
 /// A way the user groups a conversation (Matrix room tags).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ConversationTag {
     Favourite,
     LowPriority,
-    /// One of the user's own groups, by name.
-    User(String),
 }
 
 /// Whether `text` holds every word of `query`, ignoring case: how message

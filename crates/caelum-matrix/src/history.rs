@@ -11,13 +11,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use caelum_core::saved;
+use caelum_core::{SearchReach, saved};
 use matrix_sdk::Client;
 use matrix_sdk::ruma::{OwnedRoomId, RoomId};
 use tokio::sync::{Notify, watch};
 
 use crate::error::SdkResult as _;
-use crate::search::Reach;
 
 /// How many events to ask the server for at a time.
 const PAGE: u16 = 100;
@@ -66,19 +65,27 @@ impl Loaded {
         self.whole.contains(room) || self.long.contains(room)
     }
 
-    /// What a search of `room` says about how far it went, where that is
-    /// more than the last months.
-    pub(crate) fn note(&self, room: &RoomId) -> Option<String> {
+    /// How far a search of `room` goes, where that is more than the last
+    /// months.
+    pub(crate) fn reach(&self, room: &RoomId) -> Option<SearchReach> {
         if self.whole.contains(room) {
-            Some("Searched all messages of this chat.".to_owned())
+            Some(SearchReach::Whole)
         } else if self.long.contains(room) {
-            Some(format!(
-                "Searched about the newest {},000 messages of this chat.",
-                MOST / 1000
-            ))
+            Some(SearchReach::Newest(MOST))
         } else {
             None
         }
+    }
+
+    /// How far a search of all of `rooms` goes, where that is more than the
+    /// last months.
+    pub(crate) fn reach_of_all(&self, rooms: &[matrix_sdk::Room]) -> Option<SearchReach> {
+        self.all(rooms.iter().map(|room| room.room_id()))
+            .then_some(SearchReach::Everything)
+    }
+
+    fn all<'a>(&self, rooms: impl IntoIterator<Item = &'a RoomId>) -> bool {
+        rooms.into_iter().all(|room| self.has(room))
     }
 }
 
@@ -104,12 +111,12 @@ pub(crate) fn before(file: &Path) -> Loaded {
 pub(crate) async fn load(
     client: Client,
     file: PathBuf,
-    mut reach: watch::Receiver<Reach>,
+    mut reach: watch::Receiver<SearchReach>,
     open: watch::Receiver<HashSet<OwnedRoomId>>,
     loaded: watch::Sender<Loaded>,
     check: Arc<Notify>,
 ) {
-    if reach.wait_for(|r| *r == Reach::Months).await.is_err() {
+    if reach.wait_for(|r| *r == SearchReach::Months).await.is_err() {
         return;
     }
     loop {
@@ -201,9 +208,11 @@ mod tests {
         let read = Loaded::read(&file, 2000);
         assert_eq!(read, loaded);
         assert!(read.has(&id(whole)) && read.has(&id(long)));
-        assert!(read.note(&id(whole)).unwrap().contains("all messages"));
-        assert!(read.note(&id(long)).unwrap().contains("100,000"));
-        assert_eq!(read.note(&id("!c:example.org")), None);
+        assert_eq!(read.reach(&id(whole)), Some(SearchReach::Whole));
+        assert_eq!(read.reach(&id(long)), Some(SearchReach::Newest(100_000)));
+        assert_eq!(read.reach(&id("!c:example.org")), None);
+        assert!(read.all([&*id(whole), &*id(long)]));
+        assert!(!read.all([&*id(whole), &*id("!c:example.org")]));
         assert_eq!(Loaded::read(&file, 1000 + LONG_AWAY_MS), Loaded::default());
     }
 }

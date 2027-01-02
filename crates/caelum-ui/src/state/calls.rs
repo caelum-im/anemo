@@ -18,6 +18,7 @@ use gpui::{Context, Task};
 use web_time::Instant;
 
 use super::ChatState;
+use crate::i18n::{t, tr};
 use crate::{CallDevice, InCall};
 
 /// The calls of all accounts.
@@ -456,7 +457,7 @@ impl ChatState {
             let _ = this.update(cx, |chat, cx| {
                 let expected = chat.calls.expected.take();
                 if expected.is_some_and(|(_, answer, _)| answer == Answer::Take) {
-                    chat.set_notice("The call is over.".into(), cx);
+                    chat.set_notice(t("call-over").into(), cx);
                 }
             });
         });
@@ -857,11 +858,11 @@ impl ChatState {
         let name = &call.name;
         match reason {
             CallEnd::HungUp | CallEnd::Missed => {}
-            CallEnd::Declined => self.set_notice(format!("{name} declined the call."), cx),
-            CallEnd::Busy => self.set_notice(format!("{name} is in another call."), cx),
-            CallEnd::NoAnswer => self.set_notice(format!("{name} did not answer."), cx),
+            CallEnd::Declined => self.set_notice(tr!("call-declined-call", name = name), cx),
+            CallEnd::Busy => self.set_notice(tr!("call-another-call", name = name), cx),
+            CallEnd::NoAnswer => self.set_notice(tr!("call-not-answer", name = name), cx),
             CallEnd::Elsewhere => {
-                self.set_notice("The call goes on on another device.".into(), cx);
+                self.set_notice(t("call-goes-another-device").into(), cx);
             }
             CallEnd::Failed(why) => self.error = Some(why),
         }

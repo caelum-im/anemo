@@ -5,6 +5,7 @@
 //! and its menu.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use caelum_core::{
     Attachment, AttachmentKind, CallOutcome, CallRecord, ConversationKind, DeviceTrust, Doubt,
@@ -18,7 +19,7 @@ use gpui::{
     StyledImage as _, Window, div,
 };
 
-use super::messages::UnreadSight;
+use super::messages::{HISTORY_ROW, UnreadSight};
 use super::{CaelumApp, action_chip, day, format_day, format_time, media, message_order};
 use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
@@ -87,7 +88,7 @@ impl CaelumApp {
     }
 
     /// Shows a file its sender hides, until the conversation closes.
-    fn uncover(&mut self, message: &Message, cx: &mut Context<Self>) {
+    pub(super) fn uncover(&mut self, message: &Message, cx: &mut Context<Self>) {
         self.chat.update(cx, |chat, _| chat.uncover(message));
         self.changed_height(&message.id);
         cx.notify();
@@ -115,10 +116,18 @@ impl CaelumApp {
         let marker = self.messages.starts_unread(message);
         let place = Place::of(message, previous, marker);
         let (gutter, gap) = self.message_columns();
+        let older = ix == 0 && self.messages.more_above;
+        let loading = older
+            && self
+                .chat
+                .read(cx)
+                .active_timeline()
+                .is_some_and(|t| t.loading_older);
         let row = div()
             .flex()
             .flex_col()
             .w_full()
+            .when(older, |d| d.child(history_row(loading, &palette)))
             .pt(px(if place.first && !place.new_day && !marker {
                 if self.compact { 8. } else { 16. }
             } else {
@@ -182,9 +191,9 @@ impl CaelumApp {
         /// selected rather than clicked.
         const SELECTS: f32 = 4.;
         let goes = reply.id.is_some();
-        let whose = match reply.sender_name.as_str() {
-            "" => "the message this answers".to_owned(),
-            name => format!("the message by {name} that this answers"),
+        let leads = match reply.sender_name.as_str() {
+            "" => t("reply-go").to_owned(),
+            name => tr!("reply-go-to", name = name),
         };
         let line = reply_line(reply, message_order(ix), palette);
         if !goes {
@@ -193,7 +202,7 @@ impl CaelumApp {
         let message = message.clone();
         let id = format!("reply-to-{}", message.id);
         Button::new(gpui::ElementId::Name(id.into()))
-            .accessibility_label(format!("Go to {whose}"))
+            .accessibility_label(leads)
             .min_w_0()
             .justify_start()
             .rounded(px(4.))
@@ -316,7 +325,8 @@ impl CaelumApp {
                 )
                 .child(on_long_press(move |at, _, cx| {
                     app.update(cx, |this, cx| {
-                        this.open_message_menu(message_id.clone(), at, cx)
+                        this.open_message_menu(message_id.clone(), at, cx);
+                        this.menus.held = true;
                     })
                     .ok();
                 }))
@@ -613,7 +623,7 @@ impl CaelumApp {
                 t("message-locked-help")
             };
             let toggle = Button::new(gpui::ElementId::Name(format!("decrypt-help-{id}").into()))
-                .accessibility_label(format!("Couldn’t decrypt this message. {label}"))
+                .accessibility_label(tr!("message-couldnt-decrypt-message", label = label))
                 .flex()
                 .items_center()
                 .gap_2()
@@ -768,7 +778,7 @@ impl CaelumApp {
                                 format!("failed-{}", message.id).into(),
                             ))
                             .text_color(palette.destructive)
-                            .child(t("message-not-sent"))
+                            .child(t("not-sent"))
                             .when_some(reason, with_tooltip),
                     )
                 })
@@ -804,6 +814,13 @@ impl CaelumApp {
                 .h(px(20.))
                 .pl_2()
         };
+        if message.own && message.state == MessageState::Sending && message.attachment.is_none() {
+            return Some(
+                slot()
+                    .child(sending_mark(&message.id, palette))
+                    .into_any_element(),
+            );
+        }
         let readers = &message.read_by;
         if readers.is_empty() {
             return None;
@@ -1182,9 +1199,9 @@ impl CaelumApp {
                         _ if message.state == MessageState::Sending => {
                             Some(self.chat.read(cx).uploading(&message.id))
                         }
-                        Some((received, total)) => Some(format!(
-                            "Loading image… {}",
-                            media::progress(received, total)
+                        Some((received, total)) => Some(tr!(
+                            "message-loading-image",
+                            done = media::progress(received, total)
                         )),
                         // The blurred picture says as much.
                         None => blurred.is_none().then(|| t("image-loading").to_owned()),
@@ -1389,7 +1406,7 @@ impl CaelumApp {
             .flat_map(|pack| &pack.images)
             .find(|image| image.key == reaction.key)
             .map_or_else(
-                || "Custom emoji".to_owned(),
+                || t("custom-emoji").to_owned(),
                 |image| format!(":{}:", image.shortcode),
             );
         let shows = reaction.own || !chat.hides_emoji_of(message);
@@ -1734,15 +1751,11 @@ impl Place {
 /// Why an encrypted message may not be from whom it says, to the user.
 pub(super) fn doubt_text(doubt: Doubt, own: bool) -> &'static str {
     match (doubt, own) {
-        (Doubt::UnverifiedDevice, false) => {
-            "Sent from a device its owner has not verified, so it may be someone else’s"
-        }
-        (Doubt::UnverifiedDevice, true) => "Sent from a session of yours that is not verified",
-        (Doubt::UnknownDevice, _) => "Sent from a device that is not known, or was removed",
-        (Doubt::NewIdentity, _) => {
-            "The identity of its sender changed since you verified them, so it may be someone else"
-        }
-        (Doubt::OtherSender, _) => "Encrypted by a device that is not its sender’s",
+        (Doubt::UnverifiedDevice, false) => t("message-sent-device-owner-not"),
+        (Doubt::UnverifiedDevice, true) => t("message-sent-session-not-verified"),
+        (Doubt::UnknownDevice, _) => t("message-sent-device-not-known"),
+        (Doubt::NewIdentity, _) => t("message-identity-sender-changed-since"),
+        (Doubt::OtherSender, _) => t("message-encrypted-device-not-senders"),
     }
 }
 
@@ -1864,6 +1877,48 @@ fn reply_line(reply: ReplyPreview, order: u64, palette: &Palette) -> gpui::Div {
                 .truncate()
                 .text_color(palette.faint),
         )
+}
+
+/// A clock at the end of a message that is on its way. Most arrive so soon
+/// that it would only flicker, so it comes in late.
+fn sending_mark(id: &str, palette: &Palette) -> AnyElement {
+    use gpui::AnimationExt as _;
+    /// How long the message takes before it shows, and until it is clear.
+    const AFTER: Duration = Duration::from_millis(400);
+    const SHOWN: Duration = Duration::from_millis(600);
+    let wait = AFTER.as_secs_f32() / SHOWN.as_secs_f32();
+    div()
+        .id(gpui::ElementId::Name(format!("sending-{id}").into()))
+        .debug_selector(|| "message-sending".into())
+        .flex()
+        .items_center()
+        .child(icon(Icon::Clock, 12., palette.faint))
+        .map(|d| with_tooltip(d, t("message-sending")))
+        .with_animation(
+            gpui::ElementId::Name(format!("sending-in-{id}").into()),
+            gpui::Animation::new(SHOWN),
+            move |d, t| d.opacity(((t - wait) / (1. - wait)).clamp(0., 1.)),
+        )
+        .into_any_element()
+}
+
+/// Over the oldest message while there are older ones: says so as they load,
+/// and keeps the same height before and after.
+fn history_row(loading: bool, palette: &Palette) -> gpui::Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .h(px(HISTORY_ROW))
+        .t_meta()
+        .text_color(palette.muted_foreground)
+        .when(loading, |d| {
+            d.debug_selector(|| "history-loading".into())
+                .child(icon(Icon::Loader, 12., palette.muted_foreground))
+                .child(t("history-loading"))
+        })
 }
 
 /// The date, above the first message of a day.

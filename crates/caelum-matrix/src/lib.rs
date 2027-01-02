@@ -107,8 +107,8 @@ use caelum_core::{
 };
 use caelum_core::{
     BackendCommand, BackendContext, BackendEvent, ConversationId, EncryptionStatus, EventSink,
-    LoginRequest, MessageLifetime, Protocol, Reader, SessionEnd, Standing, StartMode, Storage,
-    StoredAccount, VerificationPeer, VerificationStage, secret_keys,
+    LoginRequest, MessageLifetime, Protocol, Reader, SearchReach, SessionEnd, Standing, StartMode,
+    Storage, StoredAccount, VerificationPeer, VerificationStage, secret_keys,
 };
 use eyeball_im::Vector;
 use futures_util::{FutureExt as _, StreamExt as _};
@@ -999,7 +999,7 @@ struct Session {
     /// How long the opened rooms last kept messages, where they limit it.
     lifetimes: std::sync::Mutex<HashMap<OwnedRoomId, MessageLifetime>>,
     /// How far back a search goes, and what extends that.
-    index_reach: tokio::sync::watch::Receiver<search::Reach>,
+    index_reach: tokio::sync::watch::Receiver<SearchReach>,
     index_filling: Option<JoinHandle<()>>,
     /// Keeps the browser's own index.
     #[cfg(target_family = "wasm")]
@@ -1010,8 +1010,10 @@ struct Session {
     history_loading: Option<JoinHandle<()>>,
     /// The rooms with a timeline.
     open_rooms: tokio::sync::watch::Sender<HashSet<OwnedRoomId>>,
-    /// Going on with a search through older history.
+    /// The search of a room, or of what is older there.
     searching: Option<JoinHandle<()>>,
+    /// The search of all rooms.
+    searching_everywhere: Option<JoinHandle<()>>,
     texts: search::Texts,
 }
 
@@ -1271,7 +1273,7 @@ impl Session {
             retention: retention::follow(client_for_retention, retention_check.clone()),
             retention_check,
             lifetimes: Default::default(),
-            index_reach: tokio::sync::watch::channel(search::Reach::default()).1,
+            index_reach: tokio::sync::watch::channel(SearchReach::default()).1,
             index_filling: None,
             #[cfg(target_family = "wasm")]
             index_keeping: None,
@@ -1279,6 +1281,7 @@ impl Session {
             history_loading: None,
             open_rooms: Default::default(),
             searching: None,
+            searching_everywhere: None,
             texts,
         })
     }
@@ -1288,7 +1291,7 @@ impl Session {
         let Ok(dir) = self.ctx.storage.account_dir(&self.ctx.account) else {
             return;
         };
-        let (reach, index_reach) = tokio::sync::watch::channel(search::Reach::Filling);
+        let (reach, index_reach) = tokio::sync::watch::channel(SearchReach::Filling);
         self.index_reach = index_reach;
         let client = self.client.clone();
         let check = self.retention_check.clone();
@@ -2253,6 +2256,7 @@ impl Session {
         self.grant = None;
         self.while_away.stop();
         self.stop_searching();
+        self.stop_searching_everywhere();
         if let Some(filling) = self.index_filling.take() {
             filling.abort();
         }

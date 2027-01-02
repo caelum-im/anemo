@@ -14,7 +14,7 @@ use gpui_base::input::InputState;
 use super::choice_chip;
 use super::{CaelumApp, rooms};
 use crate::dialog::dialog;
-use crate::i18n::t;
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::layout::chip_row;
 use crate::state::FolderId;
@@ -57,11 +57,11 @@ impl AddBox {
     /// What it is called in menus, and at its top.
     pub fn title(self) -> &'static str {
         match self {
-            Self::Contact => "Start a chat",
-            Self::Room => "Join a room",
-            Self::Create => "New room",
-            Self::Space => "New space",
-            Self::Subspace => "New subspace",
+            Self::Contact => t("start-chat"),
+            Self::Room => t("add-join-room"),
+            Self::Create => t("add-new-room"),
+            Self::Space => t("new-space"),
+            Self::Subspace => t("new-subspace"),
             Self::Folder => t("folder-new"),
             Self::RenameFolder => t("folder-rename"),
         }
@@ -70,12 +70,12 @@ impl AddBox {
     /// What its button does, and says while that goes on.
     fn action(self) -> (&'static str, &'static str) {
         match self {
-            Self::Room => ("Look up", "Joining…"),
-            Self::Contact => ("Chat", "Starting…"),
-            Self::Create | Self::Space | Self::Subspace => ("Create", "Creating…"),
+            Self::Room => (t("add-look-up"), t("add-joining")),
+            Self::Contact => (t("add-chat"), t("add-starting")),
+            Self::Create | Self::Space | Self::Subspace => (t("create"), t("creating")),
             // Nothing goes on: it is only on this device.
-            Self::Folder => (t("folder-create"), ""),
-            Self::RenameFolder => (t("folder-rename-confirm"), ""),
+            Self::Folder => (t("create"), ""),
+            Self::RenameFolder => (t("rename"), ""),
         }
     }
 }
@@ -306,7 +306,7 @@ impl CaelumApp {
             .map(|space| space.id.clone());
         if kind == AddBox::Subspace && space.is_none() {
             // Not one at the top instead.
-            self.add.asked = Asked::Failed("You can no longer add to the space it is for.".into());
+            self.add.asked = Asked::Failed(t("add-no-longer-add-space").into());
             cx.notify();
             return;
         }
@@ -338,7 +338,7 @@ impl CaelumApp {
             }
             AddBox::Folder | AddBox::RenameFolder => div().child(text_field(
                 "add-box-field",
-                t("folder-name"),
+                t("name"),
                 &self.fields.folder_name,
                 palette,
                 window,
@@ -359,7 +359,7 @@ impl CaelumApp {
             .gap_2()
             .child(button(
                 "add-box-close",
-                "Cancel",
+                t("cancel"),
                 ButtonKind::Ghost,
                 palette,
                 close,
@@ -446,7 +446,7 @@ impl CaelumApp {
     ) -> gpui::Div {
         let browse = super::action_chip(
             "add-box-browse".into(),
-            "Browse public rooms",
+            t("browse-public-rooms"),
             Some(icon(Icon::Globe, 14., palette.foreground)),
             palette,
         )
@@ -455,7 +455,7 @@ impl CaelumApp {
         div()
             .child(text_field(
                 "add-box-field",
-                "Room ID or alias",
+                t("add-room-id-alias"),
                 &self.fields.join,
                 palette,
                 window,
@@ -490,7 +490,7 @@ impl CaelumApp {
         div()
             .child(text_field(
                 "add-box-field",
-                "User ID, or a name to look for",
+                t("add-user-id-name-look"),
                 &self.fields.contact,
                 palette,
                 window,
@@ -510,7 +510,7 @@ impl CaelumApp {
     ) -> gpui::Div {
         let can = self.chat.read(cx).capabilities();
         let mut choices = chip_row();
-        for (private, label) in [(true, "Private"), (false, "Public")] {
+        for (private, label) in [(true, t("add-private")), (false, t("add-public"))] {
             let on = self.add.private == private;
             let chip = choice_chip(format!("create-{label}"), label, None, on, palette);
             choices = choices.child(chip.on_click(cx.listener(move |this, _, _, cx| {
@@ -524,24 +524,21 @@ impl CaelumApp {
         let in_space = space.filter(|_| self.add.in_space);
         let explanation = match self.add.private {
             _ if kind == AddBox::Subspace => match self.add.private {
-                true => "Members of the space it is in and people you invite can join.",
-                false => "Anyone with its address can join.",
+                true => t("add-members-space-people-invite"),
+                false => t("add-anyone-address-join"),
             },
             _ if kind == AddBox::Space => match self.add.private {
-                true => "A space groups rooms. Only people you invite can join this one.",
-                false => "A space groups rooms. Anyone with this one's address can join it.",
+                true => t("add-space-groups-rooms-people"),
+                false => t("add-space-groups-rooms-anyone"),
             },
-            true if in_space.is_some() => {
-                "Members of the space and people you invite can join, and messages are \
-                 end-to-end encrypted."
-            }
-            true => "Only people you invite can join, and messages are end-to-end encrypted.",
-            false => "Anyone with the room's address can join.",
+            true if in_space.is_some() => t("add-members-space-people-invite-join"),
+            true => t("add-people-invite-join-messages"),
+            false => t("add-anyone-rooms-address-join"),
         };
         div()
             .child(text_field(
                 "create-name",
-                "Name",
+                t("name"),
                 &self.fields.create_name,
                 palette,
                 window,
@@ -552,10 +549,10 @@ impl CaelumApp {
                 div()
                     .t_small()
                     .text_color(palette.foreground)
-                    .child(format!("In {}", parent.name))
+                    .child(tr!("add-in", name = parent.name.as_str()))
             }))
             .children(space.map(|space| {
-                let label = format!("In {}", space.name);
+                let label = tr!("add-in", name = space.name.as_str());
                 let on = self.add.in_space;
                 let mark = on.then(|| icon(Icon::Check, 14., palette.primary_foreground));
                 let chip = choice_chip("create-in-space".into(), label, mark, on, palette);
@@ -574,7 +571,7 @@ impl CaelumApp {
             )
             .child(text_field(
                 "create-invite",
-                "Invite (optional; separate with commas)",
+                t("add-invite-optional-separate-commas"),
                 &self.fields.create_invite,
                 palette,
                 window,

@@ -5,7 +5,7 @@
 
 use std::cell::Cell;
 
-use crate::i18n::t;
+use crate::i18n::{t, tr};
 use chrono::{DateTime, Datelike as _, Local, TimeZone as _, Timelike as _};
 
 thread_local! {
@@ -45,7 +45,7 @@ pub(crate) fn format_time(ms: i64) -> String {
 }
 
 /// In the way `pattern` says, with the names of the user's language.
-fn written(at: DateTime<Local>, pattern: &str) -> String {
+pub(crate) fn written(at: DateTime<Local>, pattern: &str) -> String {
     let names = crate::i18n::language().calendar();
     at.format_localized(pattern, names).to_string()
 }
@@ -54,6 +54,13 @@ fn written(at: DateTime<Local>, pattern: &str) -> String {
 pub(crate) fn format_day(ms: i64) -> String {
     local(ms)
         .map(|t| day_from(t, Local::now()))
+        .unwrap_or_default()
+}
+
+/// The day with its year, whenever it is.
+pub(crate) fn format_date(ms: i64) -> String {
+    local(ms)
+        .map(|at| written(at, t("date-long-year")))
         .unwrap_or_default()
 }
 
@@ -74,9 +81,9 @@ pub(crate) fn format_at(ms: i64) -> String {
 fn at_from(at: DateTime<Local>, now: DateTime<Local>) -> String {
     let time = clock(at.hour(), at.minute());
     match days_ago(at, now) {
-        0 => format!("today at {time}"),
-        -1 => format!("tomorrow at {time}"),
-        _ => format!("on {} at {time}", day_from(at, now)),
+        0 => tr!("at-today", time = time),
+        -1 => tr!("at-tomorrow", time = time),
+        _ => tr!("at-day", day = day_from(at, now), time = time),
     }
 }
 

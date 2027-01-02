@@ -17,6 +17,10 @@ use crate::state::Place;
 /// came.
 const TRIES_TO_FILL: u8 = 3;
 
+/// Height of the row over the oldest message, which says that older ones are
+/// on their way.
+pub(super) const HISTORY_ROW: f32 = 36.;
+
 /// What the list shows, kept beside its scroll position so that a change
 /// only touches the rows it is about.
 pub(super) struct MessageList {
@@ -26,6 +30,8 @@ pub(super) struct MessageList {
     /// The messages the list currently shows, to compute splices. A run of
     /// changes to the room is one of them (see `changes`).
     pub shown: Vec<Message>,
+    /// There are older messages to load: a row over the first says so.
+    pub more_above: bool,
     /// Changes in runs that the user opened.
     open_changes: HashSet<String>,
     /// The first message that was unread when the conversation opened,
@@ -116,6 +122,7 @@ impl MessageList {
             list,
             place: None,
             shown: Vec::new(),
+            more_above: false,
             open_changes: HashSet::new(),
             unread_marker: None,
             outer_marker: None,
@@ -323,6 +330,31 @@ impl MessageList {
         self.shown.iter().find(|m| m.id == id)
     }
 
+    /// Notes whether there are older messages to load, for the row over the
+    /// first that says so.
+    pub fn expect_older(&mut self, more: bool) {
+        if std::mem::replace(&mut self.more_above, more) == more || self.shown.is_empty() {
+            return;
+        }
+        let top = self.list.logical_scroll_top();
+        self.list.remeasure_items(0..1);
+        if !more && top.item_ix == 0 {
+            self.scroll_without_row(0, top);
+        }
+    }
+
+    /// Keeps the message in sight where it is, as the row over it goes. It
+    /// is at `row` now.
+    fn scroll_without_row(&self, row: usize, top: ListOffset) {
+        if !self.list.is_following_tail() {
+            let over = top.offset_in_item - crate::zoom::px(HISTORY_ROW);
+            self.list.scroll_to(ListOffset {
+                item_ix: row,
+                offset_in_item: over.max(px(0.)),
+            });
+        }
+    }
+
     /// Brings the list in line with `messages` by splicing only the range
     /// that changed, so the scroll position survives history loads.
     pub fn sync(&mut self, messages: Vec<Message>, now: Instant) {
@@ -337,7 +369,8 @@ impl MessageList {
         let messages = super::changes::fold(messages, &self.open_changes);
         let (start, end_old, end_new) = changed_range(&self.shown, &messages);
         let added = !self.shown.is_empty() && start == self.shown.len() && end_old == start;
-        let at_end = self.list.logical_scroll_top().item_ix >= self.shown.len();
+        let top = self.list.logical_scroll_top();
+        let at_end = top.item_ix >= self.shown.len();
         if self.past && added && at_end {
             // A list at its end stays there: what the user reads would jump
             // out of sight. This names the message at the top instead.
@@ -346,6 +379,14 @@ impl MessageList {
         }
         if start != end_old || start != end_new {
             self.list.splice(start..end_old, end_new - start);
+        }
+        // Older messages came over the one that had the row above it.
+        let any = !self.shown.is_empty();
+        if self.more_above && any && (start, end_old) == (0, 0) && end_new > 0 {
+            self.list.remeasure_items(end_new..end_new + 1);
+            if top.item_ix == 0 {
+                self.scroll_without_row(end_new, top);
+            }
         }
         // Messages added at the end of the open conversation arrive with a
         // little motion; a first load or older history just appears.

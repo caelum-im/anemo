@@ -13,6 +13,7 @@ use gpui::{
 use super::CaelumApp;
 use super::rooms::typed_reason;
 use crate::dialog::dialog;
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{ButtonKind, Face, avatar_or_image, button, selectable, text_field};
@@ -21,14 +22,12 @@ use crate::zoom::px;
 /// Who may join a room, to someone who is not in it.
 fn who_can_join(rule: JoinRule) -> &'static str {
     match rule {
-        JoinRule::Public => "Anyone can join",
-        JoinRule::Invite => "Only people invited can join",
-        JoinRule::Knock => "Its members let people in who ask",
-        JoinRule::Restricted => "Members of certain spaces, and people invited, can join",
-        JoinRule::KnockRestricted => {
-            "Members of certain spaces can join, and its members let others in who ask"
-        }
-        JoinRule::Other => "It has its own rule for who can join",
+        JoinRule::Public => t("preview-anyone-join"),
+        JoinRule::Invite => t("preview-people-invited-join"),
+        JoinRule::Knock => t("preview-members-let-people-ask"),
+        JoinRule::Restricted => t("preview-members-certain-spaces-people"),
+        JoinRule::KnockRestricted => t("preview-members-certain-spaces-join"),
+        JoinRule::Other => t("preview-own-rule-join"),
     }
 }
 
@@ -61,7 +60,10 @@ impl CaelumApp {
                 )
         };
         let body = match &previewed.result {
-            None => div().child(line(format!("Looking up {}…", previewed.target))),
+            None => div().child(line(tr!(
+                "preview-looking-up",
+                address = previewed.target.as_str()
+            ))),
             Some(Err(error)) => div()
                 .flex()
                 .flex_col()
@@ -72,17 +74,11 @@ impl CaelumApp {
                         .text_color(palette.foreground)
                         .child(previewed.target.clone()),
                 )
-                .child(line(
-                    "Your server says nothing about this room. You can still try to join it."
-                        .to_owned(),
-                ))
+                .child(line(t("preview-server-says-nothing-about").to_owned()))
                 .child(line(error.clone())),
             Some(Ok(preview)) => {
                 let room = &preview.room;
-                let members = match room.members {
-                    1 => "1 member".to_owned(),
-                    n => format!("{n} members"),
-                };
+                let members = tr!("members", count = room.members);
                 div()
                     .flex()
                     .flex_col()
@@ -137,7 +133,7 @@ impl CaelumApp {
                             Icon::Users
                         },
                         match room.space {
-                            true => format!("A space with {members}"),
+                            true => tr!("preview-a-space-with", members = members),
                             false => members,
                         },
                     ))
@@ -155,7 +151,7 @@ impl CaelumApp {
                     .when(preview.world_readable, |d| {
                         d.child(fact(
                             Icon::Eye,
-                            "Anyone can read its messages, members or not".to_owned(),
+                            t("preview-anyone-read-messages-members").to_owned(),
                         ))
                     })
             }
@@ -167,8 +163,8 @@ impl CaelumApp {
         // Its members see why the user would like to join, if they decide.
         let rule = found.and_then(|p| p.join_rule).filter(|_| joined.is_none());
         let reason = match rule {
-            Some(JoinRule::Knock) => Some("Reason"),
-            Some(JoinRule::KnockRestricted) => Some("Reason, if you have to ask"),
+            Some(JoinRule::Knock) => Some(t("reason")),
+            Some(JoinRule::KnockRestricted) => Some(t("preview-reason-ask")),
             _ => None,
         };
         let body = body.children(reason.map(|label| {
@@ -176,9 +172,9 @@ impl CaelumApp {
             text_field("preview-reason", label, input, palette, window, cx)
         }));
         let action = match (&joined, found) {
-            (Some(_), _) => "Open",
-            (None, Some(p)) if p.join_rule == Some(JoinRule::Knock) => "Ask to join",
-            _ => "Join",
+            (Some(_), _) => t("open"),
+            (None, Some(p)) if p.join_rule == Some(JoinRule::Knock) => t("ask-to-join"),
+            _ => t("join"),
         };
         let go = button(
             "preview-join",
@@ -202,7 +198,7 @@ impl CaelumApp {
         let read = found.filter(|p| chat.can_visit(p)).map(|_| {
             button(
                 "preview-read",
-                "Read first",
+                t("preview-read-first"),
                 ButtonKind::Secondary,
                 palette,
                 cx.listener(|this, _, window, cx| {
@@ -217,7 +213,7 @@ impl CaelumApp {
             Some(Ok(preview)) => preview.room.name.clone(),
             _ => previewed.target.clone(),
         };
-        Some(self.preview_dialog(name, body, "Cancel", actions, palette, cx))
+        Some(self.preview_dialog(name, body, t("cancel"), actions, palette, cx))
     }
 
     /// The dialog about the person whom the user followed a link to.
@@ -283,7 +279,7 @@ impl CaelumApp {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(palette.foreground)
                             .child(match you {
-                                true => format!("{name} (you)"),
+                                true => tr!("name-you", name = name.as_str()),
                                 false => name.clone(),
                             }),
                     )
@@ -300,7 +296,7 @@ impl CaelumApp {
             let link = ChatLink::Person(id.clone());
             button(
                 "person-link",
-                "Copy link",
+                t("copy-link"),
                 ButtonKind::Secondary,
                 palette,
                 cx.listener(move |this, _, _, cx| this.copy_link(&link, cx)),
@@ -309,13 +305,13 @@ impl CaelumApp {
         });
         // With nothing to do about them but to look, it does not cancel.
         let close = match you {
-            true => "Close",
-            false => "Cancel",
+            true => t("close"),
+            false => t("cancel"),
         };
         let write = (!you).then(|| {
             button(
                 "person-message",
-                "Message",
+                t("message-them"),
                 ButtonKind::Primary,
                 palette,
                 cx.listener(move |this, _, window, cx| {

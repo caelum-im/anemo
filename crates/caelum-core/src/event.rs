@@ -270,9 +270,19 @@ pub enum TimelineEvent {
         conversation: ConversationId,
         query: String,
         messages: Vec<Message>,
-        /// Said about how far the search went, such as that only the
-        /// messages loaded on this device were searched.
-        note: Option<String>,
+        /// How far the search went.
+        reach: SearchReach,
+        /// If not, another answer follows, with these and more.
+        done: bool,
+        error: Option<String>,
+    },
+    /// The answer to `SearchEverywhere`: the newest matching messages, newest
+    /// first, each with the conversation it is in.
+    FoundEverywhere {
+        query: String,
+        messages: Vec<(ConversationId, Message)>,
+        /// How far the search went.
+        reach: SearchReach,
         /// If not, another answer follows, with these and more.
         done: bool,
         error: Option<String>,
@@ -309,6 +319,12 @@ pub enum RoomEvent {
     /// command that
     /// [asks for one](crate::BackendCommand::asks_for_conversation).
     NotReady(String),
+    /// A conversation could not go in the user's group called `to`, or out
+    /// of all of them, as `MoveToGroup` asked: it is where it was.
+    MoveRefused {
+        conversation: ConversationId,
+        to: Option<String>,
+    },
     /// The open conversation's details: topic, and what the user may
     /// change.
     Details(Box<ConversationDetails>),

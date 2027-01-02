@@ -3,13 +3,13 @@
 
 //! Searching a room's messages: in the index the SDK keeps of the messages
 //! this device loaded, or in the browser in one of our own (see `index` and
-//! `texts`); loading the last months of every room for that; and going on
-//! through a room's older history.
+//! `texts`); loading the last months of every room for that; going on
+//! through a room's older history; and searching all rooms at once.
 
 use std::collections::HashSet;
 use std::time::Duration;
 
-use caelum_core::{Message, MessageKind};
+use caelum_core::{ConversationId, Message, MessageKind, SearchReach};
 use matrix_sdk::Room;
 use matrix_sdk::deserialized_responses::TimelineEvent;
 use matrix_sdk::event_cache::RoomEventCache;
@@ -21,10 +21,14 @@ use matrix_sdk::ruma::events::{
 use matrix_sdk::ruma::{EventId, OwnedEventId, UserId};
 
 use crate::error::SdkResult as _;
+use crate::sieve::Sieve;
 use crate::spoiler;
 
 /// The most results a search shows.
 const LIMIT: usize = 50;
+
+/// The most that a search of all rooms does.
+const LIMIT_EVERYWHERE: usize = 100;
 
 /// What the index is asked: the words of `query`, without the signs its
 /// query language reads, which a person typing does not mean.
@@ -37,30 +41,12 @@ pub fn index_query(query: &str) -> String {
         .join(" ")
 }
 
-/// How far the messages searched go back.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Reach {
-    /// Only what this device happened to load.
-    #[default]
-    Loaded,
-    /// The last months are being loaded.
-    Filling,
-    /// The last months have been loaded, except in very busy rooms.
-    Months,
-}
-
-impl Reach {
-    /// What a search says about how far it went.
-    pub fn note(self) -> &'static str {
-        match self {
-            Reach::Loaded => "Searched the messages this device has loaded.",
-            Reach::Filling => {
-                "Searched the messages this device has loaded. It is still loading those of the \
-                 last three months."
-            }
-            Reach::Months => "Searched the messages of about the last three months.",
-        }
-    }
+/// How the SDK's index is asked for messages with every word of `query`, one
+/// of [`index_query`]'s, rather than with any of them.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
+fn every_word(query: &str) -> String {
+    let words: Vec<_> = query.split(' ').map(|word| format!("+{word}")).collect();
+    words.join(" ")
 }
 
 /// Loads the last three months of every joined room into the store, and into
@@ -71,19 +57,19 @@ impl Reach {
 pub(crate) async fn fill_index(
     client: matrix_sdk::Client,
     marker: std::path::PathBuf,
-    reach: tokio::sync::watch::Sender<Reach>,
+    reach: tokio::sync::watch::Sender<SearchReach>,
 ) {
     use matrix_sdk::event_cache::SearchBackfillStrategy;
 
     let now = caelum_core::now_ms();
     if filled_lately(caelum_core::fs::read(&marker).ok().as_deref(), now) {
-        reach.send_replace(Reach::Months);
+        reach.send_replace(SearchReach::Months);
         return;
     }
     let Some(cache) = client.event_cache() else {
         return;
     };
-    reach.send_replace(Reach::Filling);
+    reach.send_replace(SearchReach::Filling);
     // After signing in, the rooms come in over several syncs.
     let mut rooms = 0;
     while rooms != client.joined_rooms().len() {
@@ -93,7 +79,7 @@ pub(crate) async fn fill_index(
     cache
         .run_search_backfill(SearchBackfillStrategy::Foreground)
         .await;
-    reach.send_replace(Reach::Months);
+    reach.send_replace(SearchReach::Months);
     if let Err(e) = caelum_core::fs::write_atomic(&marker, now.to_string().as_bytes()) {
         log::warn!("could not note that the search index is filled: {e}");
     }
@@ -147,13 +133,14 @@ impl Texts {
 }
 
 /// The messages of `room` that match `query`, newest first, each with its
-/// latest edit.
+/// latest edit, and without what the `sieve` leaves out.
 #[cfg(not(target_family = "wasm"))]
 pub(crate) async fn search(
     room: &Room,
     query: &str,
     own: &UserId,
     _texts: &Texts,
+    sieve: &Sieve,
     _report: impl FnMut(Vec<Message>),
 ) -> anyhow::Result<Vec<Message>> {
     let query = index_query(query);
@@ -165,16 +152,38 @@ pub(crate) async fn search(
         return Ok(Vec::new());
     };
     let (cache, _tasks) = client_cache.room(room.room_id()).await.into_anyhow()?;
-    // Best first.
-    let found = room.search(&query, LIMIT, None).await?.events;
-    let mut messages = Vec::with_capacity(found.len());
-    for (_, event_id) in found {
-        // Only what this device holds: the index has nothing else.
-        if let Some((message, _)) = describe(room, &cache, &event_id, own).await {
-            messages.push(message);
+    let query = every_word(&query);
+    let mut messages = Vec::new();
+    let mut read = 0;
+    loop {
+        // The newest first, an edited message by its latest edit.
+        let page = room.search(&query, LIMIT, Some(read)).await?.events;
+        for (at, event_id) in &page {
+            let oldest = messages.last().filter(|_| messages.len() == LIMIT);
+            if oldest.is_some_and(|oldest| complete(oldest, at.0.into())) {
+                return Ok(messages);
+            }
+            // Only what this device holds: the index has nothing else.
+            if let Some((message, _)) = describe(room, &cache, event_id, own).await
+                // New messages move those already read to the next page.
+                && messages.iter().all(|m: &Message| m.id != message.id)
+                && sieve.passes(&message)
+            {
+                messages.push(message);
+                keep_newest(&mut messages, LIMIT);
+            }
         }
+        if page.len() < LIMIT {
+            return Ok(messages);
+        }
+        read += page.len();
     }
-    Ok(messages)
+}
+
+/// Leaves the newest `limit` messages, newest first.
+fn keep_newest(messages: &mut Vec<Message>, limit: usize) {
+    messages.sort_by_key(|message| std::cmp::Reverse(message.timestamp_ms));
+    messages.truncate(limit);
 }
 
 /// The same in the browser. What is found is told to `report` as the search
@@ -185,6 +194,22 @@ pub(crate) async fn search(
     query: &str,
     own: &UserId,
     texts: &Texts,
+    sieve: &Sieve,
+    report: impl FnMut(Vec<Message>),
+) -> anyhow::Result<Vec<Message>> {
+    newest_of(room, query, own, texts, LIMIT, sieve, report).await
+}
+
+/// The newest `limit` messages of `room` that match, without what the
+/// `sieve` leaves out.
+#[cfg(target_family = "wasm")]
+async fn newest_of(
+    room: &Room,
+    query: &str,
+    own: &UserId,
+    texts: &Texts,
+    limit: usize,
+    sieve: &Sieve,
     mut report: impl FnMut(Vec<Message>),
 ) -> anyhow::Result<Vec<Message>> {
     /// How often it is told.
@@ -209,6 +234,7 @@ pub(crate) async fn search(
     held.refresh().await?;
     let mut messages = Vec::new();
     let mut seen = HashSet::new();
+    let mut reading = Reading::default();
     let (mut told, mut last) = (0, web_time::Instant::now());
     let mut ix = 0;
     while ix < held.len() {
@@ -219,44 +245,224 @@ pub(crate) async fn search(
             continue;
         };
         ix += 1;
-        for event_id in matching(texts, &query, &HashSet::new()) {
-            if !seen.insert(event_id.clone()) {
-                continue;
-            }
+        for text in texts {
             // An edit may have taken the words out again.
-            if let Some((message, text)) = describe(room, &cache, &event_id, own).await
-                && holds(&text, &query)
+            if holds(&text.text, &query)
+                && seen.insert(text.message.clone())
+                && let Some((message, now)) = describe(room, &cache, &text.message, own).await
+                && holds(&now, &query)
+                && sieve.passes(&message)
             {
+                reading.found(text.message.clone());
                 messages.push(message);
-                if messages.len() == LIMIT {
-                    return Ok(messages);
-                }
+            }
+            if reading.reaches(text, limit) {
+                keep_newest(&mut messages, limit);
+                return Ok(messages);
             }
         }
         if messages.len() > told && last.elapsed() > PAUSE {
             (told, last) = (messages.len(), web_time::Instant::now());
-            report(messages.clone());
+            let mut newest = messages.clone();
+            keep_newest(&mut newest, limit);
+            report(newest);
         }
     }
     log::debug!("searched {} chunks in {:?}", held.len(), began.elapsed());
+    keep_newest(&mut messages, limit);
     Ok(messages)
 }
 
-/// The message with this id with its latest edit, where the device holds it,
-/// and the text that a search finds it by: the same, or the name of a file its
-/// sender hides.
+/// How far a search has read a room's texts, the newest first. An edit leads
+/// to its message long before that has its turn, when newer ones are still
+/// to come.
+#[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
+#[derive(Default)]
+struct Reading {
+    /// The messages found that have not had their turn.
+    ahead: HashSet<OwnedEventId>,
+    /// How many found ones had it.
+    passed: usize,
+}
+
+#[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
+impl Reading {
+    fn found(&mut self, message: OwnedEventId) {
+        self.ahead.insert(message);
+    }
+
+    /// Goes past `text`, and says whether the newest `limit` messages have
+    /// been found with it: all that come after are older.
+    fn reaches(&mut self, text: &Text, limit: usize) -> bool {
+        if !text.edit && self.ahead.remove(&text.message) {
+            self.passed += 1;
+        }
+        self.passed >= limit
+    }
+}
+
+/// What a search of all rooms found, newest first.
+pub(crate) type Found = Vec<(ConversationId, Message)>;
+
+/// Leaves out of `found` what the `sieve` of its room does by now, which may
+/// have changed since the search found it.
+pub(crate) fn sift(client: &matrix_sdk::Client, found: &mut Found, sieve: impl Fn(&Room) -> Sieve) {
+    let mut sieves = std::collections::HashMap::new();
+    found.retain(|(id, message)| {
+        let sieve = sieves.entry(id.clone()).or_insert_with(|| {
+            let id = matrix_sdk::ruma::RoomId::parse(&id.0).ok()?;
+            Some(sieve(&client.get_room(&id)?))
+        });
+        // Of a room that was left meanwhile, nothing is known any more.
+        sieve.as_ref().is_some_and(|sieve| sieve.passes(message))
+    });
+}
+
+/// The newest messages of all joined rooms that match `query`, newest first,
+/// each with its latest edit, and without what the `sieve` of their room
+/// leaves out. Tells `report` all it has found so far whenever that is more.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) async fn everywhere(
+    client: &matrix_sdk::Client,
+    query: &str,
+    _texts: &Texts,
+    sieve: impl Fn(&Room) -> Sieve,
+    mut report: impl FnMut(&Found),
+) -> anyhow::Result<()> {
+    use futures_util::StreamExt as _;
+    use std::collections::HashMap;
+
+    let query = index_query(query);
+    let own = client.user_id().map(ToOwned::to_owned);
+    let (Some(client_cache), Some(own)) = (client.event_cache(), own) else {
+        return Ok(());
+    };
+    if query.is_empty() {
+        return Ok(());
+    }
+    let mut rooms = HashMap::new();
+    let mut found = Found::new();
+    let mut pages = std::pin::pin!(client.search_messages(every_word(&query)).build());
+    // The index gives the newest first too, an edited message by its latest
+    // edit.
+    let mut done = false;
+    while !done && let Some(page) = pages.next().await {
+        let mut news = false;
+        for (id, at, event_id) in page? {
+            let oldest = found.last().filter(|_| found.len() == LIMIT_EVERYWHERE);
+            done = oldest.is_some_and(|(_, oldest)| complete(oldest, at.0.into()));
+            if done {
+                break;
+            }
+            if !rooms.contains_key(&id) {
+                let Some(room) = client.get_room(&id) else {
+                    continue;
+                };
+                let cache = client_cache.room(&id).await.into_anyhow()?;
+                let sieve = sieve(&room);
+                rooms.insert(id.clone(), (room, cache, sieve));
+            }
+            let (room, (cache, _tasks), sieve) = &rooms[&id];
+            // Only what this device holds: the index has nothing else.
+            let Some((message, _)) = describe(room, cache, &event_id, &own).await else {
+                continue;
+            };
+            keep(&mut found, room, sieve, vec![message]);
+            news = true;
+        }
+        if news {
+            report(&found);
+        }
+    }
+    Ok(())
+}
+
+/// Whether nothing that is indexed at `at_ms` or before belongs with what was
+/// found, which is as much as there may be, and none of it older than
+/// `oldest`. A message is never indexed at a time before its own, but for the
+/// part of a second, which the index leaves out.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
+fn complete(oldest: &Message, at_ms: i64) -> bool {
+    oldest.timestamp_ms >= at_ms + 999
+}
+
+/// The same in the browser, one room after the other, the ones active last
+/// first.
+#[cfg(target_family = "wasm")]
+pub(crate) async fn everywhere(
+    client: &matrix_sdk::Client,
+    query: &str,
+    texts: &Texts,
+    sieve: impl Fn(&Room) -> Sieve,
+    mut report: impl FnMut(&Found),
+) -> anyhow::Result<()> {
+    let Some(own) = client.user_id() else {
+        return Ok(());
+    };
+    let mut rooms = client.joined_rooms();
+    rooms.retain(|room| !room.is_space());
+    rooms.sort_by_key(|room| std::cmp::Reverse(room.recency_stamp()));
+    let mut found = Found::new();
+    for room in rooms {
+        // One room that cannot be read does not keep the others from it.
+        let sieve = sieve(&room);
+        let found_here =
+            newest_of(&room, query, own, texts, LIMIT_EVERYWHERE, &sieve, |_| ()).await;
+        let messages = match found_here {
+            Ok(messages) => messages,
+            Err(e) => {
+                log::warn!("searching {}: {e:#}", room.room_id());
+                continue;
+            }
+        };
+        if !messages.is_empty() {
+            keep(&mut found, &room, &sieve, messages);
+            report(&found);
+        }
+    }
+    Ok(())
+}
+
+/// Adds what was found in `room` to what was before, as far as the user gets
+/// to see it: the newest first, and not more than are shown.
+fn keep(found: &mut Found, room: &Room, sieve: &Sieve, mut messages: Vec<Message>) {
+    sieve.keep(&mut messages);
+    let id = ConversationId(room.room_id().to_string());
+    add(found, messages.into_iter().map(|m| (id.clone(), m)));
+}
+
+fn add(found: &mut Found, messages: impl IntoIterator<Item = (ConversationId, Message)>) {
+    for (room, message) in messages {
+        // New messages move those already read to the next page.
+        found.retain(|(id, known)| *id != room || known.id != message.id);
+        found.push((room, message));
+    }
+    found.sort_by_key(|(_, message)| std::cmp::Reverse(message.timestamp_ms));
+    found.truncate(LIMIT_EVERYWHERE);
+}
+
+/// The message with this id, or that the event with it edits, where the
+/// device holds it, with its latest edit; and the text that a search finds it
+/// by: the same, or the name of a file its sender hides.
 async fn describe(
     room: &Room,
     cache: &RoomEventCache,
     event_id: &EventId,
     own: &UserId,
 ) -> Option<(Message, String)> {
-    let (event, edits) = cache
-        .find_event_with_relations(event_id, Some(vec![RelationType::Replacement]))
-        .await
-        .ok()
-        .flatten()?;
-    let original = original(event.raw())?;
+    let find = async |id: &EventId| {
+        let found = cache.find_event_with_relations(id, Some(vec![RelationType::Replacement]));
+        found.await.ok().flatten()
+    };
+    let (mut event, mut edits) = find(event_id).await?;
+    let mut message = original(event.raw())?;
+    // The SDK's index has an edited message by its latest edit.
+    if let Some(Relation::Replacement(edit)) = &message.content.relates_to {
+        (event, edits) = find(&edit.event_id).await?;
+        message = original(event.raw())?;
+    }
+    let original = message;
+    let event_id = &original.event_id;
     // Only a message's sender can edit it.
     let edits = edits
         .iter()
@@ -282,11 +488,14 @@ async fn describe(
         Ok(Some(member)) => member.name().to_owned(),
         _ => original.sender.localpart().to_owned(),
     };
+    // Not later than it came, as in the index: the clock of who sent it may be
+    // ahead.
+    let sent = event.timestamp().unwrap_or(original.origin_server_ts);
     let mut message = Message::text(
         event_id.to_string(),
         original.sender.to_string(),
         shown,
-        i64::from(original.origin_server_ts.0),
+        i64::from(sent.0),
     );
     message.sender_name = sender_name;
     message.own = original.sender == own;
@@ -593,12 +802,85 @@ mod tests {
     }
 
     #[test]
+    fn a_search_of_all_rooms_has_the_newest_first() {
+        let said = |room: &str, at| {
+            let id = format!("${room}{at}");
+            let message = Message::text(id, "@ann:example.org", "soup", at);
+            (ConversationId(room.into()), message)
+        };
+        let mut found = Found::new();
+        add(&mut found, [said("a", 5), said("a", 3)]);
+        add(&mut found, [said("b", 9), said("b", 4)]);
+        let ids = |found: &Found| found.iter().map(|(_, m)| m.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&found), ["$b9", "$a5", "$b4", "$a3"]);
+        // One that comes again is there once, as it is now.
+        let mut edited = said("b", 4);
+        edited.1.body = "salad".into();
+        add(&mut found, [edited]);
+        assert_eq!(ids(&found), ["$b9", "$a5", "$b4", "$a3"]);
+        assert_eq!(found[2].1.body, "salad");
+        add(&mut found, (10..108).map(|at| said("c", at)));
+        assert_eq!(found.len(), LIMIT_EVERYWHERE);
+        assert_eq!(found.last().unwrap().1.id, "$a5");
+        // Old messages that were edited lately are found before newer ones.
+        add(&mut found, [said("d", 6)]);
+        assert_eq!(found.last().unwrap().1.id, "$d6");
+    }
+
+    #[test]
+    fn a_search_reads_all_of_the_last_second() {
+        let oldest = Message::text("$a", "@ann:example.org", "soup", 10_500);
+        // What is indexed there may be from up to 10,999.
+        assert!(!complete(&oldest, 10_000));
+        assert!(!complete(&oldest, 11_000));
+        assert!(complete(&oldest, 9_000));
+    }
+
+    #[test]
+    fn a_search_reads_on_past_edits_of_older_messages() {
+        let text = |id: &str, edit| Text {
+            message: EventId::parse(id).unwrap(),
+            edit,
+            text: "soup".into(),
+        };
+        let mut reading = Reading::default();
+        let mut reads = |id: &str, edit, found| {
+            if found {
+                reading.found(EventId::parse(id).unwrap());
+            }
+            reading.reaches(&text(id, edit), 2)
+        };
+        assert!(!reads("$old", true, true));
+        assert!(!reads("$older", true, true));
+        // Two are found, and two newer ones come.
+        assert!(!reads("$new", false, true));
+        assert!(!reads("$salad", false, false));
+        // An edit that comes after another does not count, nor twice.
+        assert!(!reads("$old", true, false));
+        assert!(!reads("$new", false, false));
+        assert!(reads("$newer", false, true));
+    }
+
+    #[test]
+    fn the_newest_messages_are_kept() {
+        let said = |at| Message::text(format!("${at}"), "@ann:example.org", "soup", at);
+        let mut messages = vec![said(1), said(3), said(2)];
+        keep_newest(&mut messages, 2);
+        let times = messages.iter().map(|m| m.timestamp_ms);
+        assert_eq!(times.collect::<Vec<_>>(), [3, 2]);
+    }
+
+    #[test]
     fn queries_lose_the_index_syntax() {
         assert_eq!(
             index_query("Lunch: \"tomorrow\" OR NOT"),
             "lunch tomorrow or not"
         );
         assert_eq!(index_query("  ++ "), "");
+        assert_eq!(
+            every_word(&index_query("Lunch: tomorrow")),
+            "+lunch +tomorrow"
+        );
         assert_eq!(index_query("café-crème"), "café crème");
     }
 }

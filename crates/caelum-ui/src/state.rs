@@ -44,6 +44,7 @@ pub use folders::FolderId;
 pub use gifs::SavedGif;
 pub use pages::*;
 pub use pictures::*;
+pub use prefs::PaneWidth;
 pub use search::Search;
 pub use threads::{OpenThread, ThreadList};
 
@@ -54,13 +55,22 @@ pub enum ListFilter {
     All,
     /// Those with unread messages, or marked unread.
     Unread,
-    /// One of the user's own groups.
-    Tag(String),
     LowPriority,
 }
 
 /// How long a notice shows.
 const NOTICE_SHOWN: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long one shows that offers to take something back.
+const UNDO_SHOWN: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// A conversation that the user just took off the list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct JustClosed {
+    pub account: AccountId,
+    pub chat: ConversationId,
+    /// It was open.
+    pub open: bool,
+}
 
 /// Changes views react to beyond a plain re-render.
 pub enum ChatEvent {
@@ -153,6 +163,10 @@ pub struct ChatState {
     pub error: Option<String>,
     /// Something done that the user may want to know, such as a saved file.
     pub notice: Option<String>,
+    /// What the notice offers to take back.
+    undo: Option<JustClosed>,
+    /// Ends the notice.
+    notice_ends: Option<Task<()>>,
     /// The newest message the open conversation was marked read up to.
     marked_read: Option<String>,
     /// Whether the window has focus (on Android: the app is in front) and
@@ -265,6 +279,8 @@ impl ChatState {
             thread_list: None,
             error: None,
             notice: None,
+            undo: None,
+            notice_ends: None,
             marked_read: None,
             window_active: true,
             notified: HashSet::new(),
@@ -362,22 +378,38 @@ impl ChatState {
 
     /// Shows `text` for a few seconds.
     pub fn set_notice(&mut self, text: String, cx: &mut Context<Self>) {
-        self.notice = Some(text.clone());
+        self.show_notice(text, None, cx);
+    }
+
+    /// Shows `text` for a little longer, with a button that takes back what
+    /// it tells of.
+    pub fn offer_undo(&mut self, text: String, closed: JustClosed, cx: &mut Context<Self>) {
+        self.show_notice(text, Some(closed), cx);
+    }
+
+    fn show_notice(&mut self, text: String, undo: Option<JustClosed>, cx: &mut Context<Self>) {
+        let shown = match undo {
+            Some(_) => UNDO_SHOWN,
+            None => NOTICE_SHOWN,
+        };
+        self.notice = Some(text);
+        self.undo = undo;
         cx.notify();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(NOTICE_SHOWN).await;
-            let _ = this.update(cx, |chat, cx| {
-                if chat.notice.as_ref() == Some(&text) {
-                    chat.notice = None;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
+        // In the place of the one that would have ended the notice before.
+        self.notice_ends = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(shown).await;
+            let _ = this.update(cx, |chat, cx| chat.dismiss_notice(cx));
+        }));
+    }
+
+    /// What the notice offers to take back.
+    pub fn undo(&self) -> Option<&JustClosed> {
+        self.undo.as_ref().filter(|_| self.notice.is_some())
     }
 
     pub fn dismiss_notice(&mut self, cx: &mut Context<Self>) {
         self.notice = None;
+        self.undo = None;
         cx.notify();
     }
 
@@ -460,7 +492,6 @@ impl ChatState {
                 && match &filter {
                     ListFilter::All => true,
                     ListFilter::Unread => c.looks_unread() || c.invite.is_some(),
-                    ListFilter::Tag(tag) => c.tags.contains(tag),
                     ListFilter::LowPriority => c.low_priority,
                 }
         };
@@ -488,23 +519,6 @@ impl ChatState {
     pub fn set_list_filter(&mut self, filter: ListFilter, cx: &mut Context<Self>) {
         self.list_filter = filter;
         cx.notify();
-    }
-
-    /// The user's own groups, from all the active account's conversations.
-    pub fn tags(&self) -> Vec<String> {
-        let mut tags: Vec<String> = self
-            .active()
-            .map(|a| {
-                a.conversations
-                    .items()
-                    .iter()
-                    .flat_map(|c| c.tags.iter().cloned())
-                    .collect()
-            })
-            .unwrap_or_default();
-        tags.sort();
-        tags.dedup();
-        tags
     }
 
     /// Shows only the conversations of `space`, or all with `None`.
@@ -831,6 +845,47 @@ impl ChatState {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// The same, the one pinned last first. Until the order is known, the
+    /// latest message.
+    pub fn last_pinned_first(&self) -> Vec<&Message> {
+        let messages = self.open_pinned();
+        let room = self.open_details().and_then(|d| d.room.as_ref());
+        match room {
+            Some(room) => {
+                let message = |id| messages.iter().find(|m| m.event_id.as_ref() == Some(id));
+                room.pinned.iter().rev().filter_map(message).collect()
+            }
+            None => messages.iter().rev().collect(),
+        }
+    }
+
+    /// Whether the user put away the bar with the open room's pinned
+    /// messages. It comes back once another one is pinned.
+    pub fn hides_pinned(&self) -> bool {
+        let (account, room) = (&self.active_account, &self.active_conversation);
+        let rooms = account
+            .as_ref()
+            .and_then(|id| self.display.put_away_pins.get(id));
+        let away = rooms.zip(room.as_ref()).and_then(|(r, room)| r.get(room));
+        away.is_some_and(|away| {
+            let mut pinned = self.open_pinned().iter();
+            pinned.all(|m| m.event_id.as_ref().is_some_and(|id| away.contains(id)))
+        })
+    }
+
+    pub fn hide_pinned(&mut self, cx: &mut Context<Self>) {
+        let open = self.active_conversation.clone();
+        let Some((account, room)) = self.active_account.clone().zip(open) else {
+            return;
+        };
+        let pinned = self.open_pinned().iter();
+        let pinned = pinned.filter_map(|m| m.event_id.clone()).collect();
+        let rooms = self.display.put_away_pins.entry(account).or_default();
+        rooms.insert(room, pinned);
+        self.save_display();
+        cx.notify();
+    }
+
     /// The latest notice of an account's server that the user did not hide,
     /// and the room it is in.
     pub fn server_notice<'a>(
@@ -1024,6 +1079,18 @@ impl ChatState {
         }
         account.send(ConversationCommand::MarkRead(conversation.clone()));
         self.marked_read = Some(id);
+    }
+
+    /// Whether the open conversation or thread has older messages that did
+    /// not load yet. One that the user is only asked into shows none.
+    pub fn expects_older(&self) -> bool {
+        let open = self.active_conversation.as_ref();
+        let pending = self
+            .active()
+            .zip(open)
+            .and_then(|(account, id)| account.conversations.get(id))
+            .is_some_and(Conversation::pending);
+        !pending && self.active_timeline().is_some_and(|t| !t.at_start)
     }
 
     pub fn load_older(&mut self, cx: &mut Context<Self>) {

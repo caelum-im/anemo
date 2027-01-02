@@ -14,6 +14,7 @@ use super::{
     Account, Avatar, ChatEvent, ChatState, Connection, KeyFile, LinkPreview, Linking, Preview,
     RecoveryTask, ShownLink, ThreadList, WhileAway,
 };
+use crate::i18n::{t, tr};
 
 impl ChatState {
     pub(crate) fn apply(&mut self, id: AccountId, event: BackendEvent, cx: &mut Context<Self>) {
@@ -44,8 +45,7 @@ impl ChatState {
                 account.connection = Connection::Online;
                 if account.signing_in {
                     account.signing_in = false;
-                    self.close_conversation(cx);
-                    self.active_account = Some(id.clone());
+                    self.show_account(id.clone(), cx);
                     let replaces = self.account_mut(&id).and_then(|a| a.replaces.take());
                     if let Some(old) = replaces {
                         self.replace_account(&old, &id);
@@ -68,7 +68,7 @@ impl ChatState {
             BackendEvent::SessionEnded(end) => {
                 account.ended = Some(end);
                 account.status = String::new();
-                account.connection = Connection::Offline("signed out by the server".into());
+                account.connection = Connection::Offline(t("app-signed-out-server").into());
             }
             BackendEvent::LoginFailed(reason) => {
                 if account.signing_in {
@@ -322,14 +322,33 @@ impl ChatState {
                 conversation,
                 query,
                 messages,
-                note,
+                reach,
                 done,
                 error,
             } => {
                 let open = is_active && active_conversation.as_ref() == Some(&conversation);
                 if let Some(search) = self.search.as_mut().filter(|s| open && s.query == query) {
                     search.messages = messages;
-                    search.note = note;
+                    search.reach = Some(reach);
+                    search.error = error;
+                    search.loading = !done;
+                }
+            }
+            TimelineEvent::FoundEverywhere {
+                query,
+                messages,
+                reach,
+                done,
+                error,
+            } => {
+                if let Some(search) = self
+                    .pages
+                    .messages
+                    .as_mut()
+                    .filter(|s| is_active && s.query == query)
+                {
+                    search.found = messages;
+                    search.reach = Some(reach);
                     search.error = error;
                     search.loading = !done;
                 }
@@ -395,6 +414,7 @@ impl ChatState {
                     self.dismiss_notification(&id, &conversation, thread, cx);
                 }
                 self.follow_hidden(&id, changes.unwrap_or_default(), cx);
+                self.follow_groups(&id, None);
                 self.reopen_active_chats(&id);
                 self.joined_from_outside(&id, outside);
                 self.open_ready_conversation(cx);
@@ -406,6 +426,9 @@ impl ChatState {
                 cx.emit(ChatEvent::ConversationReady(id));
             }
             RoomEvent::NotReady(why) => cx.emit(ChatEvent::NotReady(id, why)),
+            RoomEvent::MoveRefused { conversation, to } => {
+                self.move_refused(&id, &conversation, to.as_deref(), cx)
+            }
             RoomEvent::ConversationUpserted(mut conversation) => {
                 if is_active && active_conversation.as_ref() == Some(&conversation.id) {
                     conversation.unread = conversation.thread_unread.values().sum();
@@ -414,11 +437,13 @@ impl ChatState {
                 let read = read_since(account, std::slice::from_ref(&conversation));
                 let changes = counts.then(|| changes(account, std::slice::from_ref(&conversation)));
                 account.request_avatars(conversation.avatar.as_ref());
+                let upserted = conversation.id.clone();
                 account.conversations.upsert(conversation);
                 for (conversation, thread) in read {
                     self.dismiss_notification(&id, &conversation, thread, cx);
                 }
                 self.follow_hidden(&id, changes.unwrap_or_default(), cx);
+                self.follow_groups(&id, Some(&upserted));
                 self.reopen_active_chats(&id);
                 self.joined_from_outside(&id, outside);
                 self.open_ready_conversation(cx);
@@ -514,7 +539,7 @@ impl ChatState {
                     (Some(_), Ok(())) => self.pages.room_form = None,
                     // Closed meanwhile: only trouble is worth telling.
                     (None, Err(error)) => {
-                        self.set_notice(format!("The settings were not saved: {error}"), cx)
+                        self.set_notice(tr!("app-settings-not-saved", error = error), cx)
                     }
                     (None, Ok(())) => {}
                 }
@@ -723,7 +748,7 @@ impl ChatState {
                 account.packs.listed.insert(conversation, packs);
             }
             MediaEvent::PackFailed(reason) => {
-                self.error = Some(format!("Could not change the pack: {reason}"));
+                self.error = Some(tr!("app-could-not-change-pack", reason = reason));
             }
         }
     }

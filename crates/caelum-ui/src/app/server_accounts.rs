@@ -9,6 +9,7 @@ use gpui::{Context, ParentElement as _, SharedString, Styled as _, div};
 
 use super::rooms::Confirm;
 use super::{CaelumApp, action_chip};
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::layout::word_chip_row;
 use crate::theme::{Palette, Type as _};
@@ -18,8 +19,8 @@ use crate::zoom::px;
 /// What the part about someone's account on the server is called.
 pub(super) fn title(user: &str) -> SharedString {
     match user.split_once(':') {
-        Some((_, server)) => format!("As administrator of {server}").into(),
-        None => "As administrator".into(),
+        Some((_, server)) => tr!("server-account-as-administrator-of", server = server).into(),
+        None => t("server-account-administrator").into(),
     }
 }
 
@@ -44,8 +45,8 @@ impl CaelumApp {
             return Some(part.child(self.render_account_question(asked, name, palette, cx)));
         }
         let state = match (account.suspended, account.locked) {
-            (_, Some(true)) => Some("This account is locked: nobody can use it."),
-            (Some(true), _) => Some("This account is suspended: it can only read."),
+            (_, Some(true)) => Some(t("server-account-account-locked-nobody-use")),
+            (Some(true), _) => Some(t("server-account-account-suspended-read")),
             _ => None,
         };
         let mut chips = word_chip_row();
@@ -54,7 +55,10 @@ impl CaelumApp {
                 "account-suspend",
                 Confirm::Suspend(user.to_owned()),
                 on,
-                ["Suspend", "Lift suspension"],
+                [
+                    t("server-account-suspend"),
+                    t("server-account-lift-suspension"),
+                ],
                 [Icon::Pause, Icon::Play],
                 palette,
                 cx,
@@ -65,7 +69,10 @@ impl CaelumApp {
                 "account-lock",
                 Confirm::Lock(user.to_owned()),
                 on,
-                ["Lock account", "Unlock account"],
+                [
+                    t("server-account-lock-account"),
+                    t("server-account-unlock-account"),
+                ],
                 [Icon::Lock, Icon::LockOpen],
                 palette,
                 cx,
@@ -77,9 +84,9 @@ impl CaelumApp {
                 action_chip(
                     "account-seen".into(),
                     if shown {
-                        "Hide sessions"
+                        t("server-account-hide-sessions")
                     } else {
-                        "Show sessions"
+                        t("server-account-show-sessions")
                     },
                     Some(icon(Icon::MonitorSmartphone, 14., palette.foreground)),
                     palette,
@@ -160,17 +167,12 @@ impl CaelumApp {
     ) -> gpui::Div {
         let (question, label) = match asked {
             Confirm::Lock(_) => (
-                format!(
-                    "Lock {name}’s account? No device of theirs can use it until you unlock it."
-                ),
-                "Lock",
+                tr!("server-account-lock-account-no-device", name = name),
+                t("server-account-lock"),
             ),
             _ => (
-                format!(
-                    "Suspend {name}’s account? They can still read, but not write, join rooms or \
-                     change their profile, until you lift it."
-                ),
-                "Suspend",
+                tr!("server-account-suspend-account-read-but", name = name),
+                t("server-account-suspend"),
             ),
         };
         let asked = asked.clone();
@@ -194,7 +196,7 @@ impl CaelumApp {
                     .child(
                         button(
                             "account-cancel",
-                            "Cancel",
+                            t("cancel"),
                             ButtonKind::Outline,
                             palette,
                             cx.listener(|this, _, _, cx| {
@@ -227,11 +229,14 @@ fn render_seen(seen: &[SeenFrom], palette: &Palette) -> gpui::Div {
     let muted = palette.muted_foreground;
     let list = div().flex().flex_col().gap_2();
     if seen.is_empty() {
-        let none = "The server knows of none.";
+        let none = t("server-account-server-knows-none");
         return list.child(div().t_small().text_color(muted).child(none));
     }
     list.children(seen.iter().map(|from| {
-        let ip = from.ip.as_deref().unwrap_or("Unknown address");
+        let ip = from
+            .ip
+            .as_deref()
+            .unwrap_or(t("server-account-unknown-address"));
         let when = from.last_seen_ms.map(crate::settings::last_seen);
         div()
             .flex()

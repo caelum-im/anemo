@@ -11,6 +11,7 @@ use gpui::{
 };
 
 use super::{SettingsEvent, SettingsPanel, answers, field_with_button};
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::layout::{Edge as _, row_gap};
 use crate::motion::HoverFadeExt as _;
@@ -29,11 +30,7 @@ impl SettingsPanel {
         self.chat.update(cx, |chat, cx| {
             match LinkedAddress::parse(&typed) {
                 Some(address) => chat.link_address(&id, AccountCommand::AddAddress(address)),
-                None => chat.linking_failed(
-                    &id,
-                    "Enter an email address, or a phone number that starts with + and the \
-                         country's code.",
-                ),
+                None => chat.linking_failed(&id, t("account-enter-email-address-phone")),
             }
             cx.notify();
         });
@@ -69,13 +66,13 @@ impl SettingsPanel {
         let new = self.new_password.read(cx).value().to_string();
         let repeat = self.repeat_password.read(cx).value().to_string();
         self.password_problem = if current.is_empty() {
-            Some("Enter your current password.")
+            Some(t("account-enter-current-password"))
         } else if new.chars().count() < 8 {
-            Some("Choose a new password of at least 8 characters.")
+            Some(t("account-choose-new-password-least"))
         } else if new != repeat {
-            Some("The new passwords do not match.")
+            Some(t("new-passwords-not-match"))
         } else if new == current {
-            Some("The new password is the one you have.")
+            Some(t("account-new-password"))
         } else {
             None
         };
@@ -118,17 +115,19 @@ impl SettingsPanel {
         let muted = palette.muted_foreground;
         let mut column = div().flex().flex_col().gap_3();
         match &account.login.page {
-            None => return column.child(div().t_small().text_color(muted).child("Loading…")),
+            None => return column.child(div().t_small().text_color(muted).child(t("loading"))),
             Some(Some(url)) => {
                 let url = url.clone();
                 return column
-                    .child(div().t_small().text_color(muted).child(
-                        "Your server manages your password on its own page, where you \
-                         change it.",
-                    ))
+                    .child(
+                        div()
+                            .t_small()
+                            .text_color(muted)
+                            .child(t("account-server-manages-password-own")),
+                    )
                     .child(div().flex().child(button(
                         "settings-password-page",
-                        "Open your server's page",
+                        t("account-open-servers-page"),
                         ButtonKind::Secondary,
                         palette,
                         cx.listener(move |this, _, _, cx| this.hooks.open_url(&url, cx)),
@@ -136,18 +135,22 @@ impl SettingsPanel {
             }
             Some(None) => {}
         }
-        let others = "Your other sessions will be signed out.";
+        let others = t("account-other-sessions-signed-out");
         column = column.child(div().t_small().text_color(muted).child(others));
         for (id, label, input) in [
             (
                 "settings-password-current",
-                "Current password",
+                t("account-current-password"),
                 &self.current_password,
             ),
-            ("settings-password-new", "New password", &self.new_password),
+            (
+                "settings-password-new",
+                t("new-password"),
+                &self.new_password,
+            ),
             (
                 "settings-password-repeat",
-                "New password again",
+                t("account-new-password-again"),
                 &self.repeat_password,
             ),
         ] {
@@ -156,7 +159,7 @@ impl SettingsPanel {
         let outcome = match (&self.password_problem, &account.login.password_changed) {
             (Some(problem), _) => Some((problem.to_string(), palette.destructive)),
             (None, Some(Err(e))) => Some((e.clone(), palette.destructive)),
-            (None, Some(Ok(()))) => Some(("Your password is changed.".to_owned(), palette.brand)),
+            (None, Some(Ok(()))) => Some((t("account-password-changed").to_owned(), palette.brand)),
             (None, None) => None,
         };
         if let Some((text, color)) = outcome {
@@ -164,7 +167,7 @@ impl SettingsPanel {
         }
         column.child(div().flex().child(button(
             "settings-password-change",
-            "Change password",
+            t("change-password"),
             ButtonKind::Secondary,
             palette,
             cx.listener(|this, _, _, cx| this.change_password(cx)),
@@ -183,14 +186,14 @@ impl SettingsPanel {
         let small = |text: SharedString, color| div().t_small().text_color(color).child(text);
         let mut column = div().flex().flex_col().gap_3();
         match &account.login.page {
-            None => return column.child(small("Loading…".into(), muted)),
+            None => return column.child(small(t("loading").into(), muted)),
             Some(Some(url)) => {
                 let url = url.clone();
                 return column
-                    .child(small("Your server's page has these.".into(), muted))
+                    .child(small(t("account-servers-page").into(), muted))
                     .child(div().flex().child(button(
                         "settings-addresses-page",
-                        "Open your server's page",
+                        t("account-open-servers-page"),
                         ButtonKind::Secondary,
                         palette,
                         cx.listener(move |this, _, _, cx| this.hooks.open_url(&url, cx)),
@@ -198,14 +201,11 @@ impl SettingsPanel {
             }
             Some(None) => {}
         }
-        column = column.child(small(
-            "Your server can use these to let you reset a forgotten password.".into(),
-            muted,
-        ));
+        column = column.child(small(t("account-server-use-let-reset").into(), muted));
         match &account.login.addresses {
-            None => column = column.child(small("Loading…".into(), muted)),
+            None => column = column.child(small(t("loading").into(), muted)),
             Some(Err(e)) => {
-                let text = format!("Couldn’t list your addresses: {e}");
+                let text = tr!("account-couldnt-list-addresses", error = e);
                 column = column.child(small(text.into(), palette.destructive));
             }
             Some(Ok(addresses)) => {
@@ -220,9 +220,13 @@ impl SettingsPanel {
             Linking::Enter { .. } => {
                 column = column.child(field_with_button(
                     "settings-address",
-                    "Add an email address or phone number",
+                    t("account-add-email-address-phone"),
                     &self.address,
-                    if working { "Adding…" } else { "Add" },
+                    if working {
+                        t("account-adding")
+                    } else {
+                        t("add")
+                    },
                     palette,
                     window,
                     cx,
@@ -232,18 +236,15 @@ impl SettingsPanel {
             Linking::Confirm { address, code, .. } => {
                 let shown = address.shown();
                 let explain = if *code {
-                    format!("Your server sent a code to {shown}. Enter it with your password.")
+                    tr!("account-server-sent-code-enter", shown = shown)
                 } else {
-                    format!(
-                        "Your server sent a message to {shown}. Open the link in it, then \
-                         enter your password here."
-                    )
+                    tr!("account-server-sent-message-open", shown = shown)
                 };
                 column = column.child(small(explain.into(), palette.foreground));
                 if *code {
                     column = column.child(text_field(
                         "settings-address-code",
-                        "Code",
+                        t("account-code"),
                         &self.address_code,
                         palette,
                         window,
@@ -253,7 +254,7 @@ impl SettingsPanel {
                 column = column
                     .child(text_field(
                         "settings-address-password",
-                        "Password",
+                        t("part-password"),
                         &self.address_password,
                         palette,
                         window,
@@ -262,7 +263,7 @@ impl SettingsPanel {
                     .child(answers(vec![
                         button(
                             "settings-address-cancel",
-                            "Cancel",
+                            t("cancel"),
                             ButtonKind::Outline,
                             palette,
                             cx.listener(|this, _, _, cx| {
@@ -272,7 +273,11 @@ impl SettingsPanel {
                         .into_any_element(),
                         button(
                             "settings-address-confirm",
-                            if working { "Adding…" } else { "Add address" },
+                            if working {
+                                t("account-adding")
+                            } else {
+                                t("account-add-address")
+                            },
                             ButtonKind::Primary,
                             palette,
                             cx.listener(|this, _, _, cx| this.confirm_address(cx)),
@@ -307,22 +312,20 @@ impl SettingsPanel {
                     div()
                         .t_small()
                         .text_color(palette.foreground)
-                        .child(format!(
-                            "Remove {shown}? You can no longer reset your password with it."
-                        )),
+                        .child(tr!("account-remove-no-longer-reset", shown = shown)),
                 )
                 .child(answers(vec![
                     button(
                         "settings-address-keep",
-                        "Cancel",
+                        t("cancel"),
                         ButtonKind::Outline,
                         palette,
-                        cx.listener(|this, _, _, cx| this.back(false, cx)),
+                        cx.listener(|this, _, _, cx| _ = this.cancel(cx)),
                     )
                     .into_any_element(),
                     button(
                         "settings-address-remove",
-                        "Remove",
+                        t("remove"),
                         ButtonKind::Danger,
                         palette,
                         cx.listener(move |this, _, _, cx| {
@@ -351,7 +354,7 @@ impl SettingsPanel {
             )
             .child(button(
                 gpui::ElementId::Name(format!("remove-address-{shown}").into()),
-                "Remove",
+                t("remove"),
                 ButtonKind::Outline,
                 palette,
                 cx.listener(move |this, _, _, cx| {
@@ -391,11 +394,11 @@ impl SettingsPanel {
         };
         let contacts = support.contacts.iter().enumerate().map(|(ix, contact)| {
             let role = match contact.role {
-                SupportRole::Admin => "Administrator",
-                SupportRole::Security => "Security",
-                SupportRole::Moderator => "Moderator",
-                SupportRole::DataProtection => "Data protection",
-                SupportRole::Other => "Contact",
+                SupportRole::Admin => t("account-administrator"),
+                SupportRole::Security => t("account-security"),
+                SupportRole::Moderator => t("role-moderator"),
+                SupportRole::DataProtection => t("account-data-protection"),
+                SupportRole::Other => t("account-contact"),
             };
             let address = contact.address.clone().map(|address| {
                 let id = format!("support-address-{ix}");
@@ -440,13 +443,16 @@ impl SettingsPanel {
                 div()
                     .t_small()
                     .text_color(palette.muted_foreground)
-                    .child(format!("Whom {} says to turn to.", support.server)),
+                    .child(tr!(
+                        "account-whom-says-turn",
+                        server = support.server.as_str()
+                    )),
             )
             .children(contacts)
             .children(support.page.clone().map(|page| {
                 div().flex().child(button(
                     "support-page",
-                    "Open the support page",
+                    t("account-open-support-page"),
                     ButtonKind::Secondary,
                     palette,
                     cx.listener(move |this, _, _, cx| this.hooks.open_url(&page, cx)),
@@ -466,16 +472,15 @@ impl SettingsPanel {
         let server_page = account.login.page.clone().flatten();
         if !self.deleting {
             let explain = if server_page.is_some() {
-                "Close the account on your server's page. Nobody can sign in to it again."
+                t("account-close-account-servers-page")
             } else {
-                "Close the account on its server for good. Nobody can sign in to it again, and \
-                 you are signed out here."
+                t("account-close-account-server-good")
             };
             return column
                 .child(div().t_small().text_color(muted).child(explain))
                 .child(div().flex().child(button(
                     "settings-delete",
-                    "Delete account…",
+                    t("account-delete-account"),
                     ButtonKind::Danger,
                     palette,
                     cx.listener(move |this, _, window, cx| {
@@ -502,19 +507,13 @@ impl SettingsPanel {
             .p_3()
             .rounded(px(10.))
             .bg(palette.destructive.opacity(0.1))
-            .child(
-                div()
-                    .t_small()
-                    .text_color(palette.foreground)
-                    .child(format!(
-                        "Delete {} for good? Your messages and contacts on the server go with it, \
-                 and the address may never work again. Enter your password to confirm.",
-                        account.user_id
-                    )),
-            )
+            .child(div().t_small().text_color(palette.foreground).child(tr!(
+                "account-delete-good-messages-contacts",
+                user = account.user_id.as_str()
+            )))
             .child(text_field(
                 "settings-delete-password",
-                "Password",
+                t("part-password"),
                 &self.delete_password,
                 palette,
                 window,
@@ -531,7 +530,7 @@ impl SettingsPanel {
         column.child(answers(vec![
             button(
                 "settings-delete-cancel",
-                "Cancel",
+                t("cancel"),
                 ButtonKind::Outline,
                 palette,
                 cx.listener(|this, _, _, cx| {
@@ -542,7 +541,7 @@ impl SettingsPanel {
             .into_any_element(),
             button(
                 "settings-delete-confirm",
-                "Delete for good",
+                t("account-delete-good"),
                 ButtonKind::Danger,
                 palette,
                 cx.listener(|this, _, _, cx| this.delete_account(cx)),

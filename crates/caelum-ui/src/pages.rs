@@ -53,6 +53,28 @@ pub struct Inner<P> {
     pub of: P,
 }
 
+/// Something a search found in the pages.
+pub struct Found<P> {
+    pub page: P,
+    /// The part of the page that it is in, by its title.
+    pub part: &'static str,
+    pub name: &'static str,
+    /// Where it is, in words.
+    pub place: SharedString,
+}
+
+/// A search over the list of pages.
+pub struct Find<P> {
+    pub field: AnyElement,
+    /// What shows in the list's place, while there is something to look for.
+    pub found: Option<Vec<Found<P>>>,
+    /// What it says where that is nothing.
+    pub nothing: SharedString,
+    pub go: Go<P>,
+}
+
+/// Goes to a part of a page.
+type Go<P> = Rc<dyn Fn(P, &'static str, &mut Window, &mut App)>;
 type Pick<P> = Rc<dyn Fn(Option<P>, &mut Window, &mut App)>;
 type Close = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -64,6 +86,7 @@ pub struct Pages<P> {
     pub inner: Vec<Inner<P>>,
     /// The page the user went to.
     pub chosen: Option<P>,
+    pub find: Option<Find<P>>,
     pub narrow: bool,
     /// Goes to a page or, on a phone, back to the list.
     pub pick: Pick<P>,
@@ -116,22 +139,102 @@ impl<P: Copy + PartialEq + 'static> Pages<P> {
         .justify_start()
         .gap_3()
         .w_full()
-        .h(target_size(space::FIELD))
+        .min_h(target_size(space::FIELD))
         .px_2()
+        .py_1()
         .rounded(px(6.))
         .t_name()
         .text_color(palette.foreground)
         .cursor_pointer()
         .on_click(move |_, window, cx| pick(Some(page), window, cx))
         .child(icon(entry.glyph, 18., palette.muted_foreground))
-        .child(div().flex_1().min_w_0().truncate().child(entry.label))
+        // On two lines where a language has longer words.
+        .child(div().flex_1().min_w_0().line_clamp(2).child(entry.label))
         .when(self.narrow, |row| {
             row.child(icon(Icon::ChevronRight, 16., palette.faint))
         })
         .hover_fade(rest, if on { rest } else { palette.fill_hover })
     }
 
-    fn list(&self, palette: &Palette) -> gpui::Stateful<gpui::Div> {
+    /// What was found, which leads to where it is.
+    fn found_row(
+        &self,
+        ix: usize,
+        found: &Found<P>,
+        go: &Go<P>,
+        palette: &Palette,
+    ) -> impl IntoElement + use<P> {
+        let (page, part, go) = (found.page, found.part, go.clone());
+        let id = format!("{}-found-{ix}", self.id);
+        Button::new(gpui::ElementId::Name(id.clone().into()))
+            .debug_selector(move || id.clone())
+            .accessibility_label(format!("{}, {}", found.name, found.place))
+            .flex()
+            .flex_col()
+            .flex_none()
+            .items_start()
+            .w_full()
+            .px_2()
+            .py(px(if self.narrow { 10. } else { 6. }))
+            .rounded(px(6.))
+            .text_color(palette.foreground)
+            .cursor_pointer()
+            .on_click(move |_, window, cx| go(page, part, window, cx))
+            .child(div().w_full().t_name().child(found.name))
+            .when(!found.place.is_empty(), |row| {
+                row.child(
+                    div()
+                        .w_full()
+                        .truncate()
+                        .t_meta()
+                        .text_color(palette.muted_foreground)
+                        .child(found.place.clone()),
+                )
+            })
+            .hover_fade(gpui::transparent_black(), palette.fill_hover)
+    }
+
+    /// The list of pages, under the search, or what that found.
+    fn list(&mut self, palette: &Palette) -> gpui::Div {
+        let find = self.find.take();
+        let (field, found) = match find {
+            Some(find) => (
+                Some(find.field),
+                find.found.map(|f| (f, find.go, find.nothing)),
+            ),
+            None => (None, None),
+        };
+        let below = match found {
+            Some((found, _, nothing)) if found.is_empty() => div()
+                .p_4()
+                .t_small()
+                .text_color(palette.muted_foreground)
+                .child(nothing)
+                .into_any_element(),
+            Some((found, go, _)) => div()
+                .id(gpui::ElementId::Name(format!("{}-found", self.id).into()))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .p_2()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .children(
+                    (found.iter().enumerate())
+                        .map(|(ix, found)| self.found_row(ix, found, &go, palette)),
+                )
+                .into_any_element(),
+            None => self.groups(palette).flex_1().min_h_0().into_any_element(),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .children(field.map(|field| div().flex_none().px_2().pt_2().child(field)))
+            .child(below)
+    }
+
+    fn groups(&self, palette: &Palette) -> gpui::Stateful<gpui::Div> {
         // The page that leads to the one that shows stays marked.
         let shown = self.inside().map(|i| i.of).or_else(|| self.shown());
         let groups = self.groups.iter().filter(|g| !g.entries.is_empty());
@@ -170,7 +273,7 @@ impl<P: Copy + PartialEq + 'static> Pages<P> {
     /// `content` builds the page that shows. `opened` runs from 0 to 1 as
     /// the dialog opens.
     pub fn render(
-        self,
+        mut self,
         hooks: &PlatformHooks,
         keep: &KeepInView,
         opened: f32,
@@ -202,7 +305,7 @@ impl<P: Copy + PartialEq + 'static> Pages<P> {
                 d.child(icon_button(
                     format!("{}-back", self.id),
                     Icon::ArrowLeft,
-                    "Back",
+                    t("back"),
                     palette,
                     move |_, window, cx| match to_list {
                         true => pick(inside.map(|(_, of)| of), window, cx),
@@ -225,7 +328,7 @@ impl<P: Copy + PartialEq + 'static> Pages<P> {
                     icon_button(
                         format!("{}-close", self.id),
                         Icon::X,
-                        "Close",
+                        t("close"),
                         palette,
                         move |_, window, cx| close(window, cx),
                     )
@@ -403,6 +506,7 @@ mod tests {
                 of: 1,
             }],
             chosen,
+            find: None,
             narrow,
             pick: Rc::new(|_, _, _| {}),
             close: Rc::new(|_, _| {}),

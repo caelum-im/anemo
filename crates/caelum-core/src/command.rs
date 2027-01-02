@@ -168,6 +168,12 @@ pub enum ConversationCommand {
     },
     /// Stop a `SearchFurther`.
     StopSearch(ConversationId),
+    /// Messages in every conversation that contain `query`, ignoring case;
+    /// answered by `FoundEverywhere`. Another search ends it, and one for
+    /// nothing only does that.
+    SearchEverywhere {
+        query: String,
+    },
     /// Look for the message a link is to, by its event ID (Matrix); answered
     /// by `MessageFound`.
     FindMessage {
@@ -211,11 +217,20 @@ pub enum ConversationCommand {
         conversation: ConversationId,
         show: Option<ShowPictures>,
     },
-    /// Put a conversation in a group, or take it out.
+    /// Mark a conversation that way, or no longer.
     SetTag {
         conversation: ConversationId,
         tag: ConversationTag,
         on: bool,
+    },
+    /// Put a conversation in the user's own group called `to` instead of
+    /// those called `from`, which it may be in. If it cannot go in the one,
+    /// it stays in the others, and
+    /// [`MoveRefused`](crate::RoomEvent::MoveRefused) says so.
+    MoveToGroup {
+        conversation: ConversationId,
+        from: Vec<String>,
+        to: Option<String>,
     },
     /// Leave a group conversation. The server need not keep it for the user
     /// (where

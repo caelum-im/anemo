@@ -138,7 +138,7 @@ impl CaelumApp {
         .debug_selector(|| "dismiss-translation".to_owned())
         .cursor_pointer()
         .text_color(palette.brand)
-        .child(t("translation-hide"))
+        .child(t("hide"))
         .accessibility_label(t("translation-hide-label"))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.translations.remove(&id);

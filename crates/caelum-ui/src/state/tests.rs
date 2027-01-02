@@ -1099,7 +1099,7 @@ fn search_results_answer_the_open_conversation_and_query(cx: &mut TestAppContext
                 conversation: room.clone(),
                 query: query.into(),
                 messages: vec![Message::text("1", "@ann:example.org", "lunch?", 1)],
-                note: Some("Only loaded messages.".into()),
+                reach: caelum_core::SearchReach::Loaded,
                 done,
                 error: None,
             })
@@ -1114,7 +1114,7 @@ fn search_results_answer_the_open_conversation_and_query(cx: &mut TestAppContext
         let search = chat.search.as_ref().unwrap();
         assert_eq!(search.messages.len(), 1);
         assert!(!search.loading);
-        assert_eq!(search.note.as_deref(), Some("Only loaded messages."));
+        assert_eq!(search.reach, Some(caelum_core::SearchReach::Loaded));
         chat.close_conversation(cx);
         assert!(chat.search.is_none());
     });
@@ -1146,7 +1146,7 @@ fn a_search_goes_on_through_older_history(cx: &mut TestAppContext) {
                 conversation: room.clone(),
                 query: "lunch".into(),
                 messages: vec![found("new", 9)],
-                note: Some("Only loaded messages.".into()),
+                reach: caelum_core::SearchReach::Loaded,
                 done: true,
                 error: None,
             }),
@@ -1422,10 +1422,7 @@ fn the_list_puts_favourites_first_and_low_priority_last_and_filters(cx: &mut Tes
             vec![
                 room("!low:x", |c| c.low_priority = true),
                 room("!plain:x", |_| {}),
-                room("!fav:x", |c| {
-                    c.favourite = true;
-                    c.tags = vec!["Work".into()];
-                }),
+                room("!fav:x", |c| c.favourite = true),
                 room("!unread:x", |c| c.marked_unread = true),
             ],
             cx,
@@ -1438,11 +1435,8 @@ fn the_list_puts_favourites_first_and_low_priority_last_and_filters(cx: &mut Tes
         assert_eq!(all.len(), 4);
         chat.set_list_filter(ListFilter::Unread, cx);
         assert_eq!(ids(chat), ["!unread:x"]);
-        chat.set_list_filter(ListFilter::Tag("Work".into()), cx);
-        assert_eq!(ids(chat), ["!fav:x"]);
         chat.set_list_filter(ListFilter::LowPriority, cx);
         assert_eq!(ids(chat), ["!low:x"]);
-        assert_eq!(chat.tags(), ["Work"]);
     });
 }
 
@@ -2302,7 +2296,7 @@ async fn two_people_talk_and_see_each_other(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_chosen_theme_outlasts_the_systems_and_a_restart(cx: &mut TestAppContext) {
-    use crate::theme::ThemeChoice;
+    use crate::theme::{Accent, Look, ThemeChoice};
     use gpui::WindowAppearance;
     cx.update(gpui_base::init);
     let dir = tempfile::tempdir().unwrap();
@@ -2315,21 +2309,23 @@ fn the_chosen_theme_outlasts_the_systems_and_a_restart(cx: &mut TestAppContext) 
     let chat = cx.new(|cx| ChatState::new(storage.clone(), cx));
     system(cx, WindowAppearance::Dark);
     assert!(dark(cx));
-    chat.update(cx, |chat, cx| chat.set_theme(ThemeChoice::Light, cx));
+    let light = Look {
+        theme: ThemeChoice::Light,
+        accent: Accent::Rose,
+        high_contrast: true,
+    };
+    chat.update(cx, |chat, cx| chat.set_look(light, cx));
     assert!(!dark(cx));
     system(cx, WindowAppearance::Dark);
     assert!(!dark(cx), "the system no longer decides");
 
     // As in a new process, which knows only what was saved.
-    cx.update(|cx| crate::theme::choose(ThemeChoice::System, cx));
+    cx.update(|cx| crate::theme::choose(Look::default(), cx));
     assert!(dark(cx));
     let chat = cx.new(|cx| ChatState::new(storage, cx));
-    assert_eq!(
-        chat.read_with(cx, |chat, _| chat.theme()),
-        ThemeChoice::Light
-    );
+    assert_eq!(chat.read_with(cx, |chat, _| chat.look()), light);
     assert!(!dark(cx));
-    chat.update(cx, |chat, cx| chat.set_theme(ThemeChoice::System, cx));
+    chat.update(cx, |chat, cx| chat.set_look(Look::default(), cx));
     assert!(dark(cx));
 }
 
@@ -2464,6 +2460,38 @@ fn a_new_device_takes_the_place_of_a_removed_one(cx: &mut TestAppContext) {
         assert_eq!(chat.active_account.as_ref(), Some(&new));
         let draft = (new, ConversationId("!a:example.org".into()), None);
         assert_eq!(chat.draft(&draft), Some("still writing"));
+    });
+}
+
+/// What was found is the other account's.
+#[gpui::test]
+fn signing_in_to_another_account_ends_the_search_of_all_rooms(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::new(dir.path(), false).unwrap();
+    let chat = cx.new(|cx| ChatState::new(storage, cx));
+    chat.update(cx, |chat, cx| {
+        let add = |chat: &mut ChatState, user: &str, cx: &mut _| {
+            chat.add_offline_account(Protocol::Matrix, user, vec![], cx)
+        };
+        let (first, commands) = add(chat, "@me:example.org", cx);
+        let (second, _commands) = add(chat, "@me:example.com", cx);
+        chat.account_mut(&second).unwrap().signing_in = true;
+        chat.active_account = Some(first.clone());
+        chat.search_everywhere("soup".into(), cx);
+        while commands.try_recv().is_ok() {}
+
+        let user_id = "@me:example.com".to_owned();
+        chat.apply(second.clone(), BackendEvent::LoggedIn { user_id }, cx);
+        assert_eq!(chat.active_account.as_ref(), Some(&second));
+        assert!(!chat.page_open());
+        let ends = |command| {
+            matches!(command, BackendCommand::Conversation(
+                caelum_core::ConversationCommand::SearchEverywhere { query }
+            ) if query.is_empty())
+        };
+        assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(ends));
+        chat.select_account(first, cx);
+        assert!(!chat.page_open());
     });
 }
 
@@ -2800,8 +2828,15 @@ fn a_backup_brings_an_account_back_as_another_device(cx: &mut TestAppContext) {
     chat.update(cx, |chat, cx| {
         assert!(chat.restore_backup(&file, "wrong horse", cx).is_err());
         assert!(chat.accounts.is_empty());
+        // What another account searched for is not the restored one's.
+        let user = "@other:example.org";
+        let (other, _commands) = chat.add_offline_account(Protocol::Matrix, user, vec![], cx);
+        chat.active_account = Some(other.clone());
+        chat.search_everywhere("soup".into(), cx);
         let said = chat.restore_backup(&file, "correct horse", cx).unwrap();
         assert_eq!(said, "Restored @me:example.org.");
+        assert!(!chat.page_open());
+        chat.remove_account(&other, cx);
         let restored = chat.accounts[0].id.clone();
         assert_ne!(restored, id);
         assert_eq!(chat.active_account.as_ref(), Some(&restored));

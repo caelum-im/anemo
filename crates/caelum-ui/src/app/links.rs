@@ -11,6 +11,7 @@ use gpui::{ClipboardItem, Context, Window};
 
 use super::CaelumApp;
 use super::open::Seeking;
+use crate::i18n::{t, tr};
 use crate::state::Connection;
 
 /// Whether `url` is of the scheme that the system opens this app for.
@@ -48,11 +49,11 @@ impl CaelumApp {
         };
         cx.write_to_clipboard(ClipboardItem::new_string(link));
         self.chat
-            .update(cx, |chat, cx| chat.set_notice("Link copied".into(), cx));
+            .update(cx, |chat, cx| chat.set_notice(t("link-copied").into(), cx));
     }
 
     fn link_leads_nowhere(&mut self, cx: &mut Context<Self>) {
-        let text = format!("{} cannot tell where that link leads.", app().name);
+        let text = tr!("link-cannot-tell-link-leads", app = app().name);
         self.chat.update(cx, |chat, cx| chat.set_notice(text, cx));
     }
 

@@ -9,6 +9,8 @@ mod waiting;
 use std::sync::Arc;
 
 use crate::about::AboutPanel;
+use crate::hints::hint;
+use crate::i18n::t;
 use crate::zoom::px;
 use caelum_core::{
     AccountId, LoginRequest, PasswordReset, Protocol, SessionEnd, SignInCode, SignInQr,
@@ -30,22 +32,45 @@ use crate::widgets::target_size;
 /// the browser in a new tab, which it may block as a pop-up.
 #[cfg(not(target_family = "wasm"))]
 mod browser_sign_in {
-    pub const BUTTON: &str = "Continue in the browser";
-    pub const HINT: &str = "Use your browser for single sign-on.";
-    pub const WAIT_TITLE: &str = "Continue in your browser";
-    pub const WAIT_TEXT: &str = "Sign in on your homeserver's page, which opened in your browser.";
-    pub const STEP_TEXT: &str = "Your server has one more step on its own page, which opened in \
-                                 your browser.";
+    use crate::i18n::{t, tr};
+
+    pub fn button() -> &'static str {
+        t("login-browser")
+    }
+    pub fn hint() -> &'static str {
+        t("login-browser-about")
+    }
+    pub fn wait_title() -> &'static str {
+        t("login-browser-wait")
+    }
+    pub fn wait_text() -> &'static str {
+        t("login-browser-wait-about")
+    }
+    /// Once one step there is done, `app` creates the account.
+    pub fn step_text(app: &str) -> String {
+        tr!("login-browser-step", app = app)
+    }
 }
 #[cfg(target_family = "wasm")]
 mod browser_sign_in {
-    pub const BUTTON: &str = "Sign in on the server's page";
-    pub const HINT: &str = "Opens in a new tab, for single sign-on.";
-    pub const WAIT_TITLE: &str = "Continue in the new tab";
-    pub const WAIT_TEXT: &str = "Sign in on your homeserver's page, in the tab that opened. If \
-                                 the browser blocked it, open it again.";
-    pub const STEP_TEXT: &str = "Your server has one more step on its own page, in the tab that \
-                                 opened. If the browser blocked it, open it again.";
+    use crate::i18n::{t, tr};
+
+    pub fn button() -> &'static str {
+        t("login-tab")
+    }
+    pub fn hint() -> &'static str {
+        t("login-tab-about")
+    }
+    pub fn wait_title() -> &'static str {
+        t("login-tab-wait")
+    }
+    pub fn wait_text() -> &'static str {
+        t("login-tab-wait-about")
+    }
+    /// Once one step there is done, `app` creates the account.
+    pub fn step_text(app: &str) -> String {
+        tr!("login-tab-step", app = app)
+    }
 }
 
 /// How the user signs in.
@@ -82,20 +107,9 @@ struct Again {
 impl Again {
     fn text(&self) -> &'static str {
         match self.end {
-            SessionEnd::DeviceKept => {
-                "Your server asks you to sign in again. Your messages and their keys are still \
-                 on this device."
-            }
-            SessionEnd::DeviceRemoved => {
-                "Your server removed this device, so signing in makes it a new one. To read \
-                 earlier encrypted messages, it needs your recovery key or another device of \
-                 yours. Messages that were still waiting to be sent are lost."
-            }
-            SessionEnd::NotSignedInYet => {
-                "This account came from a backup. Signing in makes this a new device of yours. \
-                 To read earlier encrypted messages, it needs your recovery key or another \
-                 device of yours."
-            }
+            SessionEnd::DeviceKept => t("login-server-asks-sign-again"),
+            SessionEnd::DeviceRemoved => t("login-server-removed-device-signing"),
+            SessionEnd::NotSignedInYet => t("login-account-came-backup-signing"),
         }
     }
 }
@@ -163,13 +177,10 @@ impl LoginView {
         let user = cx.new(|cx| InputState::new(window, cx).placeholder("@you:matrix.org"));
         let backup_passphrase = cx.new(|cx| InputState::new(window, cx).masked(true));
         let server = cx.new(|cx| InputState::new(window, cx).placeholder("matrix.org"));
-        let password = cx.new(|cx| {
-            InputState::new(window, cx)
-                .masked(true)
-                .placeholder("Password")
-        });
-        let token =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Only if your server asks"));
+        let password = cx.new(|cx| InputState::new(window, cx).masked(true));
+        hint(&password, || t("part-password"), window, cx);
+        let token = cx.new(|cx| InputState::new(window, cx));
+        hint(&token, || t("login-server-asks"), window, cx);
 
         let digits = cx.new(|cx| InputState::new(window, cx).placeholder("00"));
         let email = cx.new(|cx| InputState::new(window, cx).placeholder("you@example.org"));
@@ -512,7 +523,7 @@ impl LoginView {
         // Away from the form, the server's page asks who the user is.
         let browser = way != Way::Password;
         if browser && request.user.is_empty() && request.server.is_empty() {
-            self.error = Some("Enter your full user ID, or your homeserver.".into());
+            self.error = Some(t("login-enter-full-user-id").into());
             self.show_server = true;
             cx.notify();
             return;
@@ -521,17 +532,17 @@ impl LoginView {
             request.user.is_empty() || request.reset.as_ref().is_some_and(|r| r.email.is_empty());
         if !browser && (nobody || request.password.is_empty()) {
             let error = match (self.form, &self.again) {
-                (Form::Reset, _) => "Enter your email address and a new password.",
-                (Form::Register, _) => "Choose a user name and a password.",
-                (Form::SignIn, None) => "Enter your user name and password.",
-                (Form::SignIn, Some(_)) => "Enter your password.",
+                (Form::Reset, _) => t("login-enter-email-address-new"),
+                (Form::Register, _) => t("login-choose-both"),
+                (Form::SignIn, None) => t("login-enter-user-name-password"),
+                (Form::SignIn, Some(_)) => t("login-enter-password"),
             };
             self.error = Some(error.into());
             cx.notify();
             return;
         }
         if request.reset.is_some() && self.again.is_none() && request.server.is_empty() {
-            self.error = Some("Enter the homeserver your account is on.".into());
+            self.error = Some(t("login-enter-homeserver-account").into());
             cx.notify();
             return;
         }
@@ -541,7 +552,7 @@ impl LoginView {
             && request.server.is_empty()
             && !request.user.contains(':')
         {
-            self.error = Some("Enter the homeserver to create the account on.".into());
+            self.error = Some(t("login-enter-homeserver-create-account").into());
             self.show_server = true;
             cx.notify();
             return;

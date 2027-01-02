@@ -18,6 +18,13 @@ impl CaelumApp {
             .update(cx, |chat, cx| chat.demo_previews(&image, cx));
     }
 
+    /// Shows the interface in the language with this code.
+    pub fn demo_language(&mut self, code: &str, cx: &mut Context<Self>) {
+        let language = crate::i18n::Language::from_code(code);
+        self.chat
+            .update(cx, |chat, cx| chat.set_language(language, cx));
+    }
+
     /// Shows what each thing in the design review room takes.
     pub fn demo_permissions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.chat.update(cx, |chat, cx| {
@@ -29,6 +36,35 @@ impl CaelumApp {
             )
         });
         self.follow_room_form(window, cx);
+    }
+
+    /// Opens a room whose messages and members did not load yet.
+    pub fn demo_waiting(&mut self, cx: &mut Context<Self>) {
+        let room = caelum_core::Conversation::new(
+            "!release:example.org",
+            "Release notes",
+            ConversationKind::Group,
+        );
+        let id = room.id.clone();
+        self.chat.update(cx, |chat, cx| {
+            let event = caelum_core::RoomEvent::ConversationUpserted(room);
+            chat.demo_event(Protocol::Matrix, event.into(), cx);
+        });
+        self.open_conversation(id, cx);
+    }
+
+    /// Takes a conversation off the list.
+    pub fn demo_close(
+        &mut self,
+        id: caelum_core::ConversationId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let account = self.chat.read(cx).active();
+        let chat = account.and_then(|a| a.conversations.get(&id)).cloned();
+        if let Some(chat) = chat {
+            self.close_chat(&chat, window, cx);
+        }
     }
 
     /// Shows the calendar to go to a day from.
@@ -174,6 +210,11 @@ impl CaelumApp {
         self.submit_search(cx);
     }
 
+    /// Searches all conversations for `query`, as if the user typed it.
+    pub fn demo_search_all(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_search_all(Some(query.to_owned()), window, cx);
+    }
+
     /// Searches the public rooms of a network the server is bridged to.
     pub fn demo_directory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_directory(window, cx);
@@ -186,6 +227,14 @@ impl CaelumApp {
     /// Opens the details of the open conversation.
     pub fn demo_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle_details(window, cx);
+    }
+
+    /// Shows the pictures of the open conversation, or its files.
+    pub fn demo_files(&mut self, pictures: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_side(SideTab::Files, window, cx);
+        if !pictures {
+            self.open.files_shown = super::info::files::FileKind::Files;
+        }
     }
 
     /// Shows who is in the open conversation.
@@ -259,6 +308,13 @@ impl CaelumApp {
                 }
             });
         }
+    }
+
+    /// Opens the settings and looks for `query` in them.
+    pub fn demo_settings_find(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.demo_settings(None, window, cx);
+        self.settings
+            .update(cx, |panel, cx| panel.demo_find(query, window, cx));
     }
 
     /// Opens the settings of the open room, at the page called `page` or as
@@ -361,6 +417,30 @@ impl CaelumApp {
         });
         self.chat.update(cx, |chat, cx| {
             chat.demo_event(Protocol::Matrix, crate::demo::mention_matches(), cx)
+        });
+    }
+
+    /// Selects a word of what is being written, for the bar that marks it,
+    /// which shows its colours with `colors`.
+    pub fn demo_format(&mut self, colors: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_composer("The **new** screens are in".into(), window, cx);
+        self.composer.update(cx, |composer, cx| {
+            composer.focus(window, cx);
+            composer.set_selected_range(6..9, cx);
+        });
+        self.open.coloring = colors;
+        cx.notify();
+    }
+
+    /// Chooses the high-contrast theme and another accent.
+    pub fn demo_high_contrast(&mut self, cx: &mut Context<Self>) {
+        self.chat.update(cx, |chat, cx| {
+            let look = crate::theme::Look {
+                accent: crate::theme::Accent::Violet,
+                high_contrast: true,
+                ..chat.look()
+            };
+            chat.set_look(look, cx);
         });
     }
 

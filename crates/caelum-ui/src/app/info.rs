@@ -2,13 +2,13 @@
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
 //! A conversation's details: what it is, how it notifies, how it is
-//! encrypted, where the user files it and how to leave it; and in a tab of
-//! their own, who is in it. A panel beside the timeline on wide windows, a
+//! encrypted, where the user files it and how to leave it; and in tabs of
+//! their own, who is in it and what pictures and files it has. A panel beside the timeline on wide windows, a
 //! screen of its own on phones.
 
 use std::rc::Rc;
 
-use crate::i18n::t;
+use crate::i18n::{t, tr};
 use crate::layout::{Edge as _, header, word_chip_row};
 use crate::theme::space;
 use crate::zoom::px;
@@ -25,7 +25,7 @@ use gpui::{
 };
 
 use super::rooms::typed_reason;
-use super::{CaelumApp, Detail, Panel, SIDE_WIDTH, SideTab, action_chip};
+use super::{CaelumApp, Detail, Panel, SideTab, action_chip};
 use crate::icons::{Icon, icon};
 use crate::motion::HoverFadeExt as _;
 use crate::rich::{Clicks, Pictures, RichColors};
@@ -35,6 +35,7 @@ use crate::widgets::{
     selectable, switch_row,
 };
 
+pub(super) mod files;
 pub(super) mod people;
 
 /// What a room or a space is about, with links that open.
@@ -135,31 +136,31 @@ fn protection(conversation: &Conversation) -> Option<Protection> {
     let name = &conversation.name;
     let Some(peer) = &conversation.peer else {
         return conversation.encrypted.then(|| Protection {
-            title: "Encryption",
+            title: t("encryption"),
             glyph: Icon::Lock,
             tone: ProtectionTone::Good,
-            text: "Messages are end-to-end encrypted.".to_owned(),
+            text: t("info-messages-end-end-encrypted").to_owned(),
         });
     };
     let (glyph, tone, text) = match peer.trust {
         IdentityTrust::Verified => (
             Icon::ShieldCheck,
             ProtectionTone::Good,
-            format!("You verified {name}."),
+            tr!("info-verified", name = name),
         ),
         IdentityTrust::Unverified => (
             Icon::Shield,
             ProtectionTone::Neutral,
-            format!("{name} is not verified yet."),
+            tr!("info-not-verified-yet", name = name),
         ),
         IdentityTrust::Changed => (
             Icon::ShieldAlert,
             ProtectionTone::Bad,
-            format!("{name}'s identity changed since you verified them."),
+            tr!("identity-changed-since-verified", name = name),
         ),
     };
     Some(Protection {
-        title: "Verification",
+        title: t("verification"),
         glyph,
         tone,
         text,
@@ -180,16 +181,20 @@ impl CaelumApp {
         for (level, label, meaning) in [
             (
                 NotifyLevel::Default,
-                "Default",
-                "Follows your account's notification settings",
+                t("notify-default"),
+                t("info-follows-accounts-notification-settings"),
             ),
-            (NotifyLevel::All, "All messages", "Every new message"),
+            (NotifyLevel::All, t("notify-all"), t("every-new-message")),
             (
                 NotifyLevel::Mentions,
-                "Mentions only",
-                "Messages that mention you or one of your keywords",
+                t("notify-mentions"),
+                t("messages-mention-keywords"),
             ),
-            (NotifyLevel::Off, "Off", "Nothing here notifies you"),
+            (
+                NotifyLevel::Off,
+                t("notify-off"),
+                t("info-nothing-notifies"),
+            ),
         ] {
             let chosen = conversation.notify == level;
             let row = radio_row(
@@ -217,19 +222,21 @@ impl CaelumApp {
         cx: &Context<Self>,
     ) -> gpui::Div {
         let hidden = match conversation.kind {
-            ConversationKind::Group => {
-                "A picture shows once you ask for it, and people show by their initials"
-            }
-            ConversationKind::Direct => "A picture shows once you ask for it",
+            ConversationKind::Group => t("info-picture-shows-once-ask"),
+            ConversationKind::Direct => t("info-picture-once-asked"),
         };
         let choices = [
-            (None, "Default", "Follows your account’s privacy settings"),
+            (
+                None,
+                t("notify-default"),
+                t("info-follows-accounts-privacy-settings"),
+            ),
             (
                 Some(ShowPictures::Always),
-                "Show",
-                "Pictures load as you read",
+                t("show"),
+                t("pictures-load-read"),
             ),
-            (Some(ShowPictures::Never), "Hide", hidden),
+            (Some(ShowPictures::Never), t("hide"), hidden),
         ];
         choices
             .into_iter()
@@ -265,12 +272,10 @@ impl CaelumApp {
                 return None;
             }
             let meaning = match suggests {
-                true => "Except for those you hide it from in your privacy settings",
-                false => {
-                    "Nobody sees it here for now, as the room does not let its members share it"
-                }
+                true => t("info-except-hide-privacy-settings"),
+                false => t("info-nobody-sees-now-room"),
             };
-            let label = "Show it to the members";
+            let label = t("info-show-members");
             let row = switch_row("info-share-presence", label, meaning, on, palette);
             radio_list().child(
                 row.debug_selector(|| "info-share-presence".into())
@@ -285,9 +290,13 @@ impl CaelumApp {
             let person = info.other_person()?;
             let chosen = sharing.of(&person);
             let choices = [
-                (None, "Default", "Follows your account’s privacy settings"),
-                (Some(true), "Show", "They see when you are online"),
-                (Some(false), "Hide", "They never see when you are online"),
+                (
+                    None,
+                    t("notify-default"),
+                    t("info-follows-accounts-privacy-settings"),
+                ),
+                (Some(true), t("show"), t("info-see-online")),
+                (Some(false), t("hide"), t("info-never-see-online")),
             ];
             choices
                 .into_iter()
@@ -311,7 +320,7 @@ impl CaelumApp {
                     )))
                 })
         };
-        Some(info.section("Your availability".into()).child(list))
+        Some(info.section(t("info-availability").into()).child(list))
     }
 
     /// The details of a conversation.
@@ -327,7 +336,7 @@ impl CaelumApp {
         let room = info.room();
         let can = info.protocol.capabilities();
         let notifications = info
-            .section("Notifications".into())
+            .section(t("notifications").into())
             .child(self.notify_choices(conversation, palette, cx));
         let chosen = self
             .chat
@@ -335,24 +344,17 @@ impl CaelumApp {
             .active()
             .and_then(|a| a.privacy.media_previews);
         let pictures = (chosen.is_some() && conversation.joined()).then(|| {
-            info.section("Pictures".into())
+            info.section(t("info-pictures").into())
                 .child(self.picture_choices(conversation, palette, cx))
         });
         let sharing = self.render_presence_sharing(info, cx);
-        let grouped = can.groups_rooms;
-        let organize = ((grouped || can.favourites) && conversation.joined()).then(|| {
-            info.section("Organize".into()).child(self.render_organize(
-                can,
-                grouped,
-                conversation,
-                palette,
-                window,
-                cx,
-            ))
+        let organize = conversation.joined().then(|| {
+            let organize = self.render_organize(can, conversation, palette, cx);
+            info.section(t("info-organize").into()).child(organize)
         });
         let pinned = room
             .and_then(|r| self.render_pinned(r, palette, cx))
-            .map(|list| info.section("Pinned messages".into()).child(list));
+            .map(|list| info.section(t("info-pinned-messages").into()).child(list));
         // Above the on-screen keyboard, with the field being typed in kept
         // in view.
         let keyboard = self.hooks.keyboard_height();
@@ -363,7 +365,7 @@ impl CaelumApp {
             .pb(px(keyboard))
             .when(narrow, |d| d.w_full())
             .when(!narrow, |d| {
-                d.w(px(SIDE_WIDTH))
+                d.w(px(self.side_width(window, cx)))
                     .flex_none()
                     .border_l_1()
                     .border_color(palette.border)
@@ -395,8 +397,8 @@ impl CaelumApp {
             .into_any_element()
     }
 
-    /// The top of the side panel: its tabs, for a group chat, and what
-    /// closes it.
+    /// The top of the side panel: its tabs, one of them for group chats
+    /// only, and what closes it.
     pub(super) fn render_side_header(
         &self,
         shown: SideTab,
@@ -412,6 +414,7 @@ impl CaelumApp {
                 false => palette.muted_foreground,
             };
             crate::widgets::Button::new(id)
+                .debug_selector(move || id.into())
                 .accessibility_label(label)
                 .role(gpui::Role::Tab)
                 .selected(on)
@@ -456,47 +459,43 @@ impl CaelumApp {
         header()
             .border_color(palette.border)
             .pr(button_inset())
-            .pl(match (narrow, group) {
-                (true, _) => button_inset(),
+            .pl(match narrow {
+                true => button_inset(),
                 // The first tab's words are at the edge of what is below.
-                (false, true) => px(space::GUTTER - 8.),
-                (false, false) => px(space::GUTTER),
+                false => px(space::GUTTER - 8.),
             })
             .when(narrow, |d| {
                 d.child(icon_button(
                     "info-back",
                     Icon::ArrowLeft,
-                    "Back to the conversation",
+                    t("back-to-conversation"),
                     palette,
                     cx.listener(|this, _, window, cx| this.close_side(window, cx)),
                 ))
             })
-            .child(match group {
-                true => div()
+            .child(
+                div()
                     .flex()
                     .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
                     .h_full()
-                    .gap_1()
                     .child(tab("side-info", SideTab::Info, t("side-info"), None))
-                    .child(tab(
-                        "side-members",
-                        SideTab::Members,
-                        t("side-members"),
-                        members,
-                    )),
-                false => div()
-                    .flex_1()
-                    .when(narrow, |d| d.px_2())
-                    .t_name()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(palette.foreground)
-                    .child("Contact info"),
-            })
+                    .when(group, |d| {
+                        d.child(tab(
+                            "side-members",
+                            SideTab::Members,
+                            t("side-members"),
+                            members,
+                        ))
+                    })
+                    .child(tab("side-files", SideTab::Files, t("side-files"), None)),
+            )
             .when(!narrow, |d| {
                 d.child(icon_button(
                     "info-close",
                     Icon::X,
-                    "Close",
+                    t("close"),
                     palette,
                     cx.listener(|this, _, window, cx| this.close_side(window, cx)),
                 ))
@@ -538,7 +537,7 @@ impl CaelumApp {
                 (Some(key), true) => {
                     let (key, name) = (key.clone(), conversation.name.clone());
                     crate::widgets::Button::new("info-picture")
-                        .accessibility_label("Show the picture large")
+                        .accessibility_label(t("info-show-picture-large"))
                         .rounded_full()
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -606,7 +605,7 @@ impl CaelumApp {
             .child(quick_action(
                 "info-search",
                 Icon::Search,
-                "Search",
+                t("search"),
                 palette,
                 cx.listener(|this, _, window, cx| {
                     this.open.show_details = false;
@@ -617,7 +616,7 @@ impl CaelumApp {
                 d.child(quick_action(
                     "info-threads",
                     Icon::MessagesSquare,
-                    "Threads",
+                    t("threads"),
                     palette,
                     cx.listener(|this, _, window, cx| {
                         this.open.show_details = false;
@@ -632,7 +631,7 @@ impl CaelumApp {
                 d.child(quick_action(
                     "info-link",
                     Icon::Link,
-                    "Copy link",
+                    t("copy-link"),
                     palette,
                     cx.listener(move |this, _, _, cx| this.copy_link(&link, cx)),
                 ))
@@ -642,7 +641,7 @@ impl CaelumApp {
                 d.child(quick_action(
                     "info-settings",
                     Icon::Settings,
-                    "Settings",
+                    t("settings"),
                     palette,
                     cx.listener(|this, _, window, cx| this.open_room_settings(window, cx)),
                 ))
@@ -682,7 +681,7 @@ impl CaelumApp {
                     .when(manage, |d| {
                         d.child(button(
                             "info-security",
-                            "Manage",
+                            t("manage"),
                             ButtonKind::Outline,
                             palette,
                             cx.listener(|this, _, _, cx| {
@@ -717,7 +716,7 @@ impl CaelumApp {
                         div()
                             .t_small()
                             .text_color(muted)
-                            .child("No other rooms in common."),
+                            .child(t("info-no-other-rooms-common")),
                     );
                 }
                 for (ix, room) in rooms.into_iter().enumerate() {
@@ -725,7 +724,7 @@ impl CaelumApp {
                     list = list.child(
                         div().flex().fill_past_edges().child(
                             crate::widgets::Button::new(("info-common", ix))
-                                .accessibility_label(format!("Open {}", room.name))
+                                .accessibility_label(tr!("info-open", name = room.name.as_str()))
                                 .flex()
                                 .items_center()
                                 .justify_start()
@@ -760,7 +759,7 @@ impl CaelumApp {
                         ),
                     );
                 }
-                info.section("Rooms in common".into()).child(list)
+                info.section(t("info-rooms-common").into()).child(list)
             })
     }
 
@@ -824,7 +823,7 @@ impl CaelumApp {
                     .child(
                         button(
                             "info-danger-cancel",
-                            "Cancel",
+                            t("cancel"),
                             ButtonKind::Outline,
                             palette,
                             cx.listener(|this, _, _, cx| {
@@ -837,7 +836,7 @@ impl CaelumApp {
                     .child(
                         button(
                             "info-danger-confirm",
-                            "Leave",
+                            t("leave"),
                             ButtonKind::Danger,
                             palette,
                             cx.listener(|this, _, _, cx| {
@@ -870,7 +869,11 @@ impl CaelumApp {
         let mut chips = word_chip_row().child(
             action_chip(
                 "info-report".into(),
-                if group { "Report room" } else { "Report" },
+                if group {
+                    t("info-report-room")
+                } else {
+                    t("report")
+                },
                 Some(icon(Icon::Flag, 14., palette.destructive)),
                 palette,
             )
@@ -913,8 +916,8 @@ impl CaelumApp {
             action_chip(
                 "info-danger".into(),
                 match info.group() {
-                    true => "Leave this room",
-                    false => "Leave this chat",
+                    true => t("info-leave-room"),
+                    false => t("info-leave-chat"),
                 },
                 Some(icon(Icon::DoorOpen, 14., palette.destructive)),
                 palette,

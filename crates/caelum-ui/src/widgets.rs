@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use caelum_core::{Conversation, ConversationKind};
 
+use crate::i18n::t;
 use crate::magnifier::Loupe;
 use crate::zoom::px;
 use gpui::{
@@ -58,7 +59,8 @@ impl Button {
                     spread_radius: px(spread),
                     inset: false,
                 };
-                style.shadow(vec![ring(gap, 2.), ring(color, 4.)])
+                // The last is painted over the others.
+                style.shadow(vec![ring(color, 4.), ring(gap, 2.)])
             }),
             None => button,
         }
@@ -970,7 +972,43 @@ pub fn switch_row(
     on: bool,
     palette: &Palette,
 ) -> HoverFade<gpui_base::Button> {
-    let track = div()
+    use gpui::StatefulInteractiveElement as _;
+    let track = switch_track(on, palette);
+    let row = marked_row(id, gpui::Role::Switch, track, label, meaning, on, palette);
+    row.aria_toggled(toggled(on))
+}
+
+/// A switch alone, for a row that says what `name` is by itself.
+pub fn switch(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    on: bool,
+    palette: &Palette,
+) -> gpui_base::Button {
+    use gpui::StatefulInteractiveElement as _;
+    Button::new(id)
+        .accessibility_label(name.into())
+        .role(gpui::Role::Switch)
+        .aria_toggled(toggled(on))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .px_1()
+        .h(target_size(30.))
+        .cursor_pointer()
+        .child(switch_track(on, palette))
+}
+
+fn toggled(on: bool) -> gpui::Toggled {
+    match on {
+        true => gpui::Toggled::True,
+        false => gpui::Toggled::False,
+    }
+}
+
+fn switch_track(on: bool, palette: &Palette) -> gpui::Div {
+    div()
         .flex()
         .flex_none()
         .items_center()
@@ -984,12 +1022,7 @@ pub fn switch_row(
         } else {
             palette.border_control
         })
-        .child(div().size(px(14.)).rounded_full().bg(palette.background));
-    use gpui::StatefulInteractiveElement as _;
-    marked_row(id, gpui::Role::Switch, track, label, meaning, on, palette).aria_toggled(match on {
-        true => gpui::Toggled::True,
-        false => gpui::Toggled::False,
-    })
+        .child(div().size(px(14.)).rounded_full().bg(palette.background))
 }
 
 /// Something to tick: a box, its name and what it does.
@@ -1343,6 +1376,42 @@ pub fn text_field(
     text_field_with(id, label, state, None, false, palette, window, cx)
 }
 
+/// A field for something that is `saved` as it is, with a button to save what
+/// it says instead, which can be pressed once that is something else.
+#[allow(clippy::too_many_arguments)]
+pub fn save_field(
+    id: &'static str,
+    label: &'static str,
+    state: &Entity<InputState>,
+    saved: &str,
+    palette: &Palette,
+    window: &Window,
+    cx: &App,
+    save: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> gpui::Div {
+    let changed = state.read(cx).value().trim() != saved.trim();
+    let field = text_field(id, label, state, palette, window, cx);
+    div()
+        .flex()
+        .items_end()
+        .gap_2()
+        .child(div().flex_1().min_w_0().child(field))
+        .child(save_button(format!("{id}-submit"), changed, palette, save))
+}
+
+/// The button that saves what the fields before it say, once they `changed`.
+pub fn save_button(
+    id: impl Into<SharedString>,
+    changed: bool,
+    palette: &Palette,
+    save: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> HoverFade<gpui_base::Button> {
+    let id = ElementId::Name(id.into());
+    button(id, t("save"), ButtonKind::Secondary, palette, save)
+        .min_w(px(FIELD_ACTION_WIDTH))
+        .disabled(!changed)
+}
+
 /// A labelled single-line text field with something at its end, such as a
 /// button to show a password, outlined in the destructive color when what
 /// it holds was refused.
@@ -1436,6 +1505,63 @@ pub fn bare_text_field(
         )
 }
 
+/// A field that narrows the list under it to what has its text, with a
+/// button to empty it.
+pub fn find_field(
+    id: &'static str,
+    label: &'static str,
+    state: &Entity<InputState>,
+    palette: &Palette,
+    window: &Window,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let focused = state.read(cx).focus_handle(cx).is_focused(window);
+    let ring = palette.ring;
+    let used = !state.read(cx).value().is_empty();
+    let emptied = state.clone();
+    InputBase::new(id)
+        .debug_selector(move || id.into())
+        .accessibility_label(label)
+        .focused(focused)
+        .flex()
+        .items_center()
+        .gap_2()
+        .h(target_size(30.))
+        .px_2()
+        .rounded(px(6.))
+        .border_1()
+        .border_color(palette.border)
+        .bg(palette.field)
+        .text_color(palette.foreground)
+        .t_small()
+        .styles(move |s| s.focused(move |f| f.border_color(ring)))
+        .child(icons::icon(Icon::Search, 14., palette.faint))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(Input::new(state))
+                .child(touch_handles(state, palette)),
+        )
+        .when(used, |d| {
+            d.child(
+                icon_button_in(
+                    ElementId::Name(format!("{id}-clear").into()),
+                    Icon::X,
+                    14.,
+                    palette.muted_foreground,
+                    crate::i18n::t("clear-search"),
+                    palette,
+                    move |_, window, cx| {
+                        emptied.update(cx, |input, cx| input.set_value("", window, cx));
+                    },
+                )
+                // layout: without a fill, in a field that is as high as a finger
+                .size(target_size(22.)),
+            )
+        })
+}
+
 /// A labelled text field of several lines.
 pub fn text_area(
     id: impl Into<ElementId>,
@@ -1515,7 +1641,7 @@ pub fn composer_field(
 ) -> impl IntoElement {
     let focused = state.read(cx).focus_handle(cx).is_focused(window);
     InputBase::new("composer")
-        .accessibility_label("Message")
+        .accessibility_label(t("write-message"))
         .focused(focused)
         .flex_1()
         .min_w_0()

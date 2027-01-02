@@ -3,7 +3,7 @@
 
 //! Setting the app up: its fields, and what it listens to.
 
-use caelum_core::{AccountId, ChatLink};
+use caelum_core::{AccountId, ChatLink, ConversationId};
 use gpui::{
     App, AppContext as _, Context, Entity, FollowMode, ListAlignment, ListState, Subscription,
     Task, Window,
@@ -15,6 +15,8 @@ use super::messages::MessageList;
 use super::overlays::Switcher;
 use super::{CaelumApp, Detail, ENTER_SENDS, media, rooms};
 use crate::about::AboutPanel;
+use crate::hints::{Hint, hint};
+use crate::i18n::t;
 use crate::ime::Field;
 use crate::login::LoginView;
 use crate::security::SecurityPanel;
@@ -40,8 +42,13 @@ pub(super) struct Fields {
     pub invite: Entity<InputState>,
     /// Searches the open conversation.
     pub search: Entity<InputState>,
+    /// Searches every conversation.
+    pub search_all: Entity<InputState>,
     /// Narrows the conversation list to names containing its text.
     pub list_filter: Entity<InputState>,
+    /// The same of the members of a conversation, and of which.
+    pub member_filter: Entity<InputState>,
+    member_filter_of: Option<ConversationId>,
 }
 
 impl Fields {
@@ -49,18 +56,33 @@ impl Fields {
         let mut field = |placeholder: &'static str, kind: Field| {
             new_field(placeholder, kind, hooks, window, cx)
         };
-        Self {
+        let fields = Self {
             join: field("#room:example.org", Field::Address),
             contact: field(super::add::PERSON_HINT, Field::Address),
             create_name: field("Book club", Field::Prose),
             create_invite: field(super::add::PERSON_HINT, Field::Address),
-            folder_name: field(crate::i18n::t("folder-name-hint"), Field::Prose),
+            folder_name: field("", Field::Prose),
             rename: field("", Field::Prose),
-            topic: field("What it is about", Field::Prose),
+            topic: field("", Field::Prose),
             invite: field(super::add::PERSON_HINT, Field::Address),
-            search: field("Words to find", Field::Prose),
-            list_filter: field(crate::i18n::t("list-find"), Field::Prose),
+            search: field("", Field::Prose),
+            search_all: field("", Field::Prose),
+            list_filter: field("", Field::Prose),
+            member_filter: field("", Field::Prose),
+            member_filter_of: None,
+        };
+        let hints: [Hint; 6] = [
+            (&fields.folder_name, || t("folder-name-hint")),
+            (&fields.topic, || t("what-it-is-about")),
+            (&fields.search, || t("search-hint")),
+            (&fields.search_all, || t("search-hint")),
+            (&fields.list_filter, || t("list-find")),
+            (&fields.member_filter, || t("members-find")),
+        ];
+        for (field, text) in hints {
+            hint(field, text, window, cx);
         }
+        fields
     }
 
     fn subscriptions(&self, window: &mut Window, cx: &mut Context<CaelumApp>) -> Vec<Subscription> {
@@ -93,12 +115,22 @@ impl Fields {
                     _ => {}
                 },
             ),
-            cx.subscribe(&self.list_filter, |_, _, event: &InputEvent, cx| {
+            cx.subscribe(
+                &self.search_all,
+                |this, _, event: &InputEvent, cx| match event {
+                    InputEvent::PressEnter { .. } => this.submit_search_all(cx),
+                    InputEvent::Change => this.search_all_typed(cx),
+                    _ => {}
+                },
+            ),
+        ]);
+        for filter in [&self.list_filter, &self.member_filter] {
+            subscriptions.push(cx.subscribe(filter, |_, _, event: &InputEvent, cx| {
                 if let InputEvent::Change = event {
                     cx.notify();
                 }
-            }),
-        ]);
+            }));
+        }
         subscriptions
     }
 }
@@ -161,7 +193,7 @@ impl CaelumApp {
             TextareaState::new(window, cx)
                 .auto_grow(1, 6)
                 .submit_on_enter(ENTER_SENDS)
-                .placeholder("Message")
+                .placeholder(t("write-message"))
         });
         hooks.bind_input(&composer, Field::Prose, window, cx);
 
@@ -271,6 +303,7 @@ impl CaelumApp {
             add: Default::default(),
             confirm_sign_out: false,
             menus: Default::default(),
+            dragged: None,
             keeps: Default::default(),
             writing: Default::default(),
             platform: Default::default(),
@@ -288,6 +321,8 @@ impl CaelumApp {
             zoom: zoom::factor(),
             search_debounce: None,
             focus: cx.focus_handle(),
+            composing: cx.focus_handle(),
+            coloring: cx.focus_handle(),
             beneath: Default::default(),
             _subscriptions: subscriptions,
             _tasks: tasks,
@@ -481,6 +516,17 @@ impl CaelumApp {
         )
     }
 
+    /// Someone looked for among the members of one conversation is not
+    /// looked for in the next.
+    fn follow_member_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = &self.chat.read(cx).active_conversation;
+        if *open != self.fields.member_filter_of {
+            self.fields.member_filter_of = open.clone();
+            let filter = self.fields.member_filter.clone();
+            filter.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+    }
+
     /// The window went, and Caelum may go on without it: nothing is left to
     /// stop what plays, records or films.
     fn window_closed(&mut self, cx: &mut App) {
@@ -547,7 +593,9 @@ impl CaelumApp {
             // Each conversation and thread keeps its own unsent text.
             cx.observe_in(chat, window, |this, _, window, cx| {
                 this.quiet_for_call(cx);
+                crate::hints::follow_language(window, cx);
                 this.follow_composer(window, cx);
+                this.follow_member_filter(window, cx);
                 this.hint_composer(window, cx);
                 this.follow_room_form(window, cx);
                 this.follow_policy_rules(window, cx);
@@ -587,6 +635,7 @@ impl CaelumApp {
                     self.sync_timeline(cx);
                     self.seek_message(cx);
                     self.seek_unread(cx);
+                    self.seek_files(cx);
                     if research {
                         self.open.search_reload = false;
                         self.submit_search(cx);

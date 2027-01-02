@@ -4,15 +4,14 @@
 //! What others learn of the user, and whom to keep away from.
 
 use caelum_core::{
-    AccountCommand, BackendCommand, DeviceTrust, InviteFilter, InviteRules, MediaPreviews,
-    PolicyList, ShowPictures,
+    AccountCommand, DeviceTrust, InviteFilter, InviteRules, MediaPreviews, PolicyList, ShowPictures,
 };
 use gpui::prelude::FluentBuilder as _;
-use gpui::{Context, Entity, FontWeight, ParentElement as _, Styled as _, Window, div};
+use gpui::{Context, Entity, ParentElement as _, Styled as _, Window, div};
 use gpui_base::input::InputState;
 
 use super::{SettingsEvent, SettingsPanel};
-use crate::i18n::t;
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::layout::form_row;
 use crate::state::Account;
@@ -36,16 +35,13 @@ pub(super) struct Addresses<'a> {
 /// How many a list bans, as "12 people, 3 servers".
 fn banned_by(list: &PolicyList) -> String {
     let counts = [
-        (list.people, "person", "people"),
-        (list.servers, "server", "servers"),
-        (list.rooms, "room", "rooms"),
+        (list.people > 0).then(|| tr!("count-people", count = list.people)),
+        (list.servers > 0).then(|| tr!("count-servers", count = list.servers)),
+        (list.rooms > 0).then(|| tr!("count-rooms", count = list.rooms)),
     ];
-    let counts = counts.into_iter().filter(|(count, ..)| *count > 0);
-    let counts: Vec<_> = counts
-        .map(|(count, one, more)| format!("{count} {}", if count == 1 { one } else { more }))
-        .collect();
+    let counts: Vec<_> = counts.into_iter().flatten().collect();
     match counts.is_empty() {
-        true => "Bans nobody so far".to_owned(),
+        true => t("privacy-bans-nobody-far").to_owned(),
         false => counts.join(", "),
     }
 }
@@ -132,57 +128,15 @@ impl SettingsPanel {
         palette: &Palette,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let seen = "Anyone can see that you are in a call, and since when, but not with whom";
-        let choices = [
-            (true, "Show when I am in a call", seen.to_owned()),
-            (
-                false,
-                "Hide my calls",
-                "Only the people in the chat see it".to_owned(),
-            ),
-        ];
-        let command = AccountCommand::ShareCalls;
-        self.render_shares("Calls", "calls", choices, shares, command, palette, cx)
-    }
-
-    /// A choice of whether the profile says something, by what each answer
-    /// means.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn render_shares(
-        &self,
-        title: &'static str,
-        id: &'static str,
-        choices: [(bool, &'static str, String); 2],
-        shares: bool,
-        command: fn(bool) -> AccountCommand,
-        palette: &Palette,
-        cx: &Context<Self>,
-    ) -> gpui::Div {
-        let list = choices.into_iter().fold(
-            crate::widgets::radio_list(),
-            |list, (share, label, meaning)| {
-                let on = shares == share;
-                let id = gpui::ElementId::Name(format!("{id}-{share}").into());
-                let row = crate::widgets::radio_row(id, label, meaning, on, palette);
-                list.child(row.on_click(cx.listener(move |this, _, _, cx| {
-                    if !on {
-                        this.send(command(share), cx);
-                    }
-                })))
-            },
-        );
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .t_meta()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(palette.muted_foreground)
-                    .child(title),
-            )
-            .child(list)
+        self.render_switch(
+            "share-calls",
+            t("privacy-show-am-call"),
+            t("privacy-anyone-see-call-since"),
+            shares,
+            palette,
+            cx,
+            |this, on, cx| this.send(AccountCommand::ShareCalls(on), cx),
+        )
     }
 
     pub(super) fn render_privacy(
@@ -191,40 +145,20 @@ impl SettingsPanel {
         palette: &Palette,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let private = account.privacy.private_receipts;
-        let mut list = crate::widgets::radio_list();
-        for (value, label, meaning) in [
-            (
-                false,
-                t("read-receipts-send"),
-                t("read-receipts-send-about"),
-            ),
-            (
-                true,
-                t("read-receipts-private"),
-                t("read-receipts-private-about"),
-            ),
-        ] {
-            let on = private == value;
-            list = list.child(
-                crate::widgets::radio_row(
-                    gpui::ElementId::Name(format!("receipts-{value}").into()),
-                    label,
-                    meaning,
-                    on,
-                    palette,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !on {
-                        this.send(
-                            BackendCommand::Account(AccountCommand::SetPrivateReceipts(value)),
-                            cx,
-                        );
-                    }
-                })),
-            );
-        }
-        list
+        let sends = !account.privacy.private_receipts;
+        let meaning = match sends {
+            true => t("read-receipts-send-about"),
+            false => t("read-receipts-private-about"),
+        };
+        self.render_switch(
+            "read-receipts",
+            t("read-receipts-send"),
+            meaning,
+            sends,
+            palette,
+            cx,
+            |this, on, cx| this.send(AccountCommand::SetPrivateReceipts(!on), cx),
+        )
     }
 
     /// Which devices can read what the user sends in encrypted chats.
@@ -234,40 +168,15 @@ impl SettingsPanel {
         palette: &Palette,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let mut list = crate::widgets::radio_list();
-        for (value, label, meaning) in [
-            (
-                false,
-                "All devices of the people in a chat",
-                "Also the ones their owners have not verified",
-            ),
-            (
-                true,
-                "Only devices their owners verified",
-                "Keeps out devices someone else may have added to an account. People who have not \
-                 set up verification cannot read what you send, or hear you in calls",
-            ),
-        ] {
-            let on = account.crypto.verified_only == value;
-            list = list.child(
-                crate::widgets::radio_row(
-                    gpui::ElementId::Name(format!("verified-only-{value}").into()),
-                    label,
-                    meaning,
-                    on,
-                    palette,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !on {
-                        this.send(
-                            BackendCommand::Account(AccountCommand::SetVerifiedOnly(value)),
-                            cx,
-                        );
-                    }
-                })),
-            );
-        }
-        list
+        self.render_switch(
+            "verified-only",
+            t("privacy-send-verified-devices"),
+            t("privacy-keeps-out-devices-someone"),
+            account.crypto.verified_only,
+            palette,
+            cx,
+            |this, on, cx| this.send(AccountCommand::SetVerifiedOnly(on), cx),
+        )
     }
 
     pub(super) fn render_ignored(
@@ -282,7 +191,7 @@ impl SettingsPanel {
                 div()
                     .t_small()
                     .text_color(palette.muted_foreground)
-                    .child("Nobody. Ignore someone from a room's members."),
+                    .child(t("privacy-nobody-ignore-someone-rooms")),
             );
         }
         for user in &account.privacy.ignored {
@@ -312,7 +221,7 @@ impl SettingsPanel {
                     )
                     .child(button(
                         gpui::ElementId::Name(format!("unignore-{user}").into()),
-                        "Stop ignoring",
+                        t("stop-ignoring"),
                         ButtonKind::Outline,
                         palette,
                         cx.listener(move |this, _, _, cx| {
@@ -340,32 +249,18 @@ impl SettingsPanel {
     ) -> gpui::Div {
         let mut section = div().flex().flex_col().gap_3();
         if let Some(refuses) = rules.refuse_all {
-            let mut list = crate::widgets::radio_list();
-            for (value, label, meaning) in [
-                (
-                    false,
-                    "People can invite you",
-                    "Except the ones you block below",
-                ),
-                (
-                    true,
-                    "Nobody can invite you",
-                    "Your server turns all invitations down",
-                ),
-            ] {
-                let on = refuses == value;
-                let id = gpui::ElementId::Name(format!("refuse-all-{value}").into());
-                list = list.child(
-                    crate::widgets::radio_row(id, label, meaning, on, palette).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            if !on {
-                                this.send(AccountCommand::RefuseAllInvites(value), cx);
-                            }
-                        }),
-                    ),
-                );
-            }
-            section = section.child(list);
+            section = section.child(self.render_switch(
+                "take-invites",
+                t("privacy-let-people-invite"),
+                match refuses {
+                    false => t("privacy-except-ones-block-below"),
+                    true => t("privacy-server-turns-invitations-down"),
+                },
+                !refuses,
+                palette,
+                cx,
+                |this, on, cx| this.send(AccountCommand::RefuseAllInvites(!on), cx),
+            ));
         }
         section
             .child(self.render_invite_filter(
@@ -398,22 +293,19 @@ impl SettingsPanel {
         let addresses = match filter {
             InviteFilter::Block => Addresses {
                 id: "refused",
-                label: "Block invitations from a person or a server",
-                add: "Block",
-                undo: "Unblock",
+                label: t("privacy-block-invitations-person-server"),
+                add: t("privacy-block"),
+                undo: t("privacy-unblock"),
                 note: None,
                 input,
                 entries,
             },
             InviteFilter::Allow => Addresses {
                 id: "allowed",
-                label: "Make an exception for a person or a server",
-                add: "Allow",
-                undo: "Remove",
-                note: Some(
-                    "Their invitations show although their server is blocked, or a list you \
-                     follow bans them.",
-                ),
+                label: t("privacy-make-exception-person-server"),
+                add: t("privacy-allow"),
+                undo: t("remove"),
+                note: Some(t("privacy-invitations-show-although-server")),
                 input,
                 entries,
             },
@@ -541,7 +433,7 @@ impl SettingsPanel {
                 )
                 .child(button(
                     gpui::ElementId::Name(format!("unfollow-{id}").into()),
-                    "Stop following",
+                    t("privacy-stop-following"),
                     ButtonKind::Outline,
                     palette,
                     cx.listener(move |this, _, _, cx| {
@@ -557,11 +449,12 @@ impl SettingsPanel {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().t_small().text_color(palette.muted_foreground).child(
-                "Some communities keep lists of spammers and abusers. What those on a list you \
-                 follow write in rooms does not show, and they cannot invite you. Chats you have \
-                 with one of them stay as they are. A list is a room, which you join to follow it.",
-            ))
+            .child(
+                div()
+                    .t_small()
+                    .text_color(palette.muted_foreground)
+                    .child(t("privacy-some-communities-keep-lists")),
+            )
             .child(
                 div()
                     .flex()
@@ -569,7 +462,7 @@ impl SettingsPanel {
                     .gap_2()
                     .child(div().flex_1().min_w_0().child(text_field(
                         "policy-list",
-                        "Address of a list",
+                        t("privacy-address-list"),
                         &self.policy_list,
                         palette,
                         window,
@@ -578,7 +471,7 @@ impl SettingsPanel {
                     .child(
                         button(
                             "policy-list-submit",
-                            "Follow",
+                            t("privacy-follow"),
                             ButtonKind::Secondary,
                             palette,
                             cx.listener(|this, _, window, cx| this.follow_list(window, cx)),
@@ -593,7 +486,7 @@ impl SettingsPanel {
                     .gap_2()
                     .child(div().flex_1().min_w_0().child(text_field(
                         "new-policy-list",
-                        "Or make your own, called",
+                        t("privacy-make-own-called"),
                         &self.new_list,
                         palette,
                         window,
@@ -602,7 +495,7 @@ impl SettingsPanel {
                     .child(
                         button(
                             "new-policy-list-submit",
-                            "Create",
+                            t("create"),
                             ButtonKind::Secondary,
                             palette,
                             cx.listener(|this, _, _, cx| this.make_list(cx)),
@@ -626,20 +519,18 @@ impl SettingsPanel {
         for (show, label, meaning) in [
             (
                 ShowPictures::Always,
-                "Show them in all rooms",
-                "Pictures load as you read",
+                t("privacy-show-rooms"),
+                t("pictures-load-read"),
             ),
             (
                 ShowPictures::InPrivateRooms,
-                "Hide them in public rooms",
-                "In rooms anyone can join, a picture shows once you ask for it, and people show by \
-                 their initials",
+                t("privacy-hide-public-rooms"),
+                t("privacy-rooms-anyone-join-picture"),
             ),
             (
                 ShowPictures::Never,
-                "Hide them everywhere",
-                "Each picture shows once you ask for it, and people in group chats show by their \
-                 initials",
+                t("privacy-hide-everywhere"),
+                t("privacy-picture-shows-once-ask"),
             ),
         ] {
             let on = chosen.show == show;
@@ -655,32 +546,27 @@ impl SettingsPanel {
                 )),
             );
         }
-        div().flex().flex_col().gap_3().child(list).child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .t_small()
-                        .text_color(palette.muted_foreground)
-                        .child("Pictures of the people and rooms you are invited by"),
-                )
-                .child(self.render_choice(
-                    "invite-pictures",
-                    &[(true, "Show"), (false, "Hide")],
-                    chosen.of_invites,
-                    palette,
-                    cx,
-                    move |this, of_invites, cx| {
-                        let chosen = MediaPreviews {
-                            of_invites,
-                            ..chosen
-                        };
-                        this.send(AccountCommand::SetMediaPreviews(chosen), cx);
-                    },
-                )),
-        )
+        let of_invites = self.render_switch(
+            "invite-pictures",
+            t("privacy-show-pictures-invitations"),
+            t("privacy-people-rooms-invited"),
+            chosen.of_invites,
+            palette,
+            cx,
+            move |this, of_invites, cx| {
+                let chosen = MediaPreviews {
+                    of_invites,
+                    ..chosen
+                };
+                this.send(AccountCommand::SetMediaPreviews(chosen), cx);
+            },
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(list)
+            .child(of_invites)
     }
 
     /// Whether notifications say no more than how many messages are new.
@@ -689,32 +575,30 @@ impl SettingsPanel {
         palette: &Palette,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let on = self.chat.read(cx).hides_notifications();
-        crate::widgets::radio_list().child(
-            crate::widgets::switch_row(
-                "hide-notifications",
-                t("hide-notifications"),
-                t("hide-notifications-about"),
-                on,
-                palette,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
+        self.render_switch(
+            "hide-notifications",
+            t("hide-notifications"),
+            t("hide-notifications-about"),
+            self.chat.read(cx).hides_notifications(),
+            palette,
+            cx,
+            |this, on, cx| {
                 this.chat
-                    .update(cx, |chat, cx| chat.set_hide_notifications(!on, cx));
+                    .update(cx, |chat, cx| chat.set_hide_notifications(on, cx));
                 if let Some(tabs) = &this.hooks.hide_notifications {
-                    (tabs.tell)(!on);
+                    (tabs.tell)(on);
                 }
-                cx.notify();
-            })),
+            },
         )
     }
 
     /// Whether links to GIFs load before the user asks, where that tells
     /// someone about them.
     pub(super) fn render_gif_links(&self, palette: &Palette, cx: &Context<Self>) -> gpui::Div {
-        let choices = self.render_choice(
+        self.render_switch(
             "settings-gif-links",
-            &[(false, t("gif-links-ask")), (true, t("gif-links-load"))],
+            t("gif-links-load"),
+            t("gif-links-about"),
             self.chat.read(cx).loads_gif_links(),
             palette,
             cx,
@@ -722,12 +606,6 @@ impl SettingsPanel {
                 this.chat
                     .update(cx, |chat, cx| chat.set_load_gif_links(on, cx))
             },
-        );
-        div().flex().flex_col().gap_3().child(choices).child(
-            div()
-                .t_small()
-                .text_color(palette.muted_foreground)
-                .child(t("gif-links-about")),
         )
     }
 
@@ -743,12 +621,16 @@ impl SettingsPanel {
             .status
             .is_some_and(|e| e.device == DeviceTrust::Verified);
         let (glyph, color, text) = if verified {
-            (Icon::ShieldCheck, palette.brand, "This device is verified.")
+            (
+                Icon::ShieldCheck,
+                palette.brand,
+                t("privacy-device-verified"),
+            )
         } else {
             (
                 Icon::Shield,
                 palette.muted_foreground,
-                "This device is not verified yet.",
+                t("privacy-device-not-verified-yet"),
             )
         };
         let id = account.id.clone();
@@ -764,7 +646,7 @@ impl SettingsPanel {
             )
             .child(button(
                 "settings-encryption",
-                if verified { "Manage" } else { "Verify" },
+                if verified { t("manage") } else { t("verify") },
                 ButtonKind::Outline,
                 palette,
                 cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::Security(id.clone()))),

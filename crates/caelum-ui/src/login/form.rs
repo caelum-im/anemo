@@ -11,6 +11,7 @@ use gpui::{
 
 use super::{Form, LoginView, Way, browser_sign_in, card, page, wide};
 use crate::app_name;
+use crate::i18n::{t, tr};
 use crate::icons::Icon;
 use crate::layout::reach;
 use crate::motion::{HoverFade, HoverFadeExt as _};
@@ -73,7 +74,7 @@ fn divider(palette: &Palette) -> gpui::Div {
             div()
                 .t_meta()
                 .text_color(palette.muted_foreground)
-                .child("or"),
+                .child(t("or")),
         )
         .child(line())
 }
@@ -118,7 +119,7 @@ impl LoginView {
             })
             .child(self.render_buttons(palette, cx))
             .children(self.render_other_ways(palette, cx));
-        let about = link("login-about", format!("About {}", app_name()), palette)
+        let about = link("login-about", tr!("about", app = app_name()), palette)
             .self_center()
             .on_click(
                 cx.listener(|this, _, _, cx| this.about.update(cx, |panel, cx| panel.open(cx))),
@@ -140,7 +141,7 @@ impl LoginView {
         window: &Window,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
-        let open = link("login-import-backup", "Restore a backup", palette)
+        let open = link("login-import-backup", t("login-restore-backup"), palette)
             .self_center()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.backup_open = !this.backup_open;
@@ -151,14 +152,15 @@ impl LoginView {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(div().t_small().text_color(palette.muted_foreground).child(
-                    "Brings back your accounts and settings from a file saved in the \
-                         settings of another device, or of this one before. This becomes a new \
-                         device of yours.",
-                ))
+                .child(
+                    div()
+                        .t_small()
+                        .text_color(palette.muted_foreground)
+                        .child(t("login-brings-back-accounts-settings")),
+                )
                 .child(text_field(
                     "login-backup-passphrase",
-                    "Passphrase of the backup",
+                    t("backup-passphrase"),
                     &self.backup_passphrase,
                     palette,
                     window,
@@ -173,7 +175,7 @@ impl LoginView {
                 })
                 .child(button(
                     "login-backup-pick",
-                    "Choose backup file",
+                    t("login-choose-backup-file"),
                     ButtonKind::Secondary,
                     palette,
                     cx.listener(|this, _, window, cx| this.import_backup(window, cx)),
@@ -218,18 +220,17 @@ impl LoginView {
     fn render_heading(&self, palette: &Palette, cx: &Context<Self>) -> gpui::Div {
         let (title, text) = match (self.form, &self.again) {
             (Form::Reset, _) => (
-                "Reset your password".to_owned(),
-                "The server sends an email with a link to the address of your account. Once you \
-                 open the link, your new password works.",
+                t("login-reset-password").to_owned(),
+                t("login-server-sends-email-link"),
             ),
-            (_, Some(again)) => ("Sign in again".to_owned(), again.text()),
+            (_, Some(again)) => (t("sign-in-again").to_owned(), again.text()),
             (Form::Register, None) => (
-                "Create a Matrix account".to_owned(),
-                "Choose a user name and a password on a homeserver that lets people sign up.",
+                t("login-create-matrix-account").to_owned(),
+                t("login-choose-user-name-password"),
             ),
             (Form::SignIn, None) => (
-                format!("Sign in to {}", app_name()),
-                "Use your Matrix account.",
+                tr!("login-sign-in-to", app = app_name()),
+                t("login-use-matrix-account"),
             ),
         };
         div()
@@ -258,11 +259,11 @@ impl LoginView {
             return None;
         }
         let (label, form) = match self.form {
-            Form::SignIn => ("Create an account", Form::Register),
-            Form::Register => ("I already have an account", Form::SignIn),
-            Form::Reset => ("Back to signing in", Form::SignIn),
+            Form::SignIn => (t("login-create-account"), Form::Register),
+            Form::Register => (t("login-already-account"), Form::SignIn),
+            Form::Reset => (t("login-back-signing"), Form::SignIn),
         };
-        let new = (self.form == Form::SignIn).then_some("New to Matrix?");
+        let new = (self.form == Form::SignIn).then_some(t("login-new-matrix"));
         Some(
             div()
                 .flex()
@@ -303,29 +304,29 @@ impl LoginView {
         }
         let field = |id, label, input| text_field(id, label, input, palette, window, cx);
         if resetting {
-            let email = field("login-email", "Email address", &self.email);
+            let email = field("login-email", t("login-email-address"), &self.email);
             fields.push(email.into_any_element());
         } else if self.again.is_none() {
             let label = match register {
-                true => "User name",
-                false => "User ID, email address or phone number",
+                true => t("login-user-name"),
+                false => t("login-user-id-email-address"),
             };
             fields.push(field("login-user", label, &self.user).into_any_element());
         }
         if self.shows_server(cx) {
-            let hint = (!self.is_bare_name(cx) && !resetting)
-                .then_some("Only needed when your ID doesn't find it.");
-            let server = field("login-server", "Homeserver", &self.server);
+            let hint =
+                (!self.is_bare_name(cx) && !resetting).then_some(t("login-needed-id-doesnt-find"));
+            let server = field("login-server", t("login-homeserver"), &self.server);
             fields.push(hinted(server.into_any_element(), hint, palette).into_any_element());
         }
         fields.push(self.render_password(palette, window, cx));
         if register && can.registration_email {
-            let email = field("login-email", "Email address", &self.email);
-            let hint = "Only if your server asks, or to reset a forgotten password later.";
+            let email = field("login-email", t("login-email-address"), &self.email);
+            let hint = t("login-server-asks-reset-forgotten");
             fields.push(hinted(email.into_any_element(), Some(hint), palette).into_any_element());
         }
         if register && can.registration_tokens {
-            let token = field("login-token", "Registration token", &self.token);
+            let token = field("login-token", t("login-registration-token"), &self.token);
             fields.push(token.into_any_element());
         }
         if resetting && self.can_sign_out_others() {
@@ -341,8 +342,8 @@ impl LoginView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let (glyph, meaning) = match self.password_shown {
-            true => (Icon::EyeOff, "Hide the password"),
-            false => (Icon::Eye, "Show the password"),
+            true => (Icon::EyeOff, t("login-hide-password")),
+            false => (Icon::Eye, t("login-show-password")),
         };
         let eye = icon_button_in(
             "login-reveal",
@@ -360,8 +361,8 @@ impl LoginView {
             }),
         );
         let label = match self.form {
-            Form::Reset => "New password",
-            Form::SignIn | Form::Register => "Password",
+            Form::Reset => t("new-password"),
+            Form::SignIn | Form::Register => t("part-password"),
         };
         text_field_with(
             "login-password",
@@ -381,14 +382,13 @@ impl LoginView {
         let choices = [
             (
                 false,
-                "Keep my other devices signed in",
-                "If you only forgot the password.",
+                t("login-keep-other-devices-signed"),
+                t("login-forgot-password"),
             ),
             (
                 true,
-                "Sign out all other devices",
-                "If someone else may know the old one. Earlier encrypted messages can then only \
-                 be read with your recovery key.",
+                t("login-sign-out-other-devices"),
+                t("login-someone-else-know-old"),
             ),
         ];
         let mut list = radio_list();
@@ -414,23 +414,26 @@ impl LoginView {
         if !can_forget && !can_show_server {
             return None;
         }
-        let links = div()
-            .flex()
-            .flex_wrap()
-            .justify_between()
-            .gap_x_3()
-            // Evenly between the field and the buttons.
-            .my(px(-8.) - reach(LINK))
-            .when(can_forget, |d| {
-                d.child(
-                    link("login-forgot", "Forgot your password?", palette).on_click(
+        let links =
+            div()
+                .flex()
+                .flex_wrap()
+                .justify_between()
+                .gap_x_3()
+                // Evenly between the field and the buttons.
+                .my(px(-8.) - reach(LINK))
+                .when(can_forget, |d| {
+                    d.child(link("login-forgot", t("login-forgot"), palette).on_click(
                         cx.listener(|this, _, window, cx| this.forgot_password(window, cx)),
-                    ),
-                )
-            })
-            .when(can_show_server, |d| {
-                d.child(
-                    link("login-show-server", "Use another homeserver", palette)
+                    ))
+                })
+                .when(can_show_server, |d| {
+                    d.child(
+                        link(
+                            "login-show-server",
+                            t("login-use-another-homeserver"),
+                            palette,
+                        )
                         // Its words end where the fields do.
                         // layout: the padding of a link, narrower than a chip's
                         .mr(px(-4.))
@@ -439,19 +442,19 @@ impl LoginView {
                             this.server.update(cx, |s, cx| s.focus(window, cx));
                             cx.notify();
                         })),
-                )
-            });
+                    )
+                });
         Some(links)
     }
 
     fn render_buttons(&self, palette: &Palette, cx: &Context<Self>) -> gpui::Div {
         let label = match (self.form, self.pending) {
-            (Form::SignIn, false) => "Sign in",
-            (Form::SignIn, true) => "Signing in…",
-            (Form::Register, false) => "Create account",
-            (Form::Register, true) => "Creating…",
-            (Form::Reset, false) => "Send the email",
-            (Form::Reset, true) => "Sending…",
+            (Form::SignIn, false) => t("sign-in"),
+            (Form::SignIn, true) => t("login-signing"),
+            (Form::Register, false) => t("login-create"),
+            (Form::Register, true) => t("creating"),
+            (Form::Reset, false) => t("login-send-email"),
+            (Form::Reset, true) => t("message-sending"),
         };
         div()
             .flex()
@@ -459,7 +462,7 @@ impl LoginView {
             .when(self.can_cancel, |d| {
                 d.child(wide(button(
                     "login-cancel",
-                    "Cancel",
+                    t("cancel"),
                     ButtonKind::Outline,
                     palette,
                     cx.listener(|this, _, _, cx| {
@@ -488,10 +491,10 @@ impl LoginView {
         }
         let (label, hint) = match self.form {
             Form::Register => (
-                "Create it on the server's page",
-                "For servers that make accounts on their own site, or with single sign-on.",
+                t("login-create-servers-page"),
+                t("login-servers-make-accounts-own"),
             ),
-            _ => (browser_sign_in::BUTTON, browser_sign_in::HINT),
+            _ => (browser_sign_in::button(), browser_sign_in::hint()),
         };
         let mut shown = vec![
             divider(palette).into_any_element(),
@@ -515,7 +518,7 @@ impl LoginView {
         // One takes no more room than the words that would hide it.
         if ways.len() > 1 && !self.show_ways {
             shown.push(
-                link("login-more", "Other ways to sign in", palette)
+                link("login-more", t("login-other-ways-sign"), palette)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.show_ways = true;
                         cx.notify();
@@ -539,7 +542,7 @@ impl LoginView {
             ways.push(way(
                 "login-code",
                 Icon::MonitorSmartphone,
-                "Use a browser on another device",
+                t("login-use-browser-another-device"),
                 self.pending,
                 palette,
                 cx.listener(|this, _, _, cx| this.sign_in(Way::Code, cx)),
@@ -551,7 +554,7 @@ impl LoginView {
         ways.push(way(
             "login-show-qr",
             Icon::QrCode,
-            "Show a QR code to scan",
+            t("login-show-qr-code-scan"),
             self.pending,
             palette,
             cx.listener(|this, _, window, cx| {
@@ -564,7 +567,7 @@ impl LoginView {
             ways.push(way(
                 "login-qr",
                 Icon::QrCode,
-                "Scan a QR code",
+                t("scan-qr-code"),
                 self.pending,
                 palette,
                 cx.listener(|this, _, _, cx| this.scan_login(cx)),

@@ -12,6 +12,7 @@ use matrix_sdk::{Room, RoomState};
 use crate::error::SdkResult as _;
 use crate::joining::forget_not_encrypted;
 use crate::server::{News, Server};
+use crate::sieve::Sieve;
 use crate::{
     Session, mark_notified_read, mention, notify, read_all, request_history, search, send_event,
     strangers,
@@ -81,6 +82,7 @@ impl Session {
                 known,
             } => self.search_further(conversation, query, known)?,
             ConversationCommand::StopSearch(_) => self.stop_searching(),
+            ConversationCommand::SearchEverywhere { query } => self.search_everywhere(query),
             ConversationCommand::FindMessage {
                 conversation,
                 message,
@@ -170,6 +172,13 @@ impl Session {
                 on,
             } => self
                 .errand(move |server| async move { server.set_tag(&conversation, tag, on).await }),
+            ConversationCommand::MoveToGroup {
+                conversation,
+                from,
+                to,
+            } => self.errand(move |server| async move {
+                server.move_to_group(conversation, from, to).await
+            }),
         }
         Ok(())
     }
@@ -234,22 +243,23 @@ impl Session {
         let own = self.client.user_id().context("no user id")?.to_owned();
         let events = self.ctx.events.clone();
         let sieve = self.sieve(&room);
-        let note = self.history.borrow().note(room.room_id());
-        let note = note.unwrap_or_else(|| self.index_reach.borrow().note().to_owned());
+        let reach = self.history.borrow().reach(room.room_id());
+        let reach = reach.unwrap_or_else(|| *self.index_reach.borrow());
         let texts = self.texts.clone();
         self.searching = Some(caelum_core::rt::spawn(async move {
             let send = |mut messages: Vec<caelum_core::Message>, done, error| {
+                // What it leaves out may have changed during the search.
                 sieve.keep(&mut messages);
                 events.send(TimelineEvent::SearchResults {
                     conversation: conversation.clone(),
                     query: query.clone(),
                     messages,
-                    note: Some(note.clone()),
+                    reach,
                     done,
                     error,
                 });
             };
-            let found = search::search(&room, &query, &own, &texts, |messages| {
+            let found = search::search(&room, &query, &own, &texts, &sieve, |messages| {
                 send(messages, false, None)
             });
             match found.await {
@@ -258,6 +268,40 @@ impl Session {
             }
         }));
         Ok(())
+    }
+
+    /// Searches all rooms the user is in.
+    fn search_everywhere(&mut self, query: String) {
+        self.stop_searching_everywhere();
+        if query.trim().is_empty() {
+            return;
+        }
+        let client = self.client.clone();
+        let events = self.ctx.events.clone();
+        let (retention, allowed) = (self.retention.clone(), self.allowed.clone());
+        let reach = self.history.borrow().reach_of_all(&client.joined_rooms());
+        let reach = reach.unwrap_or_else(|| *self.index_reach.borrow());
+        let texts = self.texts.clone();
+        self.searching_everywhere = Some(caelum_core::rt::spawn(async move {
+            let sieve = |room: &Room| Sieve::new(room, &retention, &allowed);
+            let send = |mut messages, done, error| {
+                search::sift(&client, &mut messages, sieve);
+                events.send(TimelineEvent::FoundEverywhere {
+                    query: query.clone(),
+                    messages,
+                    reach,
+                    done,
+                    error,
+                });
+            };
+            let mut found = Vec::new();
+            let searched = search::everywhere(&client, &query, &texts, sieve, |messages| {
+                found.clone_from(messages);
+                send(messages.clone(), false, None);
+            })
+            .await;
+            send(found, true, searched.err().map(|e| crate::error::plain(&e)));
+        }));
     }
 
     /// Goes on with a search through history this device may not hold.
@@ -303,6 +347,13 @@ impl Session {
 
     pub(crate) fn stop_searching(&mut self) {
         if let Some(searching) = self.searching.take() {
+            searching.abort();
+        }
+    }
+
+    /// The search of all rooms goes on while one it found is open.
+    pub(crate) fn stop_searching_everywhere(&mut self) {
+        if let Some(searching) = self.searching_everywhere.take() {
             searching.abort();
         }
     }

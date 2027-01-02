@@ -54,6 +54,11 @@ enum Security {
     PackEditor,
     /// Not a prompt: a search of that room.
     Search,
+    /// The pictures of a conversation beside it, and its files.
+    Pictures,
+    Files,
+    /// Messages found in all conversations.
+    SearchAll,
     /// Not a prompt: the rooms of a space, to join.
     SpaceRooms,
     /// Not a prompt: the public rooms of a network the server is bridged to.
@@ -82,6 +87,10 @@ enum Security {
     Offline,
     /// Files on their way to the server.
     Uploads,
+    /// A conversation and its members, while both load.
+    Waiting,
+    /// A conversation the user just took off the list.
+    Closed,
     Numbers,
     EmptySearch,
     /// Not a prompt: a picture of the room shown over the window.
@@ -90,6 +99,8 @@ enum Security {
     Settings,
     /// Not a prompt: one page of them.
     SettingsPage(&'static str),
+    /// Not a prompt: what a word finds in them.
+    SettingsFind(&'static str),
     /// Not a prompt: the app asks for its password.
     Locked,
     /// Not a prompt: what each thing in the room takes.
@@ -126,6 +137,10 @@ enum Security {
     /// Not a prompt: whom an @ may mean.
     Mentions,
     Shortcode,
+    /// Not a prompt: the bar that marks what is selected, or its colours.
+    Format(bool),
+    /// Not a prompt: the high-contrast theme.
+    HighContrast,
     /// Not a prompt: the room's settings, for its administrator.
     RoomSettings,
     /// Not a prompt: one page of them.
@@ -207,7 +222,7 @@ const SHOTS: &[Shot] = &[
         security: Security::WhoReacted,
     },
     Shot {
-        name: "phone-who-reacted",
+        name: "touch-who-reacted",
         width: 390.,
         height: 800.,
         dark: true,
@@ -412,6 +427,51 @@ const SHOTS: &[Shot] = &[
         demo: true,
         open: false,
         security: Security::SpaceRooms,
+    },
+    Shot {
+        name: "files",
+        width: 1100.,
+        height: 700.,
+        dark: false,
+        demo: true,
+        open: true,
+        security: Security::Pictures,
+    },
+    Shot {
+        name: "files-others",
+        width: 1100.,
+        height: 700.,
+        dark: true,
+        demo: true,
+        open: true,
+        security: Security::Files,
+    },
+    Shot {
+        name: "phone-files",
+        width: 390.,
+        height: 800.,
+        dark: true,
+        demo: true,
+        open: true,
+        security: Security::Pictures,
+    },
+    Shot {
+        name: "search-all",
+        width: 1100.,
+        height: 700.,
+        dark: false,
+        demo: true,
+        open: false,
+        security: Security::SearchAll,
+    },
+    Shot {
+        name: "phone-search-all",
+        width: 390.,
+        height: 800.,
+        dark: true,
+        demo: true,
+        open: false,
+        security: Security::SearchAll,
     },
     Shot {
         name: "directory",
@@ -846,6 +906,51 @@ const SHOTS: &[Shot] = &[
         security: Security::Shortcode,
     },
     Shot {
+        name: "format",
+        width: 1100.,
+        height: 700.,
+        dark: true,
+        demo: true,
+        open: true,
+        security: Security::Format(false),
+    },
+    Shot {
+        name: "format-colors",
+        width: 1100.,
+        height: 700.,
+        dark: false,
+        demo: true,
+        open: true,
+        security: Security::Format(true),
+    },
+    Shot {
+        name: "touch-format",
+        width: 390.,
+        height: 800.,
+        dark: false,
+        demo: true,
+        open: true,
+        security: Security::Format(false),
+    },
+    Shot {
+        name: "clear-light",
+        width: 1100.,
+        height: 700.,
+        dark: false,
+        demo: true,
+        open: true,
+        security: Security::HighContrast,
+    },
+    Shot {
+        name: "clear-dark",
+        width: 1100.,
+        height: 700.,
+        dark: true,
+        demo: true,
+        open: true,
+        security: Security::HighContrast,
+    },
+    Shot {
         name: "room-settings",
         width: 1100.,
         height: 700.,
@@ -1089,22 +1194,58 @@ const SHOTS: &[Shot] = &[
         security: Security::SettingsPage("Account"),
     },
     Shot {
-        name: "settings-app",
+        name: "settings-find",
+        width: 1100.,
+        height: 700.,
+        dark: false,
+        demo: true,
+        open: true,
+        security: Security::SettingsFind("pictures"),
+    },
+    Shot {
+        name: "touch-settings-find",
+        width: 390.,
+        height: 844.,
+        dark: true,
+        demo: true,
+        open: true,
+        security: Security::SettingsFind("pictures"),
+    },
+    Shot {
+        name: "settings-appearance",
         width: 1100.,
         height: 700.,
         dark: true,
         demo: true,
         open: true,
-        security: Security::SettingsPage("This app"),
+        security: Security::SettingsPage("Appearance"),
     },
     Shot {
-        name: "touch-settings-app",
+        name: "touch-settings-appearance",
         width: 390.,
         height: 1200.,
         dark: true,
         demo: true,
         open: true,
-        security: Security::SettingsPage("This app"),
+        security: Security::SettingsPage("Appearance"),
+    },
+    Shot {
+        name: "settings-data",
+        width: 1100.,
+        height: 700.,
+        dark: true,
+        demo: true,
+        open: true,
+        security: Security::SettingsPage("Data and backup"),
+    },
+    Shot {
+        name: "touch-settings-data",
+        width: 390.,
+        height: 900.,
+        dark: true,
+        demo: true,
+        open: true,
+        security: Security::SettingsPage("Data and backup"),
     },
     Shot {
         name: "settings-language",
@@ -1412,6 +1553,33 @@ const SHOTS: &[Shot] = &[
         open: false,
         security: Security::DetailedList,
     },
+    Shot {
+        name: "waiting",
+        width: 1100.,
+        height: 700.,
+        dark: true,
+        demo: true,
+        open: true,
+        security: Security::Waiting,
+    },
+    Shot {
+        name: "touch-waiting",
+        width: 390.,
+        height: 800.,
+        dark: false,
+        demo: true,
+        open: true,
+        security: Security::Waiting,
+    },
+    Shot {
+        name: "closed",
+        width: 1100.,
+        height: 700.,
+        dark: false,
+        demo: true,
+        open: true,
+        security: Security::Closed,
+    },
 ];
 
 /// Canned events for a shot's encryption prompt.
@@ -1428,6 +1596,8 @@ fn security_events(security: Security) -> Vec<BackendEvent> {
         | Security::Pointed
         | Security::Offline
         | Security::Uploads
+        | Security::Waiting
+        | Security::Closed
         | Security::DetailedList
         | Security::NotCreated
         | Security::MessageMenu
@@ -1440,6 +1610,9 @@ fn security_events(security: Security) -> Vec<BackendEvent> {
         | Security::PackEditor
         | Security::Search
         | Security::EmptySearch
+        | Security::SearchAll
+        | Security::Pictures
+        | Security::Files
         | Security::SpaceRooms
         | Security::Directory
         | Security::Switcher
@@ -1461,6 +1634,8 @@ fn security_events(security: Security) -> Vec<BackendEvent> {
         | Security::Days
         | Security::Mentions
         | Security::Shortcode
+        | Security::Format(_)
+        | Security::HighContrast
         | Security::SpaceEdit
         | Security::SpaceSettings
         | Security::RowMenu
@@ -1483,7 +1658,8 @@ fn security_events(security: Security) -> Vec<BackendEvent> {
         | Security::RoomMenu
         | Security::Leave
         | Security::Settings
-        | Security::SettingsPage(_) => caelum_ui::demo::design_details(),
+        | Security::SettingsPage(_)
+        | Security::SettingsFind(_) => caelum_ui::demo::design_details(),
         Security::Unlock => vec![
             status(DeviceTrust::Unverified, RecoveryStatus::Incomplete),
             BackendEvent::Encryption(EncryptionEvent::RecoveryFailed(
@@ -1577,6 +1753,10 @@ fn open_late(
             };
             view.update(cx, |view, cx| view.demo_room_settings(page, window, cx));
         }
+        Security::SettingsFind(query) => {
+            view.update(cx, |view, cx| view.demo_settings_find(query, window, cx));
+            event(caelum_ui::demo::devices(), cx);
+        }
         Security::SettingsPage(page) => {
             view.update(cx, |view, cx| view.demo_settings(Some(page), window, cx));
             event(caelum_ui::demo::devices(), cx);
@@ -1596,6 +1776,10 @@ fn open_late(
             view.update(cx, |view, cx| view.demo_mention(window, cx));
         }
         Security::Shortcode => view.update(cx, |view, cx| view.demo_shortcode(window, cx)),
+        Security::Format(colors) => {
+            view.update(cx, |view, cx| view.demo_format(colors, window, cx))
+        }
+        Security::HighContrast => view.update(cx, |view, cx| view.demo_high_contrast(cx)),
         Security::Reply => {
             let chosen = window.viewport_size().width >= gpui::px(720.);
             view.update(cx, |view, cx| view.demo_link(chosen, window, cx));
@@ -1606,6 +1790,11 @@ fn open_late(
         Security::DetailedList => view.update(cx, |view, cx| view.demo_detailed_list(cx)),
         Security::Offline => view.update(cx, |view, cx| view.demo_offline(cx)),
         Security::Uploads => view.update(cx, |view, cx| view.demo_uploads(cx)),
+        Security::Waiting => view.update(cx, |view, cx| view.demo_waiting(cx)),
+        Security::Closed => view.update(cx, |view, cx| {
+            let id = caelum_ui::demo::listed(1, chat.read(cx));
+            view.demo_close(id, window, cx)
+        }),
         Security::Playing => view.update(cx, |view, cx| view.demo_playing(cx)),
         Security::About => view.update(cx, |view, cx| view.demo_about(cx)),
         Security::Licenses => view.update(cx, |view, cx| view.demo_licenses(None, cx)),
@@ -1622,7 +1811,8 @@ fn main() -> anyhow::Result<()> {
     let out = PathBuf::from(args.next().unwrap_or_else(|| "screenshots".into()));
     std::fs::create_dir_all(&out)?;
     // `SHOTS=phone-chat,desktop-light` takes only those.
-    // `SYSTEM_EMOJIS=1` takes them with this computer's emoji font.
+    // `SYSTEM_EMOJIS=1` takes them with this computer's emoji font, and
+    // `LANGUAGE_CODE=de` in German.
     let only = std::env::var("SHOTS").ok();
     let wanted = |name: &str| {
         only.as_deref()
@@ -1813,7 +2003,7 @@ fn main() -> anyhow::Result<()> {
             }
             if matches!(
                 shot.security,
-                Security::Settings | Security::SettingsPage(_)
+                Security::Settings | Security::SettingsPage(_) | Security::SettingsFind(_)
             ) {
                 chat.update(cx, |chat, cx| {
                     chat.demo_event(Protocol::Matrix, caelum_ui::demo::devices(), cx);
@@ -1896,6 +2086,15 @@ fn main() -> anyhow::Result<()> {
             if shot.security == Security::Viewer {
                 view.update(cx, |view, cx| view.demo_view("4b", window, cx));
             }
+            if matches!(shot.security, Security::Pictures | Security::Files) {
+                let pictures = shot.security == Security::Pictures;
+                view.update(cx, |view, cx| view.demo_files(pictures, window, cx));
+            }
+            if shot.security == Security::SearchAll {
+                view.update(cx, |view, cx| view.demo_search_all("the", window, cx));
+                let found = caelum_ui::demo::found_everywhere("the");
+                chat.update(cx, |chat, cx| chat.demo_event(Protocol::Matrix, found, cx));
+            }
             if shot.security == Security::Directory {
                 view.update(cx, |view, cx| view.demo_directory(window, cx));
                 for event in caelum_ui::demo::directory() {
@@ -1930,7 +2129,11 @@ fn main() -> anyhow::Result<()> {
         // What opening the conversation would close is opened after it.
         if let Some((view, chat)) = opened {
             cx.update_window(window.into(), |_, window, cx| {
-                open_late(shot.security, &view, &chat, window, cx)
+                open_late(shot.security, &view, &chat, window, cx);
+                // The pages above go by their English names.
+                if let Ok(code) = std::env::var("LANGUAGE_CODE") {
+                    view.update(cx, |view, cx| view.demo_language(&code, cx));
+                }
             })?;
             cx.run_until_parked();
         }

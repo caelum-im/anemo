@@ -9,6 +9,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, div};
 
 use super::{SettingsPanel, answers};
+use crate::i18n::{t, tr};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{ButtonKind, button, radio_list, switch_row};
 
@@ -30,31 +31,30 @@ fn rooms(person: &ListedPerson) -> String {
     };
     match person.rooms.as_slice() {
         [all @ .., (_, last)] if (1..NAMED).contains(&all.len()) => {
-            format!("{} and {last}", names(all))
+            tr!("names-and", names = names(all), last = last.as_str())
         }
         all if all.len() <= NAMED => names(all),
-        all => {
-            let more = all.len() - NAMED;
-            let word = if more == 1 { "room" } else { "rooms" };
-            format!("{} and {more} more {word}", names(&all[..NAMED]))
-        }
+        all => tr!(
+            "listed-rooms-more",
+            names = names(&all[..NAMED]),
+            count = all.len() - NAMED
+        ),
     }
 }
 
 /// What the user is asked before these people are banned.
 fn question(people: &[ListedPerson]) -> String {
     let whom = match people {
-        [person] => format!("Ban {} from {}?", name(person), rooms(person)),
-        people => format!(
-            "Ban {} people from the rooms of yours they are in?",
-            people.len()
-        ),
+        [person] => tr!("listed-ban-one", name = name(person), rooms = rooms(person)),
+        people => tr!("listed-ban-many", count = people.len()),
     };
-    let reasons = match people.iter().any(|person| !person.reason.is_empty()) {
-        true => " Everyone there can see the reason, which is the one in the list.",
-        false => "",
-    };
-    format!("{whom} They cannot come back until someone lifts the ban.{reasons}")
+    let reasons = people.iter().any(|person| !person.reason.is_empty());
+    let after = [
+        Some(t("listed-ban-lasts")),
+        reasons.then(|| t("listed-ban-reasons")),
+    ];
+    let after: Vec<_> = after.into_iter().flatten().collect();
+    format!("{whom} {}", after.join(" "))
 }
 
 impl SettingsPanel {
@@ -86,9 +86,8 @@ impl SettingsPanel {
         let switch =
             switch_row(
                 "tell-of-listed",
-                "Tell me when they are in rooms I moderate",
-                "Looks through the members of the rooms you may ban people from. Nobody is banned \
-             unless you say so.",
+                t("listed-tell-rooms-moderate"),
+                t("listed-looks-through-members-rooms"),
                 on,
                 palette,
             )
@@ -106,8 +105,8 @@ impl SettingsPanel {
             note.child(text)
         };
         let part = match listed.people.len() {
-            0 if listed.looking => part.child(note("Looking through your rooms…".into())),
-            0 => part.child(note("None of them are in your rooms.".into())),
+            0 if listed.looking => part.child(note(t("listed-looking-through-rooms").into())),
+            0 => part.child(note(t("listed-none-rooms").into())),
             _ if !self.banning.is_empty() => part.child(self.render_ban_question(palette, cx)),
             count => {
                 let rows = listed.people.iter().take(SHOWN);
@@ -115,9 +114,9 @@ impl SettingsPanel {
                 let more = count.saturating_sub(SHOWN);
                 let all = listed.people.clone();
                 part.child(div().flex().flex_col().gap_2().children(rows))
-                    .when(more > 0, |d| d.child(note(format!("And {more} more."))))
+                    .when(more > 0, |d| d.child(note(tr!("and-more", count = more))))
                     .when(count > 1, |d| {
-                        let label = format!("Ban all {count}…");
+                        let label = tr!("listed-ban", count = count);
                         let ask = cx.listener(move |this, _, _, cx| {
                             this.ask_to_ban(all.clone(), cx);
                         });
@@ -126,14 +125,12 @@ impl SettingsPanel {
                     })
             }
         };
-        let people = match listed.spared {
-            0 => return part,
-            1 => "1 person".to_owned(),
-            spared => format!("{spared} people"),
-        };
+        if listed.spared == 0 {
+            return part;
+        }
         let again = button(
             "forget-spared",
-            "Ask me again",
+            t("listed-ask-again"),
             ButtonKind::Outline,
             palette,
             cx.listener(|this, _, _, cx| this.send(AccountCommand::ForgetSparedPeople, cx)),
@@ -144,7 +141,7 @@ impl SettingsPanel {
                 .flex_wrap()
                 .items_center()
                 .gap_3()
-                .child(note(format!("You decided to leave {people} alone.")).flex_1())
+                .child(note(tr!("listed-spared", count = listed.spared)).flex_1())
                 .child(again),
         )
     }
@@ -160,8 +157,12 @@ impl SettingsPanel {
             line.child(text)
         };
         let why = match person.reason.as_str() {
-            "" => format!("On “{}”", person.list),
-            reason => format!("On “{}”: {reason}", person.list),
+            "" => tr!("listed-on", list = person.list.as_str()),
+            reason => tr!(
+                "listed-on-because",
+                list = person.list.as_str(),
+                reason = reason
+            ),
         };
         let user = person.user.clone();
         let (banned, spared) = (person.clone(), person.user.clone());
@@ -169,14 +170,14 @@ impl SettingsPanel {
         let actions = [
             button(
                 id("ban"),
-                "Ban…",
+                t("listed-ban-ask"),
                 ButtonKind::Secondary,
                 palette,
                 cx.listener(move |this, _, _, cx| this.ask_to_ban(vec![banned.clone()], cx)),
             ),
             button(
                 id("spare"),
-                "Leave alone",
+                t("listed-leave-alone"),
                 ButtonKind::Outline,
                 palette,
                 cx.listener(move |this, _, _, cx| {
@@ -205,7 +206,7 @@ impl SettingsPanel {
                     )
                     .when(person.name.is_some(), |d| d.child(line(user.clone())))
                     .child(line(why))
-                    .child(line(format!("In {}", rooms(person)))),
+                    .child(line(tr!("listed-in", rooms = rooms(person)))),
             )
             .child(div().flex().gap_2().children(actions))
             .into_any_element()
@@ -227,7 +228,7 @@ impl SettingsPanel {
             .child(answers(vec![
                 button(
                     "ban-listed-cancel",
-                    "Cancel",
+                    t("cancel"),
                     ButtonKind::Outline,
                     palette,
                     cancel,
@@ -235,7 +236,7 @@ impl SettingsPanel {
                 .into_any_element(),
                 button(
                     "ban-listed-confirm",
-                    "Ban",
+                    t("ban"),
                     ButtonKind::Danger,
                     palette,
                     ban,

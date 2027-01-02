@@ -10,7 +10,7 @@ use caelum_core::{
     ConversationKind, DirectoryNetwork, EncryptionEvent, IdentityTrust, Invite, LinkPreview,
     LinkPreviewResult, MediaEvent, Message, MessageKind, MessageState, Network, NotifyAbout,
     NotifyDefaults, NotifyLevel, NotifyRule, OwnPresence, PeerIdentity, Poll, PollAnswer, Presence,
-    Protocol, Reaction, Reader, ReplyPreview, RoomEvent, ServerSupport, SettingsField,
+    Protocol, Reaction, Reader, ReplyPreview, RoomEvent, SearchReach, ServerSupport, SettingsField,
     SettingsForm, SettingsInput, Space, SpaceChild, SupportContact, SupportRole, TimelineEvent,
     now_ms,
 };
@@ -463,7 +463,37 @@ pub fn search_results(query: &str) -> BackendEvent {
             .into_iter()
             .filter(|m| caelum_core::matches_query(&m.body, query))
             .collect(),
-        note: Some("Searched the messages this device has loaded.".into()),
+        reach: SearchReach::Loaded,
+        done: true,
+        error: None,
+    })
+}
+
+/// What a backend answers when the demo searches all conversations.
+pub fn found_everywhere(query: &str) -> BackendEvent {
+    let said = |id: &str, name: &str, body: &str, ago_min, own| {
+        let sender = format!("@{}:example.org", name.to_lowercase());
+        message(id, &sender, name, body, ago_min, own)
+    };
+    let phone = "The room list felt much faster on my phone.";
+    let keys = "Yes, as soon as the room keys arrive.";
+    let seeds = "Did you find the seeds?";
+    let elsewhere = [
+        (design_room(), said("2", "Ana", phone, 189, false)),
+        (design_room(), said("5", "Me", keys, 40, true)),
+        (ana().id, said("a1", "Ana", seeds, 3_000, false)),
+    ];
+    let mut messages: Vec<_> = rust_timeline()
+        .into_iter()
+        .map(|m| (rust_room(), m))
+        .chain(elsewhere)
+        .filter(|(_, m)| caelum_core::matches_query(&m.body, query))
+        .collect();
+    messages.sort_by_key(|(_, m)| std::cmp::Reverse(m.timestamp_ms));
+    BackendEvent::Timeline(TimelineEvent::FoundEverywhere {
+        query: query.into(),
+        messages,
+        reach: SearchReach::Months,
         done: true,
         error: None,
     })
@@ -484,6 +514,7 @@ pub fn design_details() -> Vec<BackendEvent> {
                 .map(member)
                 .to_vec(),
         }),
+        pinned(),
     ]
 }
 

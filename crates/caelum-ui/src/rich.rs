@@ -13,6 +13,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::i18n::t;
 use crate::zoom::px;
 use caelum_core::markup::{Block, BlockKind, Cell, Formula, Rich, Style, TextPicture};
 use gpui::accesskit::{Action, Node, NodeId, Role};
@@ -276,6 +277,10 @@ const CELL: (f32, f32) = (8., 4.);
 /// this, in pixels. Where this is still too much, the table scrolls.
 const COLUMN: f32 = 120.;
 
+/// Text no wider than this stays on one line, such as "4.2 ms": the table
+/// scrolls rather than break it.
+const SHORT: f32 = 110.;
+
 /// Lines of text in columns. GPUI's own grid cannot tell how narrow a text
 /// can get, and gives every column the same width where there is not enough
 /// for all.
@@ -324,6 +329,7 @@ impl RenderOnce for Table {
             // Rounding must not break a line that has the room it takes.
             wide = wide.ceil() + 2. + padding;
             let narrow = (narrow.ceil() + 2.).min(px(COLUMN).into()) + padding;
+            let narrow = narrow.max(wide.min(f32::from(px(SHORT)) + padding));
             let column = &mut widths[cell.column];
             column.0 = column.0.max(wide);
             column.1 = column.1.max(narrow.min(wide));
@@ -444,9 +450,9 @@ impl RenderOnce for CopyCode {
         // The time until the button is itself again.
         let copied = window.use_keyed_state(("copied-code", ix), cx, |_, _| None::<Task<()>>);
         let (sign, label) = if copied.read(cx).is_some() {
-            (Icon::Check, "Copied")
+            (Icon::Check, t("copied"))
         } else {
-            (Icon::Copy, "Copy code")
+            (Icon::Copy, t("message-copy-code"))
         };
         let palette = Palette::get(cx);
         icon_button_in(
@@ -1291,7 +1297,7 @@ impl Element for LinkText {
                 }
                 Target::Reveal => {
                     let mut node = Node::new(Role::Button);
-                    node.set_label("Show the hidden text");
+                    node.set_label(t("message-show-hidden-text"));
                     node
                 }
             };
@@ -2016,6 +2022,32 @@ mod tests {
         // Up and down is for the conversation.
         assert_eq!(scroll(&mut cx, 0., -30.), row.left());
         assert_eq!(scroll(&mut cx, -30., 0.), row.left() - px(30.));
+    }
+
+    #[gpui::test]
+    fn short_cells_of_a_wide_table_stay_on_one_line(cx: &mut TestAppContext) {
+        let mut rich = Rich::default();
+        let texts = [
+            "Conversation list",
+            "4.2 ms",
+            "3.0 ms",
+            "2.8 ms",
+            "Text is measured once, then kept",
+        ];
+        for (column, text) in texts.into_iter().enumerate() {
+            rich.blocks.push(cell(0, column, text));
+            rich.blocks.push(cell(1, column, "1 ms"));
+        }
+        rich.blocks
+            .sort_by_key(|block| block.cell.as_ref().map(|cell| (cell.row, cell.column)));
+        let Opened { mut cx, .. } = open(rich, Pictures::default(), cx);
+        let [table, first, second] =
+            ["table-0", "table-row-0", "table-row-1"].map(|name| cx.debug_bounds(name).unwrap());
+        assert!(table.size.width <= px(400.), "{table:?}");
+        // Only the long one wraps, and only as far as it must.
+        assert!(first.size.width > px(400.), "{first:?}");
+        assert!(second.size.height < px(40.), "{second:?}");
+        assert!(first.size.height < second.size.height * 3.5, "{first:?}");
     }
 
     #[gpui::test]

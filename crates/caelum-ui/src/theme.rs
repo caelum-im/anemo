@@ -172,12 +172,118 @@ const fn dark(accent: u32) -> Scheme {
     }
 }
 
-fn scheme(is_dark: bool) -> Scheme {
-    let (on_light, on_dark) = caelum_core::app().accent;
-    if is_dark {
-        dark(on_dark)
-    } else {
-        light(on_light)
+/// A light theme whose text and outlines stand out more.
+const fn clear_light(accent: u32) -> Scheme {
+    Scheme {
+        surface_rail: solid(G50),
+        surface_sidebar: solid(G0),
+        surface_field: solid(G0),
+        text_primary: solid(BLACK),
+        text_secondary: solid(G600),
+        text_muted: solid(G550),
+        text_disabled: solid(G450),
+        border: solid(G450),
+        border_strong: solid(G550),
+        border_control: solid(G600),
+        fill_hover: Rgba(0x141415, 0.1),
+        fill_selected: solid(G200),
+        fill_selected_raised: solid(G200),
+        fill_skeleton: solid(G150),
+        danger: solid(0x8E2318),
+        warning: solid(0x6B4400),
+        success: solid(0x1A5632),
+        ..light(mix(accent, BLACK, 30))
+    }
+}
+
+/// A dark one, on black.
+const fn clear_dark(accent: u32) -> Scheme {
+    Scheme {
+        surface_rail: solid(BLACK),
+        surface_sidebar: solid(BLACK),
+        surface_chat: solid(BLACK),
+        surface_raised: solid(G900),
+        surface_field: solid(BLACK),
+        text_primary: solid(WHITE),
+        text_secondary: solid(G200),
+        text_muted: solid(G250),
+        text_disabled: solid(G400),
+        border: solid(G400),
+        border_strong: solid(G300),
+        border_control: solid(G280),
+        fill_hover: Rgba(0xFFFFFF, 0.14),
+        fill_selected: solid(G650),
+        danger: solid(0xFFB3AC),
+        warning: solid(0xFFD27A),
+        success: solid(0x9BE8B3),
+        ..dark(mix(accent, WHITE, 15))
+    }
+}
+
+/// The color of buttons, links and what is active.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Accent {
+    /// The app's own.
+    #[default]
+    App,
+    Blue,
+    Violet,
+    Rose,
+    Orange,
+    Green,
+}
+
+impl Accent {
+    pub const ALL: [Accent; 6] = [
+        Accent::App,
+        Accent::Blue,
+        Accent::Violet,
+        Accent::Rose,
+        Accent::Orange,
+        Accent::Green,
+    ];
+
+    /// On the light theme and on the dark one.
+    fn colors(self) -> (u32, u32) {
+        match self {
+            Accent::App => caelum_core::app().accent,
+            Accent::Blue => (0x2F5FC4, 0x7EA6FF),
+            Accent::Violet => (0x7A45B8, 0xB995F5),
+            Accent::Rose => (0xB0305F, 0xFF8FB1),
+            Accent::Orange => (0xA64B10, 0xFFA05C),
+            Accent::Green => (0x2F7A3B, 0x7BD389),
+        }
+    }
+
+    /// As the theme in use has it.
+    pub fn shown(self, cx: &App) -> Hsla {
+        let look = cx.try_global::<Wanted>().map(|wanted| wanted.look);
+        let look = Look {
+            accent: self,
+            ..look.unwrap_or_default()
+        };
+        let dark = Theme::global(cx).appearance == ThemeAppearance::Dark;
+        color(scheme(dark, look).accent)
+    }
+}
+
+/// How the user wants the app to look.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    pub theme: ThemeChoice,
+    pub accent: Accent,
+    /// Text and outlines stand out more.
+    pub high_contrast: bool,
+}
+
+fn scheme(is_dark: bool, look: Look) -> Scheme {
+    let (on_light, on_dark) = look.accent.colors();
+    match (is_dark, look.high_contrast) {
+        (false, false) => light(on_light),
+        (false, true) => clear_light(on_light),
+        (true, false) => dark(on_dark),
+        (true, true) => clear_dark(on_dark),
     }
 }
 
@@ -200,7 +306,7 @@ pub enum ThemeChoice {
 /// What decides on the theme.
 #[derive(Default)]
 struct Wanted {
-    choice: ThemeChoice,
+    look: Look,
     system_dark: bool,
 }
 
@@ -215,15 +321,16 @@ pub fn apply(appearance: WindowAppearance, cx: &mut App) {
     apply_wanted(cx);
 }
 
-/// Uses the theme the user chose from now on.
-pub fn choose(choice: ThemeChoice, cx: &mut App) {
-    cx.default_global::<Wanted>().choice = choice;
+/// Looks as the user chose from now on.
+pub fn choose(look: Look, cx: &mut App) {
+    cx.default_global::<Wanted>().look = look;
     apply_wanted(cx);
 }
 
 fn apply_wanted(cx: &mut App) {
     let wanted = cx.default_global::<Wanted>();
-    let dark = match wanted.choice {
+    let look = wanted.look;
+    let dark = match look.theme {
         ThemeChoice::System => wanted.system_dark,
         ThemeChoice::Light => false,
         ThemeChoice::Dark => true,
@@ -234,7 +341,7 @@ fn apply_wanted(cx: &mut App) {
     } else {
         ThemeAppearance::Light
     };
-    let s = scheme(dark);
+    let s = scheme(dark, look);
     // gpui-base's tokens, as its own widgets read them. `muted` fills
     // quiet controls; `accent` is the neutral hover wash.
     let mut colors = if dark {
@@ -570,7 +677,8 @@ impl Palette {
     pub fn get(cx: &App) -> Self {
         let theme = Theme::global(cx);
         let dark = theme.appearance == ThemeAppearance::Dark;
-        Self::of(&scheme(dark), dark)
+        let look = cx.try_global::<Wanted>().map(|wanted| wanted.look);
+        Self::of(&scheme(dark, look.unwrap_or_default()), dark)
     }
 
     fn of(s: &Scheme, dark: bool) -> Self {
@@ -757,42 +865,78 @@ mod tests {
             let (a, b) = (luminance(a), luminance(b));
             (a.max(b) + 0.05) / (a.min(b) + 0.05)
         };
-        let (on_light, on_dark) = caelum_core::ANEMO.accent;
-        for (s, dark) in [(light(on_light), false), (dark(on_dark), true)] {
-            let p = Palette::of(&s, dark);
-            for surface in [p.background, p.sidebar, p.rail, p.field, p.surface] {
-                assert!(ratio(p.foreground, surface) >= 4.5, "dark={dark}");
-                assert!(ratio(p.muted_foreground, surface) >= 4.5, "dark={dark}");
-                assert!(ratio(p.faint, surface) >= 4.5, "dark={dark}");
-                // WCAG 2 asks for less of what is not text.
-                assert!(ratio(p.border_control, surface) >= 3., "dark={dark}");
+        let looks = Accent::ALL.into_iter().flat_map(|accent| {
+            [(false, false), (false, true), (true, false), (true, true)].map(|(dark, clear)| {
+                let look = Look {
+                    accent,
+                    high_contrast: clear,
+                    ..Default::default()
+                };
+                (look, dark)
+            })
+        });
+        for (look, dark) in looks {
+            let p = Palette::of(&scheme(dark, look), dark);
+            if look.high_contrast {
+                // What WCAG 2 asks for at its strictest (level AAA).
+                for surface in [p.background, p.sidebar, p.rail, p.field, p.surface] {
+                    for ink in [p.foreground, p.muted_foreground, p.faint, p.brand] {
+                        assert!(ratio(ink, surface) >= 7., "{look:?}, dark={dark}");
+                    }
+                    for ink in [p.destructive, p.warning, p.success] {
+                        assert!(ratio(ink, surface) >= 7., "{look:?}, dark={dark}");
+                    }
+                    assert!(ratio(p.border, surface) >= 3., "{look:?}, dark={dark}");
+                }
             }
-            assert!(ratio(p.foreground, p.avatar) >= 4.5, "dark={dark}");
+            for surface in [p.background, p.sidebar, p.rail, p.field, p.surface] {
+                assert!(ratio(p.foreground, surface) >= 4.5, "{look:?}, dark={dark}");
+                assert!(
+                    ratio(p.muted_foreground, surface) >= 4.5,
+                    "{look:?}, dark={dark}"
+                );
+                assert!(ratio(p.faint, surface) >= 4.5, "{look:?}, dark={dark}");
+                // WCAG 2 asks for less of what is not text.
+                assert!(
+                    ratio(p.border_control, surface) >= 3.,
+                    "{look:?}, dark={dark}"
+                );
+            }
+            assert!(
+                ratio(p.foreground, p.avatar) >= 4.5,
+                "{look:?}, dark={dark}"
+            );
             // Enough addresses for each tint.
             let tints: std::collections::HashSet<_> = (0..200)
                 .map(|n| p.person(&format!("@{n}:example.org")))
                 .map(|tint| {
-                    assert!(ratio(p.foreground, tint) >= 4.5, "dark={dark}");
+                    assert!(ratio(p.foreground, tint) >= 4.5, "{look:?}, dark={dark}");
                     (tint.h * 360.) as u32
                 })
                 .collect();
             assert_eq!(tints.len(), HUES as usize);
             assert_eq!(p.person("Bo@example.org"), p.person("bo@example.org"));
             for ink in [p.foreground, p.muted_foreground, p.faint] {
-                assert!(ratio(ink, p.fill_selected) >= 4.5, "dark={dark}");
+                assert!(ratio(ink, p.fill_selected) >= 4.5, "{look:?}, dark={dark}");
             }
             for ink in [p.foreground, p.muted_foreground] {
-                assert!(ratio(ink, p.fill_selected_raised) >= 4.5, "dark={dark}");
+                assert!(
+                    ratio(ink, p.fill_selected_raised) >= 4.5,
+                    "{look:?}, dark={dark}"
+                );
             }
             // The arrow keys move it, so it has to be seen without a pointer.
             assert!(
                 ratio(p.fill_selected_raised, p.elevated) >= 1.3,
-                "dark={dark}"
+                "{look:?}, dark={dark}"
             );
             for fill in [p.primary, p.primary_hover, p.primary_pressed] {
-                assert!(ratio(p.primary_foreground, fill) >= 4.5, "dark={dark}");
+                assert!(
+                    ratio(p.primary_foreground, fill) >= 4.5,
+                    "{look:?}, dark={dark}"
+                );
             }
-            assert!(ratio(p.brand, p.background) >= 4.5, "dark={dark}");
+            assert!(ratio(p.brand, p.background) >= 4.5, "{look:?}, dark={dark}");
         }
     }
 }

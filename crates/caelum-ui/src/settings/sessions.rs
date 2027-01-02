@@ -8,28 +8,29 @@ use gpui::IntoElement as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, Context, FontWeight, ParentElement as _, Styled as _, Window, div};
 
-use super::{SettingsPanel, answers, field_with_button};
-use crate::i18n::t;
+use super::{SettingsPanel, answers, field_with_button, save_field};
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::state::{Account, WhileAway};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{ButtonKind, button, selectable, tag, text_field};
 use crate::zoom::px;
 
-/// "today 14:05", "yesterday", "on Mar 3" for when a session was last
-/// active.
+/// "active today 14:05", "active yesterday" or "active on Mar 3": when a
+/// session was last in use.
 pub(crate) fn last_seen(ms: i64) -> String {
+    use crate::times::written;
     use chrono::{Datelike as _, Local};
-    let Some(t) = crate::times::local(ms) else {
+    let Some(at) = crate::times::local(ms) else {
         return String::new();
     };
     let now = Local::now();
-    match (now.date_naive() - t.date_naive()).num_days() {
-        ..=0 => format!("today {}", crate::times::format_time(ms)),
-        1 => "yesterday".to_owned(),
-        2..=6 => format!("on {}", t.format("%A")),
-        _ if t.year() == now.year() => format!("on {}", t.format("%b %-d")),
-        _ => format!("on {}", t.format("%b %-d, %Y")),
+    match (now.date_naive() - at.date_naive()).num_days() {
+        ..=0 => tr!("seen-today", time = crate::times::format_time(ms)),
+        1 => t("seen-yesterday").to_owned(),
+        2..=6 => tr!("seen-on", day = written(at, "%A")),
+        _ if at.year() == now.year() => tr!("seen-on", day = written(at, t("date-short"))),
+        _ => tr!("seen-on", day = crate::times::format_date(ms)),
     }
 }
 
@@ -113,14 +114,14 @@ impl SettingsPanel {
         let mut list = div().flex().flex_col().gap_2();
         match &account.login.devices {
             None => {
-                list = list.child(div().t_small().text_color(muted).child("Loading…"));
+                list = list.child(div().t_small().text_color(muted).child(t("loading")));
             }
             Some(Err(error)) => {
                 list = list.child(
                     div()
                         .t_small()
                         .text_color(palette.destructive)
-                        .child(format!("Couldn’t list your sessions: {error}")),
+                        .child(tr!("sessions-couldnt-list-sessions", error = error)),
                 );
             }
             Some(Ok(devices)) => {
@@ -143,43 +144,29 @@ impl SettingsPanel {
     ) -> gpui::Div {
         // Turned on by now.
         let asking = self.keeping_messages && !state.on;
-        let choices = [
-            (
-                true,
-                "Keep new messages readable",
-                "Your server holds their keys for you, and only your recovery key opens them",
-            ),
-            (
-                false,
-                "Leave new messages locked",
-                "You won’t be able to read encrypted messages sent in that time",
-            ),
-        ];
-        let mut list = crate::widgets::radio_list();
-        for (keep, label, meaning) in choices {
-            let on = (state.on || asking) == keep;
-            let id = gpui::ElementId::Name(format!("while-away-{keep}").into());
-            let row = crate::widgets::radio_row(id, label, meaning, on, palette);
-            list = list.child(row.on_click(cx.listener(move |this, _, window, cx| {
-                if on {
-                    return;
-                }
+        let list = self.render_switch_in(
+            "while-away",
+            t("sessions-keep-new-messages-readable"),
+            t("sessions-server-holds-keys-recovery"),
+            state.on || asking,
+            palette,
+            cx,
+            move |this, on, window, cx| {
                 this.keeping_messages = false;
-                if keep {
+                if on {
                     this.ask_recovery_key(window, cx);
                 } else if !asking {
                     this.set_while_away(EncryptionCommand::StopKeysWhileAway, cx);
                 }
-                cx.notify();
-            })));
-        }
+            },
+        );
         let mut column = div().flex().flex_col().gap_3().child(list);
         if asking && !state.busy {
             column = column.child(field_with_button(
                 "while-away-key",
-                "Recovery key",
+                t("sessions-recovery-key"),
                 &self.recovery_key,
-                "Turn on",
+                t("turn-on"),
                 palette,
                 window,
                 cx,
@@ -187,7 +174,7 @@ impl SettingsPanel {
             ));
         }
         let note = match &state.failed {
-            _ if state.busy => Some(("One moment…", palette.muted_foreground)),
+            _ if state.busy => Some((t("sessions-moment"), palette.muted_foreground)),
             Some(reason) => Some((reason.as_str(), palette.destructive)),
             None => None,
         };
@@ -209,11 +196,11 @@ impl SettingsPanel {
                     div()
                         .t_small()
                         .text_color(palette.muted_foreground)
-                        .child("End all sessions at once, the one on this device too."),
+                        .child(t("sessions-end-sessions-once-device")),
                 )
                 .child(div().flex().child(button(
                     "settings-sign-out-everywhere",
-                    "Sign out everywhere…",
+                    t("sessions-sign-out-everywhere"),
                     ButtonKind::Danger,
                     palette,
                     cx.listener(|this, _, _, cx| {
@@ -221,6 +208,12 @@ impl SettingsPanel {
                         cx.notify();
                     }),
                 )));
+        }
+        let mut question = tr!("sessions-end-all-ask", user = account.user_id.as_str());
+        // The server drops all that signing in made.
+        let away = account.crypto.while_away.as_ref();
+        if away.is_some_and(|away| away.on) {
+            question = format!("{question} {}", t("sessions-end-all-away"));
         }
         column
             .p_3()
@@ -230,37 +223,20 @@ impl SettingsPanel {
                 div()
                     .t_small()
                     .text_color(palette.foreground)
-                    .child(format!(
-                        "Sign {} out on all devices, this one too? To read earlier encrypted \
-                         messages after signing in again, you need your recovery key or a file \
-                         with your exported keys.{}",
-                        account.user_id,
-                        // The server drops all that signing in made.
-                        match account
-                            .crypto
-                            .while_away
-                            .as_ref()
-                            .is_some_and(|away| away.on)
-                        {
-                            true =>
-                                " Encrypted messages sent until then won’t be readable. To keep \
-                                 those, sign out of your sessions one by one.",
-                            false => "",
-                        }
-                    )),
+                    .child(question),
             )
             .child(answers(vec![
                 button(
                     "settings-sign-out-everywhere-cancel",
-                    "Cancel",
+                    t("cancel"),
                     ButtonKind::Outline,
                     palette,
-                    cx.listener(|this, _, _, cx| this.back(false, cx)),
+                    cx.listener(|this, _, _, cx| _ = this.cancel(cx)),
                 )
                 .into_any_element(),
                 button(
                     "settings-sign-out-everywhere-confirm",
-                    "Sign out everywhere",
+                    t("part-sign-out-everywhere"),
                     ButtonKind::Danger,
                     palette,
                     cx.listener(|this, _, _, cx| {
@@ -287,15 +263,19 @@ impl SettingsPanel {
         // repeated under it.
         let mut detail: Vec<String> = device.name.iter().map(|_| device.id.clone()).collect();
         if let Some(ms) = device.last_seen_ms {
-            detail.push(format!("active {}", last_seen(ms)));
+            detail.push(last_seen(ms));
         }
         if let Some(ip) = &device.last_seen_ip {
             detail.push(ip.clone());
         }
         let (badge_icon, badge_color, badge) = match device.verified {
-            Some(true) => (Icon::ShieldCheck, palette.brand, "Verified"),
-            Some(false) => (Icon::ShieldAlert, palette.destructive, "Not verified"),
-            None => (Icon::Shield, muted, "Unknown"),
+            Some(true) => (Icon::ShieldCheck, palette.brand, t("sessions-verified")),
+            Some(false) => (
+                Icon::ShieldAlert,
+                palette.destructive,
+                t("sessions-not-verified"),
+            ),
+            None => (Icon::Shield, muted, t("unknown")),
         };
         let id = device.id.clone();
         let renaming = self.renaming.as_ref() == Some(&device.id);
@@ -362,11 +342,11 @@ impl SettingsPanel {
                     ),
             );
         if renaming {
-            row = row.child(field_with_button(
+            row = row.child(save_field(
                 "device-name",
-                "Session name",
+                t("sessions-session-name"),
                 &self.device_name,
-                "Rename",
+                &name,
                 palette,
                 window,
                 cx,
@@ -389,14 +369,14 @@ impl SettingsPanel {
                                 .t_small()
                                 .text_color(palette.foreground)
                                 .child(if retry {
-                                    "That password is not right. Try again."
+                                    t("sessions-password-not-right-try")
                                 } else {
-                                    "Enter your password to sign the session out."
+                                    t("sessions-enter-password-sign-session")
                                 }),
                         )
                         .child(text_field(
                             "device-password",
-                            "Password",
+                            t("part-password"),
                             &self.password,
                             palette,
                             window,
@@ -405,15 +385,15 @@ impl SettingsPanel {
                         .child(answers(vec![
                             button(
                                 "device-signout-cancel",
-                                "Cancel",
+                                t("cancel"),
                                 ButtonKind::Outline,
                                 palette,
-                                cx.listener(|this, _, _, cx| this.back(false, cx)),
+                                cx.listener(|this, _, _, cx| _ = this.cancel(cx)),
                             )
                             .into_any_element(),
                             button(
                                 "device-signout-password",
-                                "Sign out",
+                                t("sign-out"),
                                 ButtonKind::Danger,
                                 palette,
                                 cx.listener(|this, _, _, cx| this.sign_out_with_password(cx)),
@@ -423,14 +403,16 @@ impl SettingsPanel {
                 }
                 Some(ResetAuth::Approve(url)) => {
                     confirm = confirm
-                        .child(div().t_small().text_color(palette.foreground).child(
-                            "Your server signs sessions out on its account page, which opened \
-                             in your browser. Refresh the list once you are done.",
-                        ))
+                        .child(
+                            div()
+                                .t_small()
+                                .text_color(palette.foreground)
+                                .child(t("sessions-server-signs-sessions-out")),
+                        )
                         .child(answers(vec![
                             button(
                                 "device-signout-open",
-                                "Open again",
+                                t("open-again"),
                                 ButtonKind::Outline,
                                 palette,
                                 cx.listener(move |this, _, _, cx| this.hooks.open_url(&url, cx)),
@@ -438,7 +420,7 @@ impl SettingsPanel {
                             .into_any_element(),
                             button(
                                 "device-signout-refresh",
-                                "Refresh",
+                                t("sessions-refresh"),
                                 ButtonKind::Primary,
                                 palette,
                                 cx.listener(|this, _, _, cx| {
@@ -454,21 +436,24 @@ impl SettingsPanel {
                 None => {
                     let id = id.clone();
                     confirm = confirm
-                        .child(div().t_small().text_color(palette.foreground).child(format!(
-                            "Sign out {name}? It stops getting messages and must sign in again."
-                        )))
+                        .child(
+                            div()
+                                .t_small()
+                                .text_color(palette.foreground)
+                                .child(tr!("sessions-sign-out-stops-getting", name = name)),
+                        )
                         .child(answers(vec![
                             button(
                                 "device-signout-cancel",
-                                "Cancel",
+                                t("cancel"),
                                 ButtonKind::Outline,
                                 palette,
-                                cx.listener(|this, _, _, cx| this.back(false, cx)),
+                                cx.listener(|this, _, _, cx| _ = this.cancel(cx)),
                             )
                             .into_any_element(),
                             button(
                                 "device-signout-confirm",
-                                "Sign out",
+                                t("sign-out"),
                                 ButtonKind::Danger,
                                 palette,
                                 cx.listener(move |this, _, _, cx| {
@@ -489,7 +474,7 @@ impl SettingsPanel {
                     .gap_2()
                     .child(button(
                         gpui::ElementId::Name(format!("device-rename-{id}").into()),
-                        "Rename",
+                        t("rename"),
                         ButtonKind::Outline,
                         palette,
                         cx.listener(move |this, _, window, cx| {
@@ -508,7 +493,7 @@ impl SettingsPanel {
                         d.child(
                             button(
                                 gpui::ElementId::Name(format!("device-signout-{id}").into()),
-                                "Sign out",
+                                t("sign-out"),
                                 ButtonKind::Outline,
                                 palette,
                                 cx.listener(move |this, _, window, cx| {

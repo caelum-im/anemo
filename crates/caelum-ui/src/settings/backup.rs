@@ -8,7 +8,7 @@ use gpui::{Context, Entity, ParentElement as _, Styled as _, Window, div};
 
 use super::SettingsPanel;
 use crate::PlatformHooks;
-use crate::i18n::t;
+use crate::i18n::{t, tr};
 use crate::state::ChatState;
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{ButtonKind, button, text_field};
@@ -23,18 +23,18 @@ pub(crate) fn pick_backup<T: 'static>(
     cx: &mut Context<T>,
 ) -> gpui::Task<Option<(String, bool)>> {
     if passphrase.is_empty() {
-        let missing = "Enter the passphrase of the backup first.";
+        let missing = t("backup-enter-passphrase-backup-first");
         return gpui::Task::ready(Some((missing.to_owned(), true)));
     }
     let picked = crate::pick_file(hooks, t("backup-restore"), cx);
     window.spawn(cx, async move |cx| {
         let file = match picked.await {
             Ok(path) => caelum_core::fs::read(path?),
-            Err(e) => return Some((format!("Could not open the file: {e:#}"), true)),
+            Err(e) => return Some((tr!("could-not-open-file", error = format!("{e:#}")), true)),
         };
         let file = match file {
             Ok(file) => file,
-            Err(e) => return Some((format!("Could not open the file: {e}"), true)),
+            Err(e) => return Some((tr!("could-not-open-file", error = e.to_string()), true)),
         };
         let restored = chat.update(cx, |chat, cx| chat.restore_backup(&file, &passphrase, cx));
         Some(match restored {
@@ -113,14 +113,16 @@ impl SettingsPanel {
             let staging = match self.chat.read(cx).staging_path() {
                 Ok(path) => path,
                 Err(e) => {
-                    self.backup_result = Some((format!("Could not save the file: {e}"), true));
+                    self.backup_result =
+                        Some((tr!("could-not-save-file", error = e.to_string()), true));
                     cx.notify();
                     return;
                 }
             };
             let written = caelum_core::fs::write(&staging, &file);
             if let Err(e) = written {
-                self.backup_result = Some((format!("Could not save the file: {e}"), true));
+                self.backup_result =
+                    Some((tr!("could-not-save-file", error = e.to_string()), true));
                 cx.notify();
                 return;
             }
@@ -133,8 +135,8 @@ impl SettingsPanel {
                 let result = published.await;
                 let _ = this.update(cx, |this, cx| {
                     this.backup_result = Some(match result {
-                        Ok(place) => (format!("Backup saved to {place}."), false),
-                        Err(e) => (format!("Could not save the file: {e}"), true),
+                        Ok(place) => (tr!("backup-saved", place = place), false),
+                        Err(e) => (tr!("could-not-save-file", error = e.to_string()), true),
                     });
                     cx.notify();
                 });
@@ -147,8 +149,11 @@ impl SettingsPanel {
                     let result = caelum_core::fs::write(&path, &file);
                     let _ = this.update(cx, |this, cx| {
                         this.backup_result = Some(match result {
-                            Ok(()) => (format!("Backup saved to {}.", path.display()), false),
-                            Err(e) => (format!("Could not save the file: {e}"), true),
+                            Ok(()) => (
+                                tr!("backup-saved", place = path.display().to_string()),
+                                false,
+                            ),
+                            Err(e) => (tr!("could-not-save-file", error = e.to_string()), true),
                         });
                         cx.notify();
                     });

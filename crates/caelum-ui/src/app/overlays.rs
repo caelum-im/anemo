@@ -5,7 +5,7 @@
 //! finds a conversation by name.
 
 use crate::dialog::dialog;
-use crate::i18n::t;
+use crate::i18n::{t, tr};
 use crate::widgets::Button;
 use crate::zoom::px;
 use caelum_core::{
@@ -20,6 +20,7 @@ use gpui::{
 use gpui_base::input::{Input, InputEvent, InputState};
 
 use super::navigation::BackTarget;
+use super::search_all::messages_with;
 use super::setup::new_field;
 use super::{AddBox, CaelumApp, MenuKind, Panel, SideTab};
 use crate::PlatformHooks;
@@ -60,26 +61,26 @@ impl Purpose {
     fn title(&self) -> Option<&'static str> {
         match self {
             Self::Open => None,
-            Self::Forward(_) => Some("Forward to"),
-            Self::Share(_) => Some("Share with"),
+            Self::Forward(_) => Some(t("go-forward")),
+            Self::Share(_) => Some(t("go-share")),
         }
     }
 
     /// What the dialog and its field are called.
     fn name(&self) -> &'static str {
         match self {
-            Self::Open => "Go to a conversation",
-            Self::Forward(_) => "Forward to a conversation",
-            Self::Share(_) => "Share with a conversation",
+            Self::Open => t("go-conversation"),
+            Self::Forward(_) => t("go-forward-conversation"),
+            Self::Share(_) => t("go-share-conversation"),
         }
     }
 
     /// What Enter does.
     fn enter(&self) -> &'static str {
         match self {
-            Self::Open => "Enter to open",
-            Self::Forward(_) => "Enter to forward there",
-            Self::Share(_) => "Enter to share there",
+            Self::Open => t("go-enter-open"),
+            Self::Forward(_) => t("go-enter-forward"),
+            Self::Share(_) => t("go-enter-share"),
         }
     }
 
@@ -134,7 +135,7 @@ impl Switcher {
     pub fn new(hooks: &PlatformHooks, window: &mut Window, cx: &mut Context<CaelumApp>) -> Self {
         Self {
             shown: false,
-            input: new_field("Go to a conversation", Field::Prose, hooks, window, cx),
+            input: new_field(t("go-conversation"), Field::Prose, hooks, window, cx),
             chosen: 0,
             purpose: Purpose::Open,
         }
@@ -235,7 +236,7 @@ impl CaelumApp {
             items.push(MenuItem::action(
                 "menu-add-account",
                 Icon::Plus,
-                "Add an account",
+                t("go-add-account"),
                 self.menu_action(cx, |this, window, cx| this.start_adding_account(window, cx)),
             ));
             items.push(MenuItem::Separator);
@@ -254,14 +255,14 @@ impl CaelumApp {
             items.push(MenuItem::action(
                 "menu-shortcuts",
                 Icon::Keyboard,
-                "Keyboard shortcuts",
+                t("keyboard-shortcuts"),
                 self.menu_action(cx, |this, _, cx| this.show_shortcuts(true, cx)),
             ));
         }
         items.push(MenuItem::danger(
             "menu-sign-out",
             Icon::LogOut,
-            "Sign out…",
+            t("go-sign-out"),
             self.menu_action(cx, |this, _, _| this.confirm_sign_out = true),
         ));
         // Closing the window does not quit then.
@@ -269,7 +270,7 @@ impl CaelumApp {
             items.push(MenuItem::action(
                 "menu-quit",
                 Icon::X,
-                format!("Quit {}", crate::app_name()),
+                tr!("go-quit", app = crate::app_name()),
                 self.menu_action(cx, |_, _, cx| cx.quit()),
             ));
         }
@@ -340,7 +341,7 @@ impl CaelumApp {
         items.push(MenuItem::action(
             "menu-directory",
             Icon::Globe,
-            "Browse public rooms",
+            t("browse-public-rooms"),
             self.menu_action(cx, |this, window, cx| this.open_directory(window, cx)),
         ));
         items
@@ -363,14 +364,14 @@ impl CaelumApp {
             item(
                 "call-voice",
                 Icon::Phone,
-                "Voice call",
+                t("voice-call"),
                 false,
                 CallKind::Usual,
             ),
             item(
                 "call-video",
                 Icon::Video,
-                "Video call",
+                t("video-call"),
                 true,
                 CallKind::Usual,
             ),
@@ -382,14 +383,14 @@ impl CaelumApp {
                 item(
                     "call-all-voice",
                     Icon::Phone,
-                    "Voice call, ring everyone",
+                    t("go-voice-call-ring-everyone"),
                     false,
                     CallKind::RingAll,
                 ),
                 item(
                     "call-all-video",
                     Icon::Video,
-                    "Video call, ring everyone",
+                    t("go-video-call-ring-everyone"),
                     true,
                     CallKind::RingAll,
                 ),
@@ -401,14 +402,14 @@ impl CaelumApp {
                 item(
                     "call-legacy-voice",
                     Icon::Phone,
-                    "Legacy voice call",
+                    t("go-legacy-voice-call"),
                     false,
                     CallKind::Legacy,
                 ),
                 item(
                     "call-legacy-video",
                     Icon::Video,
-                    "Legacy video call",
+                    t("go-legacy-video-call"),
                     true,
                     CallKind::Legacy,
                 ),
@@ -435,8 +436,8 @@ impl CaelumApp {
             "menu-details",
             Icon::Info,
             match group {
-                true => "Room info",
-                false => "Contact info",
+                true => t("go-room-info"),
+                false => t("go-contact-info"),
             },
             self.menu_action(cx, |this, window, cx| {
                 this.open_side(SideTab::Info, window, cx)
@@ -454,7 +455,7 @@ impl CaelumApp {
             items.push(MenuItem::action(
                 "menu-link",
                 Icon::Link,
-                "Copy link",
+                t("copy-link"),
                 self.menu_action(cx, move |this, _, cx| this.copy_link(&link, cx)),
             ));
         }
@@ -462,7 +463,7 @@ impl CaelumApp {
             items.push(MenuItem::action(
                 "menu-threads",
                 Icon::MessagesSquare,
-                "Threads",
+                t("threads"),
                 self.menu_action(cx, |this, window, cx| {
                     this.leave_timeline(window, cx);
                     this.open = Default::default();
@@ -475,14 +476,14 @@ impl CaelumApp {
             items.push(MenuItem::action(
                 "menu-days",
                 Icon::CalendarDays,
-                "Go to a day",
+                t("go-to-day"),
                 self.menu_action(cx, |this, window, cx| this.pick_day(window, cx)),
             ));
         }
         items.push(MenuItem::action(
             "menu-notify",
             Icon::Bell,
-            "Notifications",
+            t("notifications"),
             self.menu_action(cx, |this, _, _| {
                 this.open.panel = Some(Panel::Notify);
             }),
@@ -515,7 +516,7 @@ impl CaelumApp {
             items.push(MenuItem::action(
                 "menu-unread",
                 Icon::CircleDot,
-                "Mark as unread",
+                t("row-mark-unread"),
                 self.menu_action(cx, |this, window, cx| {
                     this.chat.update(cx, |chat, _| {
                         chat.send_open(|conversation| {
@@ -533,7 +534,7 @@ impl CaelumApp {
             items.push(MenuItem::action(
                 "menu-security",
                 Icon::ShieldCheck,
-                "Verification",
+                t("verification"),
                 self.menu_action(cx, |this, _, _| {
                     this.open.panel = Some(Panel::Security);
                 }),
@@ -591,13 +592,13 @@ impl CaelumApp {
                     MenuItem::action(
                         "menu-file",
                         Icon::Paperclip,
-                        "Attach a file",
+                        t("go-attach-file"),
                         self.menu_action(cx, |this, _, cx| this.attach(cx)),
                     ),
                     MenuItem::action(
                         "menu-location",
                         Icon::MapPin,
-                        "Share a location",
+                        t("share-location"),
                         self.menu_action(cx, |this, window, cx| this.start_location(window, cx)),
                     ),
                 ];
@@ -605,7 +606,7 @@ impl CaelumApp {
                     items.push(MenuItem::action(
                         "menu-poll",
                         Icon::ChartBar,
-                        "Create a poll",
+                        t("go-create-poll"),
                         self.menu_action(cx, |this, window, cx| this.start_poll(window, cx)),
                     ));
                 }
@@ -613,7 +614,7 @@ impl CaelumApp {
                     items.push(MenuItem::action(
                         "menu-schedule",
                         Icon::Clock,
-                        "Send later",
+                        t("send-later"),
                         self.menu_action(cx, |this, window, cx| this.start_schedule(window, cx)),
                     ));
                 }
@@ -648,6 +649,12 @@ impl CaelumApp {
                 | MenuKind::FolderDelete
                 | MenuKind::Space
         );
+        // Held on a phone, they come up from its lower edge, where the finger
+        // does not cover them.
+        if narrow && context && (self.menus.held || crate::layout::touch_screen()) {
+            let room = bottom - top;
+            return Some(self.render_sheet(items, (shown, closing), room, palette, cx));
+        }
         let gap = px(4.);
         // Rightward from the pointer or the button's left edge, else
         // leftward from the pointer or its right edge, as the widest menu
@@ -719,6 +726,71 @@ impl CaelumApp {
         )
     }
 
+    /// A menu along the lower edge of a phone, over what it dims. There is
+    /// `room` for it between the system's bars.
+    fn render_sheet(
+        &self,
+        items: Vec<MenuItem>,
+        (shown, closing): (f32, bool),
+        room: gpui::Pixels,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        /// How far it comes up as it opens.
+        const RISE: f32 = 48.;
+        /// The widest it gets, as on a phone held sideways.
+        const WIDEST: f32 = 560.;
+        let scrim = palette.scrim;
+        let below = px(self.hooks.safe_area().bottom) + px(self.hooks.keyboard_height());
+        let list = menu(items, palette)
+            .w_full()
+            .max_w_full()
+            .max_h(room * 0.75)
+            .px_2()
+            .pt_2()
+            .border_0()
+            .bg(gpui::transparent_black())
+            .shadow(Vec::new())
+            .overflow_y_scroll();
+        div()
+            .id("menu-layer")
+            .absolute()
+            .inset_0()
+            .flex()
+            .flex_col()
+            .justify_end()
+            .items_center()
+            .bg(scrim.opacity(scrim.a * shown))
+            .when(!closing, |d| {
+                d.occlude().on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.open.menu = None;
+                        this.open.menu_page = super::open::MenuPage::Choices;
+                        cx.notify();
+                    }),
+                )
+            })
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .max_w(px(WIDEST))
+                    .top(px(RISE * (1. - shown)))
+                    .opacity(shown)
+                    .debug_selector(|| "menu-sheet".into())
+                    .rounded_t(px(16.))
+                    .border_t_1()
+                    .border_color(palette.border)
+                    .bg(palette.elevated)
+                    .shadow(palette.popover_shadow())
+                    .pb(below + px(8.))
+                    .child(div().debug_selector(|| "open-menu".into()).child(list))
+                    .children(crate::motion::inert(closing)),
+            )
+            .into_any_element()
+    }
+
     // ── quick switcher ────────────────────────────────────────────────────
 
     pub(super) fn open_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -729,7 +801,7 @@ impl CaelumApp {
         self.switcher.chosen = 0;
         self.switcher.input.update(cx, |input, cx| {
             input.set_value("", window, cx);
-            input.set_placeholder("Go to a conversation", window, cx);
+            input.set_placeholder(t("go-conversation"), window, cx);
             input.focus(window, cx);
         });
         cx.notify();
@@ -768,7 +840,7 @@ impl CaelumApp {
     ) {
         self.open_switcher(window, cx);
         self.switcher.input.update(cx, |input, cx| {
-            input.set_placeholder("Choose a conversation", window, cx);
+            input.set_placeholder(t("go-choose-conversation"), window, cx);
         });
         self.switcher.purpose = purpose;
     }
@@ -828,6 +900,23 @@ impl CaelumApp {
             .collect()
     }
 
+    #[cfg(test)]
+    pub(super) fn switcher_field(&self) -> Entity<InputState> {
+        self.switcher.input.clone()
+    }
+
+    /// What to look for in messages, which the last row leads to: what was
+    /// typed.
+    fn switcher_query(&self, cx: &gpui::App) -> Option<String> {
+        let query = self.switcher.input.read(cx).value().trim().to_owned();
+        (matches!(self.switcher.purpose, Purpose::Open) && !query.is_empty()).then_some(query)
+    }
+
+    fn switcher_search(&mut self, query: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.switcher.shown = false;
+        self.open_search_all(Some(query), window, cx);
+    }
+
     fn switcher_open(&mut self, m: &Match, window: &mut Window, cx: &mut Context<Self>) {
         // It fades away with the words it had.
         let purpose = self.switcher.purpose.clone();
@@ -858,13 +947,19 @@ impl CaelumApp {
 
     pub(super) fn switcher_open_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let matches = self.switcher_matches(cx);
-        if let Some(m) = matches.get(self.switcher.chosen.min(matches.len().saturating_sub(1))) {
+        let query = self.switcher_query(cx);
+        if let Some(query) = query.filter(|_| self.switcher.chosen >= matches.len()) {
+            self.switcher_search(query, window, cx);
+        } else if let Some(m) =
+            matches.get(self.switcher.chosen.min(matches.len().saturating_sub(1)))
+        {
             self.switcher_open(m, window, cx);
         }
     }
 
     fn switcher_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let count = self.switcher_matches(cx).len();
+        let count =
+            self.switcher_matches(cx).len() + usize::from(self.switcher_query(cx).is_some());
         match event.keystroke.key.as_str() {
             "down" if count > 0 => self.switcher.chosen = (self.switcher.chosen + 1) % count,
             "up" if count > 0 => self.switcher.chosen = (self.switcher.chosen + count - 1) % count,
@@ -886,7 +981,22 @@ impl CaelumApp {
         let closing = !self.switcher.shown;
         let purpose = &self.switcher.purpose;
         let matches = self.switcher_matches(cx);
-        let chosen = self.switcher.chosen.min(matches.len().saturating_sub(1));
+        let query = self.switcher_query(cx);
+        let last = (matches.len() + usize::from(query.is_some())).saturating_sub(1);
+        let chosen = self.switcher.chosen.min(last);
+        let in_messages = query.map(|query| {
+            let on = chosen == matches.len();
+            messages_with("switcher-search-messages", &query, on, palette)
+                .gap_3()
+                .px_3()
+                .py_2()
+                .when(on, |d| {
+                    d.child(icon(Icon::CornerDownLeft, 14., palette.muted_foreground))
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.switcher_search(query.clone(), window, cx)
+                }))
+        });
         let several_accounts = !matches!(purpose, Purpose::Forward(_))
             && self.chat.read(cx).signed_in().nth(1).is_some();
         let focused = self
@@ -1032,12 +1142,13 @@ impl CaelumApp {
                         .t_small()
                         .text_color(palette.muted_foreground)
                         .child(if waits {
-                            "Loading conversations…"
+                            t("go-loading-conversations")
                         } else {
-                            "No conversation has that name."
+                            t("go-no-conversation-name")
                         }),
                 )
             })
+            .children(in_messages)
             .when(!crate::layout::touch_screen(), |d| {
                 d.child(
                     div()
@@ -1050,9 +1161,9 @@ impl CaelumApp {
                         .border_color(palette.border)
                         .t_meta()
                         .text_color(palette.muted_foreground)
-                        .child("↑↓ to choose")
+                        .child(t("go-choose-keys"))
                         .child(purpose.enter())
-                        .child("Esc to close"),
+                        .child(t("go-esc-close")),
                 )
             });
         let layer = div()

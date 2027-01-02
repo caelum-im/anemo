@@ -241,7 +241,8 @@ impl CaelumApp {
             BackTarget::Security => self.security.update(cx, |panel, cx| panel.back(cx)),
             BackTarget::Settings => {
                 let narrow = crate::zoom::viewport_width(window) < super::WIDE_LAYOUT;
-                self.settings.update(cx, |panel, cx| panel.back(narrow, cx))
+                self.settings
+                    .update(cx, |panel, cx| panel.back(narrow, window, cx))
             }
             BackTarget::Why => self.rooms.why = None,
             BackTarget::RoomForm => self.chat.update(cx, |chat, cx| chat.close_room_form(cx)),

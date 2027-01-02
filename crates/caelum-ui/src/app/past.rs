@@ -12,8 +12,9 @@ use gpui::{
 use gpui_base::{Calendar, CalendarEvent, CalendarItemKind, CalendarState, Date, Matcher};
 use jiff::civil::Weekday;
 
+use super::CaelumApp;
 use super::open::Panel;
-use super::{CaelumApp, local};
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::layout::Edge as _;
 use crate::theme::{Palette, Type as _};
@@ -23,22 +24,37 @@ use crate::zoom::px;
 /// How wide and high a day is in the calendar.
 const DAY: f32 = 40.;
 
-/// What a calendar calls its months and the days of its weeks.
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-const WEEKDAYS: [&str; 7] = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+/// What a calendar calls a month, by its number. Not the names dates have:
+/// many languages write those otherwise.
+fn month(number: usize) -> &'static str {
+    match number {
+        2 => t("month-february"),
+        3 => t("month-march"),
+        4 => t("month-april"),
+        5 => t("month-may"),
+        6 => t("month-june"),
+        7 => t("month-july"),
+        8 => t("month-august"),
+        9 => t("month-september"),
+        10 => t("month-october"),
+        11 => t("month-november"),
+        12 => t("month-december"),
+        _ => t("month-january"),
+    }
+}
+
+/// What it calls a day of the week, in short: 0 is Sunday.
+fn weekday(number: usize) -> &'static str {
+    match number {
+        1 => t("weekday-monday"),
+        2 => t("weekday-tuesday"),
+        3 => t("weekday-wednesday"),
+        4 => t("weekday-thursday"),
+        5 => t("weekday-friday"),
+        6 => t("weekday-saturday"),
+        _ => t("weekday-sunday"),
+    }
+}
 
 /// When a day starts here. Where the clocks go forward at midnight, that is
 /// an hour later.
@@ -61,10 +77,8 @@ pub(super) fn day_picker(
         .label(|kind, value| {
             let index = usize::try_from(value).unwrap_or_default();
             match kind {
-                CalendarItemKind::Weekday => WEEKDAYS[index % 7].into(),
-                CalendarItemKind::Month | CalendarItemKind::MonthToggle => {
-                    MONTHS[index.saturating_sub(1) % 12].into()
-                }
+                CalendarItemKind::Weekday => weekday(index % 7).into(),
+                CalendarItemKind::Month | CalendarItemKind::MonthToggle => month(index).into(),
                 _ => value.to_string().into(),
             }
         })
@@ -178,7 +192,7 @@ impl CaelumApp {
         let newest = self.messages.shown.iter().map(|m| m.timestamp_ms).max();
         if near && newest.is_none_or(|newest| newest < from_ms) {
             self.chat.update(cx, |chat, cx| {
-                chat.set_notice("There are no messages from that day on.".to_owned(), cx)
+                chat.set_notice(t("past-no-messages-day").to_owned(), cx)
             });
         } else if near {
             self.show_from(from_ms);
@@ -261,14 +275,14 @@ impl CaelumApp {
                                 .t_small()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(palette.foreground)
-                                .child("Go to a day"),
+                                .child(t("go-to-day")),
                         )
                         .child(icon_button_in(
                             "days-close",
                             Icon::X,
                             16.,
                             palette.muted_foreground,
-                            "Close",
+                            t("close"),
                             palette,
                             cx.listener(|this, _, _, cx| {
                                 this.close_days();
@@ -288,11 +302,10 @@ impl CaelumApp {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let day = local(from_ms).map(|t| t.format("%B %-d, %Y").to_string());
-        let text = format!("Messages from {} on", day.unwrap_or_default());
+        let text = tr!("past-from", day = crate::times::format_date(from_ms));
         let newest = button(
             "past-close",
-            "Back to the newest",
+            t("past-back-newest"),
             ButtonKind::Secondary,
             palette,
             cx.listener(|this, _, _, cx| this.close_past(cx)),
@@ -314,6 +327,7 @@ impl CaelumApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::times::local;
     use chrono::Timelike as _;
 
     #[test]

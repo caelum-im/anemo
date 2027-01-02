@@ -3,31 +3,49 @@
 
 //! The app on this device, whichever the account.
 
-use caelum_core::{AccountCommand, BackendCommand};
+use caelum_core::AccountCommand;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{Context, ParentElement as _, Styled as _, Window, div};
 
-use super::{Page, SettingsEvent, SettingsPanel};
+use super::{Page, SettingsPanel};
 use crate::app_name;
-use crate::i18n::{Language, t};
+use crate::i18n::{Language, t, tr};
 use crate::icons::{Icon, icon};
 use crate::layout::{Edge as _, chip_row, target_size};
 use crate::motion::{HoverFade, HoverFadeExt as _};
 use crate::state::Account;
-use crate::theme::{Palette, ThemeChoice, Type as _, space};
+use crate::theme::{Accent, Look, Palette, ThemeChoice, Type as _, space};
 use crate::widgets::{Button, ButtonKind, button, icon_button, text_field};
 use crate::zoom::px;
 
 /// The colors to tell accounts apart by, but for the first, which shows the
 /// account's picture.
-const ACCOUNT_COLORS: [(&str, Option<u32>); 6] = [
-    ("Default", None),
-    ("Teal", Some(0x117480)),
-    ("Blue", Some(0x3963bb)),
-    ("Violet", Some(0x8250b8)),
-    ("Rose", Some(0xb33b66)),
-    ("Orange", Some(0xac501a)),
-];
+pub(super) fn account_colors() -> [(&'static str, Option<u32>); 6] {
+    [
+        (t("avatar-picture"), None),
+        (t("color-teal"), Some(0x117480)),
+        (t("color-blue"), Some(0x3963bb)),
+        (t("color-violet"), Some(0x8250b8)),
+        (t("color-rose"), Some(0xb33b66)),
+        (t("color-orange"), Some(0xac501a)),
+    ]
+}
+
+fn accent_name(accent: Accent) -> &'static str {
+    match accent {
+        Accent::App => t("color-teal"),
+        Accent::Blue => t("color-blue"),
+        Accent::Violet => t("color-violet"),
+        Accent::Rose => t("color-rose"),
+        Accent::Orange => t("color-orange"),
+        Accent::Green => t("color-green"),
+    }
+}
+
+/// What the accents to choose from are called.
+pub(super) fn accent_names() -> Vec<&'static str> {
+    Accent::ALL.map(accent_name).to_vec()
+}
 
 /// How large one of those is to see.
 const SWATCH: f32 = 28.;
@@ -100,6 +118,49 @@ fn language_row(
         .hover_fade(gpui::transparent_black(), palette.accent)
 }
 
+/// A color to choose: a dot of it, checked while it is the one, or else with
+/// `glyph` in it, if any.
+fn swatch(
+    id: String,
+    label: impl Into<gpui::SharedString>,
+    fill: gpui::Hsla,
+    glyph: Option<Icon>,
+    selected: bool,
+) -> gpui_base::Button {
+    let glyph = if selected { Some(Icon::Check) } else { glyph };
+    Button::new(gpui::ElementId::Name(id.into()))
+        .accessibility_label(label)
+        .role(gpui::Role::RadioButton)
+        .selected(selected)
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .size(px(space::TOUCH))
+        .cursor_pointer()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(SWATCH))
+                .bg(fill)
+                .rounded_full()
+                .children(glyph.map(|glyph| {
+                    let ink = crate::theme::contrasting_ink(fill);
+                    icon(glyph, 16., ink)
+                })),
+        )
+}
+
+/// Swatches beside each other, each smaller than what a finger reaches.
+fn swatches() -> gpui::Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .icon_flush(px(space::TOUCH), SWATCH)
+}
+
 impl SettingsPanel {
     /// Locks the accounts with the passphrase typed, or with `on` false
     /// stops locking them.
@@ -108,9 +169,9 @@ impl SettingsPanel {
         let locked = storage.has_passphrase();
         let [current, new, repeat] = [0, 1, 2].map(|n| self.lock[n].read(cx).value().to_string());
         let problem = if on && new.chars().count() < 8 {
-            Some("Choose a passphrase of at least 8 characters.")
+            Some(t("device-choose-passphrase-least-characters"))
         } else if on && new != repeat {
-            Some("The new passphrases do not match.")
+            Some(t("device-new-passphrases-not-match"))
         } else {
             None
         };
@@ -127,17 +188,17 @@ impl SettingsPanel {
                             changed();
                         }
                         let text = if on {
-                            format!(
-                                "{} asks for the passphrase the next time it opens.",
-                                app_name()
-                            )
+                            tr!("device-asks-passphrase-next-time", app = app_name())
                         } else {
-                            format!("{} opens without a passphrase.", app_name())
+                            tr!("device-opens-without-passphrase", app = app_name())
                         };
                         (text, false)
                     }
-                    Ok(false) => ("That is not the current passphrase.".to_owned(), true),
-                    Err(e) => (format!("The passphrase is not changed: {e:#}"), true),
+                    Ok(false) => (t("device-not-current-passphrase").to_owned(), true),
+                    Err(e) => (
+                        tr!("device-passphrase-not-changed", error = format!("{e:#}")),
+                        true,
+                    ),
                 }
             }
         });
@@ -174,25 +235,15 @@ impl SettingsPanel {
                 .t_small()
                 .text_color(palette.muted_foreground)
                 .child(if locked {
-                    format!(
-                        "{} asks for your passphrase each time it opens here. If you forget it, \
-                         you have to sign in to all your accounts again.",
-                        app_name()
-                    )
+                    tr!("device-asks-passphrase-time-opens", app = app_name())
                 } else {
-                    format!(
-                        "This browser keeps your passwords, sign-ins and encryption keys where \
-                         others who use its profile can read them. With a passphrase they are \
-                         encrypted, and {} asks for it each time it opens. It goes for all your \
-                         accounts here.",
-                        app_name()
-                    )
+                    tr!("device-browser-keeps-passwords-sign", app = app_name())
                 }),
         );
         let fields = [
-            ("lock-current", "Current passphrase"),
-            ("lock-new", "New passphrase"),
-            ("lock-repeat", "New passphrase again"),
+            ("lock-current", t("device-current-passphrase")),
+            ("lock-new", t("device-new-passphrase")),
+            ("lock-repeat", t("device-new-passphrase-again")),
         ];
         for ((id, label), input) in fields.into_iter().zip(&self.lock).skip(!locked as usize) {
             column = column.child(text_field(id, label, input, palette, window, cx));
@@ -213,9 +264,9 @@ impl SettingsPanel {
                 .child(button(
                     "lock-set",
                     if locked {
-                        "Change passphrase"
+                        t("device-change-passphrase")
                     } else {
-                        "Set passphrase"
+                        t("device-set-passphrase")
                     },
                     ButtonKind::Secondary,
                     palette,
@@ -224,7 +275,7 @@ impl SettingsPanel {
                 .when(locked, |d| {
                     d.child(button(
                         "lock-off",
-                        "Turn off",
+                        t("turn-off"),
                         ButtonKind::Outline,
                         palette,
                         cx.listener(|this, _, window, cx| this.set_passphrase(false, window, cx)),
@@ -240,55 +291,70 @@ impl SettingsPanel {
         palette: &Palette,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let mut list = crate::widgets::radio_list();
-        for (value, label, meaning) in [
-            (
-                false,
-                "The last three months",
-                "Older messages are loaded when you ask for them in a search",
-            ),
-            (
-                true,
-                "Everything",
-                "Loads all older messages of your chats in the background. This can take days, \
-                 and uses data and space on this device",
-            ),
-        ] {
-            let on = account.loads_history == value;
-            list = list.child(
-                crate::widgets::radio_row(
-                    gpui::ElementId::Name(format!("history-{value}").into()),
-                    label,
-                    meaning,
-                    on,
-                    palette,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !on {
-                        this.send(
-                            BackendCommand::Account(AccountCommand::SetLoadsHistory(value)),
-                            cx,
-                        );
-                    }
-                })),
-            );
-        }
-        list
+        self.render_switch(
+            "loads-history",
+            t("device-load-older-messages"),
+            t("device-background-searches-find-take"),
+            account.loads_history,
+            palette,
+            cx,
+            |this, on, cx| this.send(AccountCommand::SetLoadsHistory(on), cx),
+        )
     }
 
     pub(super) fn render_theme(&self, palette: &Palette, cx: &Context<Self>) -> gpui::Div {
-        self.render_choice(
+        let look = self.chat.read(cx).look();
+        let themes = self.render_choice(
             "settings-theme",
             &[
                 (ThemeChoice::System, t("theme-system")),
                 (ThemeChoice::Light, t("theme-light")),
                 (ThemeChoice::Dark, t("theme-dark")),
             ],
-            self.chat.read(cx).theme(),
+            look.theme,
             palette,
             cx,
-            |this, choice, cx| this.chat.update(cx, |chat, cx| chat.set_theme(choice, cx)),
-        )
+            |this, theme, cx| this.change_look(|look| look.theme = theme, cx),
+        );
+        let contrast = self.render_switch(
+            "high-contrast",
+            t("theme-contrast"),
+            t("theme-contrast-about"),
+            look.high_contrast,
+            palette,
+            cx,
+            |this, on, cx| this.change_look(|look| look.high_contrast = on, cx),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(themes)
+            .child(contrast)
+    }
+
+    fn change_look(&mut self, change: impl FnOnce(&mut Look), cx: &mut Context<Self>) {
+        self.chat.update(cx, |chat, cx| {
+            let mut look = chat.look();
+            change(&mut look);
+            chat.set_look(look, cx);
+        });
+        cx.notify();
+    }
+
+    /// The color of buttons, links and what is active.
+    pub(super) fn render_accent(&self, cx: &Context<Self>) -> gpui::Div {
+        let chosen = self.chat.read(cx).look().accent;
+        swatches().children(Accent::ALL.map(|accent| {
+            let name = accent_name(accent);
+            let id = format!("accent-{accent:?}");
+            let swatch = swatch(id, name, accent.shown(cx), None, accent == chosen).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.change_look(|look| look.accent = accent, cx);
+                }),
+            );
+            crate::widgets::with_tooltip(swatch, name)
+        }))
     }
 
     pub(super) fn render_density(&self, palette: &Palette, cx: &Context<Self>) -> gpui::Div {
@@ -458,46 +524,20 @@ impl SettingsPanel {
         cx: &Context<Self>,
     ) -> gpui::Div {
         let chosen = self.chat.read(cx).account_color(&account.id);
-        let swatches = ACCOUNT_COLORS.map(|(name, fill)| {
-            let selected = chosen == fill;
+        let colors = account_colors().into_iter().enumerate();
+        let colors = colors.map(|(ix, (name, fill))| {
             let id = account.id.clone();
-            let bg = fill
-                .map(|rgb| gpui::rgb(rgb).into())
-                .unwrap_or(palette.muted);
-            let label = match fill {
-                Some(_) => name.to_owned(),
-                None => "Your picture".to_owned(),
-            };
-            let swatch =
-                crate::widgets::Button::new(gpui::ElementId::Name(format!("avatar-{name}").into()))
-                    .accessibility_label(format!("{label} as the account's avatar"))
-                    .selected(selected)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .size(px(space::TOUCH))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.chat
-                            .update(cx, |chat, cx| chat.set_account_color(id.clone(), fill, cx));
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(SWATCH))
-                            .bg(bg)
-                            .rounded_full()
-                            .when(selected || fill.is_none(), |d| {
-                                d.child(icon(
-                                    if selected { Icon::Check } else { Icon::X },
-                                    16.,
-                                    crate::theme::contrasting_ink(bg),
-                                ))
-                            }),
-                    );
+            let bg = fill.map_or(palette.muted, |rgb| gpui::rgb(rgb).into());
+            let label = tr!("avatar-choose", color = name);
+            let selected = chosen == fill;
+            let glyph = fill.is_none().then_some(Icon::X);
+            let id_of = format!("avatar-{ix}");
+            let swatch = swatch(id_of, label.clone(), bg, glyph, selected).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.chat
+                        .update(cx, |chat, cx| chat.set_account_color(id.clone(), fill, cx));
+                },
+            ));
             crate::widgets::with_tooltip(swatch, label)
         });
         div()
@@ -508,25 +548,8 @@ impl SettingsPanel {
                 div()
                     .t_small()
                     .text_color(palette.muted_foreground)
-                    .child("Tells your accounts apart. Only you see it."),
+                    .child(t("avatar-about")),
             )
-            .child(
-                // Each swatch is smaller than what a finger reaches.
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .icon_flush(px(space::TOUCH), SWATCH)
-                    .children(swatches),
-            )
-    }
-
-    pub(super) fn render_about(&self, palette: &Palette, cx: &Context<Self>) -> gpui::Div {
-        div().flex().child(button(
-            "settings-about",
-            format!("About {}", app_name()),
-            ButtonKind::Outline,
-            palette,
-            cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::About)),
-        ))
+            .child(swatches().children(colors))
     }
 }

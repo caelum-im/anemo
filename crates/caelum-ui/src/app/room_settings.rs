@@ -15,8 +15,9 @@ use gpui::{
     prelude::FluentBuilder as _,
 };
 
-use super::rooms::{Confirm, confirm_box, field_row};
+use super::rooms::{Confirm, confirm_box, field_row, save_row};
 use super::{CaelumApp, Detail, WIDE_LAYOUT, action_chip, choice_chip};
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::layout::{Edge as _, chip_row, form_row};
 use crate::pages::{Entry, Group, Pages, section};
@@ -46,17 +47,17 @@ fn pages_of(conversation: &Conversation, details: &ConversationDetails) -> Vec<E
     let entry = |page, label, glyph| Entry { page, label, glyph };
     let mut pages = Vec::new();
     if group {
-        pages.push(entry(RoomPage::General, "General", Icon::Settings2));
+        pages.push(entry(RoomPage::General, t("room-general"), Icon::Settings2));
     }
     if let Some(room) = &details.room {
         if group {
-            pages.push(entry(RoomPage::Addresses, "Addresses", Icon::Hash));
+            pages.push(entry(RoomPage::Addresses, t("room-addresses"), Icon::Hash));
         }
-        pages.push(entry(RoomPage::Access, "Access", Icon::KeyRound));
+        pages.push(entry(RoomPage::Access, t("room-access"), Icon::KeyRound));
         if group || room.can_encrypt {
             pages.push(entry(
                 RoomPage::Advanced,
-                "Advanced",
+                t("room-advanced"),
                 Icon::SlidersHorizontal,
             ));
         }
@@ -76,8 +77,8 @@ impl CaelumApp {
             return None;
         }
         Some(match conversation.kind {
-            ConversationKind::Group => "Room settings",
-            ConversationKind::Direct => "Chat settings",
+            ConversationKind::Group => t("room-settings"),
+            ConversationKind::Direct => t("room-chat-settings"),
         })
     }
 
@@ -97,7 +98,7 @@ impl CaelumApp {
                 1,
                 Entry {
                     page: RoomPage::Rules,
-                    label: "Rules",
+                    label: t("room-rules"),
                     glyph: Icon::ShieldAlert,
                 },
             );
@@ -169,6 +170,7 @@ impl CaelumApp {
             }],
             inner: Vec::new(),
             chosen: self.open.settings_page,
+            find: None,
             narrow: crate::zoom::viewport_width(window) < WIDE_LAYOUT,
             pick: Rc::new(move |page, _, cx| {
                 pick.update(cx, |this, cx| this.show_room_page(page, cx));
@@ -226,24 +228,24 @@ impl CaelumApp {
         window: &Window,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let mut about = section("Name and topic", palette);
+        let mut about = section(t("room-name-topic"), palette);
         if !details.can_rename && !details.can_set_topic && !details.can_set_avatar {
             about = about.child(
                 div()
                     .t_small()
                     .text_color(palette.muted_foreground)
-                    .child("Only the room's moderators can change its name, topic and picture."),
+                    .child(t("room-rooms-moderators-change-name")),
             );
         }
         if details.can_set_avatar {
             about = about.child(self.render_room_picture(conversation, palette, cx));
         }
         if details.can_rename {
-            about = about.child(field_row(
+            about = about.child(save_row(
                 "rename",
-                "Name",
+                t("name"),
                 &self.fields.rename,
-                "Rename",
+                &conversation.name,
                 palette,
                 window,
                 cx,
@@ -251,11 +253,11 @@ impl CaelumApp {
             ));
         }
         if details.can_set_topic {
-            about = about.child(field_row(
+            about = about.child(save_row(
                 "topic",
-                "Topic",
+                t("topic"),
                 &self.fields.topic,
-                "Set",
+                details.topic.as_deref().unwrap_or_default(),
                 palette,
                 window,
                 cx,
@@ -290,9 +292,9 @@ impl CaelumApp {
             .child(button(
                 "info-picture",
                 if has {
-                    "Change picture"
+                    t("change-picture")
                 } else {
-                    "Choose a picture"
+                    t("choose-picture")
                 },
                 ButtonKind::Secondary,
                 palette,
@@ -301,7 +303,7 @@ impl CaelumApp {
             .when(has, |d| {
                 d.child(button(
                     "info-picture-remove",
-                    "Remove",
+                    t("remove"),
                     ButtonKind::Secondary,
                     palette,
                     cx.listener(|this, _, _, cx| {
@@ -316,8 +318,8 @@ impl CaelumApp {
 
     /// Who may do what, which a form of its own has.
     fn render_permissions(&self, palette: &Palette, cx: &Context<Self>) -> gpui::Div {
-        section("Permissions", palette).child(self.render_form_link(
-            "Who may write, invite, pin and change the room, and which servers take part.",
+        section(t("room-permissions"), palette).child(self.render_form_link(
+            t("room-write-invite-pin-change"),
             palette,
             cx,
         ))
@@ -341,7 +343,7 @@ impl CaelumApp {
             )
             .child(button(
                 "info-room-form",
-                "Open",
+                t("open"),
                 ButtonKind::Outline,
                 palette,
                 cx.listener(|this, _, _, cx| {
@@ -360,7 +362,7 @@ impl CaelumApp {
         cx: &Context<Self>,
     ) -> gpui::Div {
         let muted = palette.muted_foreground;
-        let mut addresses = section("Where people find it", palette);
+        let mut addresses = section(t("room-people-find"), palette);
         let all: Vec<(String, bool)> = settings
             .main_alias
             .iter()
@@ -372,7 +374,7 @@ impl CaelumApp {
                 div()
                     .t_small()
                     .text_color(muted)
-                    .child("It has no address: people join it by invitation or by its ID."),
+                    .child(t("room-no-address-people-join")),
             );
         }
         for (alias, main) in all {
@@ -396,14 +398,25 @@ impl CaelumApp {
                         .when(main, |d| d.font_weight(FontWeight::MEDIUM)),
                     )
                     .when(main, |d| {
-                        d.child(div().t_meta().text_color(muted).child("Main address"))
+                        d.child(
+                            div()
+                                .t_meta()
+                                .text_color(muted)
+                                .child(t("room-main-address")),
+                        )
                     })
                     .when(can && !main, |d| {
                         d.child(
-                            action_chip(format!("alias-main-{alias}"), "Make main", None, palette)
-                                // Its words end where "Main address" does.
-                                .chip_words_at_end()
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            action_chip(
+                                format!("alias-main-{alias}"),
+                                t("room-make-main"),
+                                None,
+                                palette,
+                            )
+                            // Its words end where "Main address" does.
+                            .chip_words_at_end()
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     let alias = make_main.clone();
                                     this.command(cx, |conversation| {
                                         caelum_core::RoomCommand::SetMainAlias {
@@ -411,7 +424,8 @@ impl CaelumApp {
                                             alias,
                                         }
                                     })
-                                })),
+                                },
+                            )),
                         )
                     })
                     .when(can, |d| {
@@ -421,7 +435,7 @@ impl CaelumApp {
                                 Icon::X,
                                 14.,
                                 muted,
-                                "Remove the address",
+                                t("room-remove-address"),
                                 palette,
                                 cx.listener(move |this, _, _, cx| {
                                     let alias = remove.clone();
@@ -441,9 +455,9 @@ impl CaelumApp {
         if settings.can_change_aliases {
             addresses = addresses.child(field_row(
                 "info-alias",
-                "New address",
+                t("room-new-address"),
                 &self.rooms.alias,
-                "Add",
+                t("add"),
                 palette,
                 window,
                 cx,
@@ -452,9 +466,9 @@ impl CaelumApp {
         }
         if let Some(published) = settings.published {
             let text = if published {
-                format!("Listed in the room directory of {own_server}.")
+                tr!("room-listed-room-directory", server = own_server)
             } else {
-                format!("Not listed in the room directory of {own_server}.")
+                tr!("room-not-listed-room-directory", server = own_server)
             };
             addresses = addresses.child(
                 div()
@@ -473,7 +487,11 @@ impl CaelumApp {
                     .when(settings.can_publish, |d| {
                         d.child(button(
                             "info-publish",
-                            if published { "Unlist" } else { "List" },
+                            if published {
+                                t("room-unlist")
+                            } else {
+                                t("room-list")
+                            },
                             ButtonKind::Outline,
                             palette,
                             cx.listener(move |this, _, _, cx| {
@@ -498,7 +516,7 @@ impl CaelumApp {
         palette: &Palette,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let mut join = section("Who can join", palette);
+        let mut join = section(t("room-who-can-join"), palette);
         let rule = self.open.restricting.unwrap_or(settings.join_rule);
         if settings.can_change_join_rule {
             let mut rules = vec![JoinRule::Invite, JoinRule::Knock, JoinRule::Public];
@@ -556,7 +574,7 @@ impl CaelumApp {
         palette: &Palette,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let mut history = section("Who can read the history", palette);
+        let mut history = section(t("room-read-history"), palette);
         if settings.can_change_history {
             history = history.child(choices(
                 "history",
@@ -601,13 +619,13 @@ impl CaelumApp {
         cx: &Context<Self>,
     ) -> Option<gpui::Div> {
         let now = settings.message_lifetime;
-        let lifetime = section("How long messages stay", palette);
+        let lifetime = section(t("room-long-messages-stay"), palette);
         let Some(limits) = settings.lifetime_limits else {
             let now = now?;
             let span = lifetime_text(now.max_ms);
             let text = match now.enforced {
-                true => format!("Messages are deleted after {span}."),
-                false => format!("The room asks servers to delete messages after {span}."),
+                true => tr!("room-messages-deleted-after", span = span),
+                false => tr!("room-asks-servers-delete-messages", span = span),
             };
             return Some(
                 lifetime.child(
@@ -638,8 +656,8 @@ impl CaelumApp {
                 Some(ms) => (max_ms, lifetime_text(ms), ""),
                 None => (
                     max_ms,
-                    "No limit".to_owned(),
-                    "Servers keep them as they like",
+                    t("room-no-limit").to_owned(),
+                    t("room-servers-keep-like"),
                 ),
             })
             .collect();
@@ -657,18 +675,12 @@ impl CaelumApp {
         if let Some(max_ms) = asked {
             let span = lifetime_text(max_ms);
             let question = match limits.enforced {
-                true => format!(
-                    "Delete messages once they are older than {span}? Those that are older now \
-                     go too, for everyone, and cannot be brought back."
-                ),
-                false => format!(
-                    "Ask servers to delete messages older than {span}? Those that do also \
-                     delete the ones that are older now, which cannot be brought back."
-                ),
+                true => tr!("room-delete-messages-once-older", span = span),
+                false => tr!("room-ask-servers-delete-messages", span = span),
             };
             let asking = confirm_box(
                 question,
-                "Delete old messages",
+                t("room-delete-old-messages"),
                 true,
                 palette,
                 cx,
@@ -681,7 +693,7 @@ impl CaelumApp {
                 div()
                     .t_small()
                     .text_color(palette.muted_foreground)
-                    .child("The room asks this of servers. Yours does not say that it does so."),
+                    .child(t("room-asks-servers-not-say")),
             );
         }
         Some(lifetime)
@@ -724,7 +736,7 @@ impl CaelumApp {
     /// Turning on encryption, which is for good.
     fn render_turn_on_encryption(&self, palette: &Palette, cx: &Context<Self>) -> gpui::Div {
         let confirming = self.open.confirm == Some(Confirm::Encrypt);
-        let mut encryption = section("Encryption", palette).child(
+        let mut encryption = section(t("encryption"), palette).child(
             div()
                 .flex()
                 .items_center()
@@ -736,12 +748,12 @@ impl CaelumApp {
                         .min_w_0()
                         .t_small()
                         .text_color(palette.foreground)
-                        .child("Messages here are not end-to-end encrypted."),
+                        .child(t("room-messages-not-end-end")),
                 )
                 .when(!confirming, |d| {
                     d.child(button(
                         "info-encrypt",
-                        "Turn on",
+                        t("turn-on"),
                         ButtonKind::Outline,
                         palette,
                         cx.listener(|this, _, _, cx| {
@@ -753,10 +765,8 @@ impl CaelumApp {
         );
         if confirming {
             encryption = encryption.child(confirm_box(
-                "Turn on end-to-end encryption? It cannot be turned off again. People \
-                 reading the room on the web without joining it, and bots that do not \
-                 support encryption, will no longer read new messages.",
-                "Turn on",
+                t("room-turn-end-end-encryption"),
+                t("turn-on"),
                 false,
                 palette,
                 cx,
@@ -779,10 +789,9 @@ impl CaelumApp {
         window: &Window,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let policy = section("Policy server", palette);
+        let policy = section(t("room-policy-server"), palette);
         let Some(server) = &settings.policy_server else {
-            let about = "Such a server checks what people send before the others get it, to \
-                         keep spam out. An account of its own has to be in the room.";
+            let about = t("room-such-server-checks-people");
             return policy
                 .child(
                     div()
@@ -792,9 +801,9 @@ impl CaelumApp {
                 )
                 .child(field_row(
                     "policy-server",
-                    "Server",
+                    t("server"),
                     &self.rooms.policy_server,
-                    "Use",
+                    t("room-use"),
                     palette,
                     window,
                     cx,
@@ -813,12 +822,12 @@ impl CaelumApp {
                         .min_w_0()
                         .t_small()
                         .text_color(palette.foreground)
-                        .child(format!("{server} checks what people send here.")),
+                        .child(tr!("room-checks-people-send", server = server)),
                 )
                 .when(settings.can_set_policy_server, |d| {
                     d.child(button(
                         "policy-server-stop",
-                        "Stop",
+                        t("stop"),
                         ButtonKind::Outline,
                         palette,
                         cx.listener(|this, _, _, cx| {
@@ -858,7 +867,7 @@ impl CaelumApp {
         cx: &Context<Self>,
     ) -> gpui::Div {
         let muted = palette.muted_foreground;
-        let mut version = section("Room version", palette).child(
+        let mut version = section(t("room-version"), palette).child(
             div()
                 .flex()
                 .items_center()
@@ -870,9 +879,9 @@ impl CaelumApp {
                         .t_small()
                         .text_color(palette.foreground)
                         .child(if settings.version.is_empty() {
-                            "Unknown".to_owned()
+                            t("unknown").to_owned()
                         } else {
-                            format!("Version {}", settings.version)
+                            tr!("about-version", version = settings.version.as_str())
                         }),
                 )
                 .when(
@@ -882,7 +891,7 @@ impl CaelumApp {
                     |d| {
                         d.child(button(
                             "info-upgrade",
-                            "Upgrade",
+                            t("room-upgrade"),
                             ButtonKind::Outline,
                             palette,
                             cx.listener(|this, _, _, cx| {
@@ -895,10 +904,8 @@ impl CaelumApp {
         );
         if self.open.confirm == Some(Confirm::Upgrade) {
             version = version.child(confirm_box(
-                "Upgrade the room to your server's preferred version? This makes a new room \
-                 with the same name and settings, and this one tells its members to move \
-                 there. Its history stays here.",
-                "Upgrade",
+                t("room-upgrade-room-servers-preferred"),
+                t("room-upgrade"),
                 false,
                 palette,
                 cx,
@@ -914,32 +921,34 @@ impl CaelumApp {
                 .read(cx)
                 .active()
                 .is_some_and(|a| a.conversations.get(&predecessor).is_some());
-            version =
-                version.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .child(icon(Icon::Clock, 18., muted))
-                        .child(
-                            div().flex_1().min_w_0().t_small().text_color(muted).child(
-                                "It replaced an older room, which keeps the earlier messages.",
-                            ),
-                        )
-                        .when(known, |d| {
-                            d.child(button(
-                                "info-predecessor",
-                                "Open",
-                                ButtonKind::Outline,
-                                palette,
-                                cx.listener(move |this, _, window, cx| {
-                                    this.open.show_details = false;
-                                    this.leave_timeline(window, cx);
-                                    this.open_conversation(predecessor.clone(), cx);
-                                }),
-                            ))
-                        }),
-                );
+            version = version.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(icon(Icon::Clock, 18., muted))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .t_small()
+                            .text_color(muted)
+                            .child(t("room-replaced-older-room-keeps")),
+                    )
+                    .when(known, |d| {
+                        d.child(button(
+                            "info-predecessor",
+                            t("open"),
+                            ButtonKind::Outline,
+                            palette,
+                            cx.listener(move |this, _, window, cx| {
+                                this.open.show_details = false;
+                                this.leave_timeline(window, cx);
+                                this.open_conversation(predecessor.clone(), cx);
+                            }),
+                        ))
+                    }),
+            );
         }
         version
     }
@@ -1053,8 +1062,8 @@ impl CaelumApp {
             .gap_2()
             .child(div().t_meta().text_color(palette.muted_foreground).child(
                 match chosen.is_empty() {
-                    true => "Choose the space whose members may join",
-                    false => "Members of these spaces may join",
+                    true => t("room-choose-space-whose-members"),
+                    false => t("room-members-spaces-join"),
                 },
             ))
             .child(chip_row().children(chips))
@@ -1108,7 +1117,7 @@ fn choosable_spaces(
         let name = space.name.clone();
         spaces.push((
             space.id.clone(),
-            name.unwrap_or_else(|| "A space you are not in".to_owned()),
+            name.unwrap_or_else(|| t("room-space-not").to_owned()),
         ));
     }
     let mut seen = std::collections::HashSet::new();
@@ -1118,21 +1127,21 @@ fn choosable_spaces(
 
 fn join_rule_meaning(rule: JoinRule) -> &'static str {
     match rule {
-        JoinRule::Invite => "Members invite the people who join",
-        JoinRule::Knock => "Others ask, and members with the right let them in",
-        JoinRule::Public => "Whoever finds it can join",
-        JoinRule::Restricted => "They join without an invitation",
-        JoinRule::KnockRestricted => "Members with the right let the others in",
-        JoinRule::Other => "Set in another client",
+        JoinRule::Invite => t("room-members-invite-people-join"),
+        JoinRule::Knock => t("room-others-ask-members-right"),
+        JoinRule::Public => t("room-whoever-finds-join"),
+        JoinRule::Restricted => t("room-join-without-invitation"),
+        JoinRule::KnockRestricted => t("room-members-right-let-others"),
+        JoinRule::Other => t("room-set-another-client"),
     }
 }
 
 fn history_meaning(history: HistoryVisibility) -> &'static str {
     match history {
-        HistoryVisibility::Shared => "New members read everything sent before they joined",
-        HistoryVisibility::Invited => "New members read from their invitation on",
-        HistoryVisibility::Joined => "New members read only what is sent once they joined",
-        HistoryVisibility::WorldReadable => "Even people who never joined can read it",
+        HistoryVisibility::Shared => t("room-new-members-read-everything"),
+        HistoryVisibility::Invited => t("room-new-members-read-invitation"),
+        HistoryVisibility::Joined => t("room-new-members-read-sent"),
+        HistoryVisibility::WorldReadable => t("room-even-people-never-joined"),
     }
 }
 
@@ -1162,21 +1171,16 @@ fn lifetime_choices(limits: &LifetimeLimits, now: Option<u64>) -> Vec<Option<u64
 /// A message lifetime in words, in the largest unit it is a whole number
 /// of, such as "30 days" or "90 minutes". From a day on it is hours, and
 /// from a week on days, rounded down.
-fn lifetime_text(ms: u64) -> String {
+pub(super) fn lifetime_text(ms: u64) -> String {
     const MINUTE: u64 = 60_000;
     const HOUR: u64 = 60 * MINUTE;
     const DAY: u64 = 24 * HOUR;
-    let (n, unit) = if ms >= DAY && ms.is_multiple_of(DAY) || ms >= 7 * DAY {
-        (ms / DAY, "day")
+    if ms >= DAY && ms.is_multiple_of(DAY) || ms >= 7 * DAY {
+        tr!("span-days", count = ms / DAY)
     } else if ms >= HOUR && ms.is_multiple_of(HOUR) || ms >= DAY {
-        (ms / HOUR, "hour")
+        tr!("span-hours", count = ms / HOUR)
     } else {
-        ((ms / MINUTE).max(1), "minute")
-    };
-    if n == 1 {
-        format!("1 {unit}")
-    } else {
-        format!("{n} {unit}s")
+        tr!("span-minutes", count = (ms / MINUTE).max(1))
     }
 }
 

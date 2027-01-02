@@ -11,8 +11,10 @@ use gpui::{
 };
 use gpui_base::input::{InputEvent, InputState};
 
+use super::room_settings::lifetime_text;
 use super::setup::{new_field, on_enter};
 use super::{CaelumApp, format_time};
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::ime::Field;
 use crate::layout::{attachment_card, card_tile};
@@ -21,12 +23,12 @@ use crate::theme::{Palette, Type as _};
 use crate::widgets::{Button, ButtonKind, Tone, button, notice, text_field};
 use crate::zoom::px;
 
-/// How long a live location can go on: its button, what that says, and the
-/// time in milliseconds.
-const LIVE_FOR: [(&str, &str, u64); 3] = [
-    ("live-15m", "15 minutes", 15 * 60_000),
-    ("live-1h", "1 hour", 60 * 60_000),
-    ("live-8h", "8 hours", 8 * 60 * 60_000),
+/// How long a live location can go on: its button, and the time in
+/// milliseconds.
+const LIVE_FOR: [(&str, u64); 3] = [
+    ("live-15m", 15 * 60_000),
+    ("live-1h", 60 * 60_000),
+    ("live-8h", 8 * 60 * 60_000),
 ];
 
 /// A place being picked to share.
@@ -109,9 +111,7 @@ impl CaelumApp {
             return;
         };
         let Some((location, own)) = draft.finished(cx) else {
-            draft.problem = Some(
-                "Write a latitude and a longitude, or paste a link to a place on a map.".into(),
-            );
+            draft.problem = Some(t("location-write-latitude-longitude-paste").into());
             return cx.notify();
         };
         self.open.location = None;
@@ -173,21 +173,19 @@ impl CaelumApp {
         let state = self.chat.read(cx).background.as_ref().zip(background);
         let ask = state.filter(|(state, _)| ends_with_the_app(share, state));
         let text = match share.until_ms {
-            Some(until) => format!(
-                "You share your live location here until {}{}.",
-                format_time(until),
-                match ask {
-                    Some(_) => format!(", while {} is open", crate::app_name()),
-                    None => String::new(),
-                }
+            Some(until) if ask.is_some() => tr!(
+                "location-sharing-open",
+                time = format_time(until),
+                app = crate::app_name()
             ),
-            None => "Finding out where you are, to share that here…".to_owned(),
+            Some(until) => tr!("location-sharing", time = format_time(until)),
+            None => t("location-finding-out-share").to_owned(),
         };
         let ask = ask.map(|(_, background)| {
             let ask = background.ask_to_follow.clone();
             button(
                 "live-when-closed",
-                "When closed too",
+                t("location-closed-too"),
                 ButtonKind::Outline,
                 palette,
                 move |_, _, _| ask(),
@@ -196,7 +194,7 @@ impl CaelumApp {
         });
         let stop = button(
             "live-stop",
-            "Stop",
+            t("stop"),
             ButtonKind::Outline,
             palette,
             cx.listener(|this, _, _, cx| {
@@ -225,20 +223,26 @@ impl CaelumApp {
                 div()
                     .t_small()
                     .text_color(palette.muted_foreground)
-                    .child("Or share your live location, as you move, for"),
+                    .child(t("location-share-live-location-move")),
             )
-            .child(div().flex().flex_wrap().gap_2().children(LIVE_FOR.map(
-                |(id, label, duration)| {
-                    button(
-                        id,
-                        label,
-                        ButtonKind::Outline,
-                        palette,
-                        cx.listener(move |this, _, _, cx| this.start_live_location(duration, cx)),
-                    )
-                    .flex_none()
-                },
-            )))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .children(LIVE_FOR.map(|(id, duration)| {
+                        button(
+                            id,
+                            lifetime_text(duration),
+                            ButtonKind::Outline,
+                            palette,
+                            cx.listener(move |this, _, _, cx| {
+                                this.start_live_location(duration, cx)
+                            }),
+                        )
+                        .flex_none()
+                    })),
+            )
     }
 
     /// The editor to share a place.
@@ -272,7 +276,7 @@ impl CaelumApp {
                 div()
                     .t_name()
                     .text_color(palette.foreground)
-                    .child("Share a location"),
+                    .child(t("share-location")),
             )
             .when(self.hooks.locate.is_some(), |d| {
                 d.child(
@@ -280,9 +284,9 @@ impl CaelumApp {
                         button(
                             "location-here",
                             if locating {
-                                "Finding out where you are…"
+                                t("location-finding-out")
                             } else {
-                                "Use where I am"
+                                t("location-use-am")
                             },
                             ButtonKind::Outline,
                             palette,
@@ -295,7 +299,7 @@ impl CaelumApp {
             })
             .child(text_field(
                 "location-place",
-                "Coordinates or a link to a map",
+                t("location-coordinates-link-map"),
                 &draft.place,
                 palette,
                 window,
@@ -304,7 +308,7 @@ impl CaelumApp {
             .when(named, |d| {
                 d.child(text_field(
                     "location-description",
-                    "What is there (optional)",
+                    t("location-what-is-there-optional"),
                     &draft.description,
                     palette,
                     window,
@@ -325,7 +329,7 @@ impl CaelumApp {
                     .gap_2()
                     .child(button(
                         "location-cancel",
-                        "Cancel",
+                        t("cancel"),
                         ButtonKind::Secondary,
                         palette,
                         cx.listener(|this, _, _, cx| {
@@ -336,7 +340,7 @@ impl CaelumApp {
                     .child(
                         button(
                             "location-send",
-                            "Share",
+                            t("location-share"),
                             ButtonKind::Primary,
                             palette,
                             cx.listener(|this, _, _, cx| this.submit_location(cx)),
@@ -360,19 +364,19 @@ impl CaelumApp {
             .map(|until| (until > now_ms(), format_time(until)));
         let title = match (&place.description, live.is_some()) {
             (Some(description), _) => description.clone(),
-            (None, true) => "Live location".to_owned(),
-            (None, false) => "Location".to_owned(),
+            (None, true) => t("location-live-location").to_owned(),
+            (None, false) => t("location").to_owned(),
         };
         let mut details = vec![place.coordinates()];
         if let Some(accuracy) = place.accuracy.filter(|u| *u >= 1.) {
             details.push(match accuracy {
-                far if far >= 1000. => format!("within {:.0} km", far / 1000.),
-                near => format!("within {near:.0} m"),
+                far if far >= 1000. => tr!("location-within-km", distance = (far / 1000.).round()),
+                near => tr!("location-within-m", distance = near.round()),
             });
         }
         let state = live.as_ref().map(|(on, until)| match on {
-            true => format!("Shared until {until}"),
-            false => "No longer shared; this is where it was last".to_owned(),
+            true => tr!("location-shared-until", until = until),
+            false => t("location-no-longer-shared-last").to_owned(),
         });
         let color = match live.is_some_and(|(on, _)| on) {
             true => palette.primary,
@@ -385,7 +389,7 @@ impl CaelumApp {
             )),
             palette,
         )
-        .accessibility_label(format!("{title}: open the map"))
+        .accessibility_label(tr!("location-open-map", title = title.as_str()))
         .items_center()
         .justify_start()
         .min_w(px(220.))
@@ -416,7 +420,12 @@ impl CaelumApp {
                         .chain(state)
                         .map(|line| div().t_meta().opacity(0.75).child(line)),
                 )
-                .child(div().t_small().text_color(palette.brand).child("Open map")),
+                .child(
+                    div()
+                        .t_small()
+                        .text_color(palette.brand)
+                        .child(t("location-open")),
+                ),
         )
         .into_any_element()
     }

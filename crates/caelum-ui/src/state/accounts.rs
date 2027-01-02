@@ -12,6 +12,7 @@ use gpui::Context;
 use super::{
     Account, ChatEvent, ChatState, Connection, LOST_FOR_LONG, ListFilter, Lost, prefs::Kept,
 };
+use crate::i18n::{t, tr};
 
 impl ChatState {
     /// Starts signing in a new account. Progress arrives as `ChatEvent`s.
@@ -73,12 +74,15 @@ impl ChatState {
         self.folders.move_account(old, new);
         let color = self.display.account_colors.remove(old);
         let hidden = self.display.hidden_notices.remove(old);
+        let pins = self.display.put_away_pins.remove(old);
         let seen = self.display.seen_listed.remove(old);
-        if color.is_some() || hidden.is_some() || seen.is_some() {
+        if color.is_some() || hidden.is_some() || pins.is_some() || seen.is_some() {
             let colors = &mut self.display.account_colors;
             colors.extend(color.map(|color| (new.clone(), color)));
             let notices = &mut self.display.hidden_notices;
             notices.extend(hidden.map(|hidden| (new.clone(), hidden)));
+            let put_away_pins = &mut self.display.put_away_pins;
+            put_away_pins.extend(pins.map(|pins| (new.clone(), pins)));
             let listed = &mut self.display.seen_listed;
             listed.extend(seen.map(|seen| (new.clone(), seen)));
             self.save_display();
@@ -121,14 +125,14 @@ impl ChatState {
         let names = |accounts: Vec<&str>| accounts.join(", ");
         if !restored.accounts.is_empty() {
             let users = restored.accounts.iter().map(|a| a.user_id.as_str());
-            said.push(format!("Restored {}.", names(users.collect())));
+            said.push(tr!("backup-restored", names = names(users.collect())));
         }
         if !restored.skipped.is_empty() {
             let users = restored.skipped.iter().map(String::as_str);
-            said.push(format!("Already signed in: {}.", names(users.collect())));
+            said.push(tr!("backup-already-signed", names = names(users.collect())));
         }
         if said.is_empty() {
-            said.push("There are no accounts in that backup.".into());
+            said.push(t("backup-no-accounts-backup").into());
         }
         let opened = restored.accounts.first().map(|a| a.id.clone());
         for account in restored.accounts {
@@ -140,8 +144,7 @@ impl ChatState {
             );
         }
         if let Some(id) = opened {
-            self.close_conversation(cx);
-            self.active_account = Some(id.clone());
+            self.show_account(id.clone(), cx);
             cx.emit(ChatEvent::LoginSucceeded(id));
         }
         cx.notify();
@@ -234,19 +237,26 @@ impl ChatState {
 
     pub fn select_account(&mut self, id: AccountId, cx: &mut Context<Self>) {
         if self.active_account.as_ref() != Some(&id) {
-            self.close_conversation(cx);
-            self.active_account = Some(id);
-            self.space = None;
-            self.pages.space_rooms = None;
-            self.pages.previewed = None;
-            self.pages.previewed_person = None;
-            self.pages.room_form = None;
-            self.pages.policy_rules = None;
-            self.pages.directory = None;
-            self.pages.before = None;
-            self.list_filter = ListFilter::All;
+            self.show_account(id, cx);
             cx.notify();
         }
+    }
+
+    /// Shows an account in the place of another, with nothing open and none
+    /// of the other's pages.
+    pub(super) fn show_account(&mut self, id: AccountId, cx: &mut Context<Self>) {
+        self.stop_searching_everywhere();
+        self.close_conversation(cx);
+        self.active_account = Some(id);
+        self.space = None;
+        self.pages.space_rooms = None;
+        self.pages.previewed = None;
+        self.pages.previewed_person = None;
+        self.pages.room_form = None;
+        self.pages.policy_rules = None;
+        self.pages.directory = None;
+        self.pages.before = None;
+        self.list_filter = ListFilter::All;
     }
 
     /// Lists the sessions of an account, afresh.
@@ -344,8 +354,9 @@ impl ChatState {
         self.folders.remove_account(id);
         let color = self.display.account_colors.remove(id);
         let hidden = self.display.hidden_notices.remove(id);
+        let pins = self.display.put_away_pins.remove(id);
         let seen = self.display.seen_listed.remove(id);
-        if color.is_some() || hidden.is_some() || seen.is_some() {
+        if color.is_some() || hidden.is_some() || pins.is_some() || seen.is_some() {
             self.save_display();
         }
         self.link_previews
@@ -356,6 +367,7 @@ impl ChatState {
             self.active_conversation = None;
             self.pages.space_rooms = None;
             self.pages.directory = None;
+            self.pages.messages = None;
             self.pages.before = None;
         }
     }

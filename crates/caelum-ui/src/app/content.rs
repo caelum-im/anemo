@@ -16,7 +16,7 @@ use gpui::{
 };
 
 use super::{CaelumApp, action_chip};
-use crate::i18n::t;
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::motion::HoverFadeExt as _;
 use crate::state::LinkPreview;
@@ -157,20 +157,19 @@ impl CaelumApp {
                     )
                 })
             });
-        let mut footer = match poll.voters {
-            1 => "1 vote".to_owned(),
-            n => format!("{n} votes"),
-        };
-        if poll.ended {
-            footer.push_str(" · Ended");
-        } else if !results && poll.disclosed {
-            footer.push_str(" · Vote to see the results");
-        } else if !poll.disclosed {
-            footer.push_str(" · Results show when it ends");
-        }
+        let mut footer = Vec::new();
         if poll.max_selections > 1 {
-            footer = format!("Choose up to {} · {footer}", poll.max_selections);
+            footer.push(tr!("poll-choose-up-to", count = poll.max_selections));
         }
+        footer.push(tr!("poll-votes", count = poll.voters));
+        if poll.ended {
+            footer.push(t("poll-ended").to_owned());
+        } else if !results && poll.disclosed {
+            footer.push(t("poll-vote-to-see").to_owned());
+        } else if !poll.disclosed {
+            footer.push(t("poll-results-later").to_owned());
+        }
+        let footer = footer.join(" · ");
         let id = message.id.clone();
         div()
             .flex()
@@ -214,7 +213,7 @@ impl CaelumApp {
                             d.child(
                                 action_chip(
                                     format!("change-poll-{}", message.id),
-                                    "Change",
+                                    t("content-change"),
                                     None,
                                     palette,
                                 )
@@ -229,7 +228,7 @@ impl CaelumApp {
                         .child(
                             action_chip(
                                 format!("end-poll-{}", message.id),
-                                "End poll",
+                                t("content-end-poll"),
                                 None,
                                 palette,
                             )
@@ -302,7 +301,7 @@ impl CaelumApp {
                             div().flex().pt_1().child(
                                 action_chip(
                                     format!("show-link-picture-{}", message.id),
-                                    "Show picture",
+                                    t("show-picture"),
                                     None,
                                     palette,
                                 )
@@ -376,7 +375,7 @@ impl CaelumApp {
                             Button::new(gpui::ElementId::Name(
                                 format!("ask-link-{}", message.id).into(),
                             ))
-                            .accessibility_label(format!("Show a preview of {host}"))
+                            .accessibility_label(tr!("content-show-preview", host = host.as_str()))
                             .flex()
                             .items_center()
                             .gap_1()
@@ -396,7 +395,7 @@ impl CaelumApp {
                                 cx.stop_propagation();
                             }))
                             .child(icon(Icon::Link, 12., palette.foreground))
-                            .child(format!("Preview {host}")),
+                            .child(tr!("content-preview", host = host.as_str())),
                         )
                         .into_any_element(),
                 )

@@ -27,6 +27,7 @@ impl CaelumApp {
         cx: &mut Context<Self>,
     ) {
         self.menus.row = Some(id);
+        self.menus.held = false;
         self.open.menu = Some((MenuKind::Row, Bounds::new(at, Default::default())));
         cx.notify();
     }
@@ -43,6 +44,7 @@ impl CaelumApp {
             return;
         }
         self.menus.row = Some(id);
+        self.menus.held = false;
         self.open.menu = Some((MenuKind::Space, Bounds::new(at, Default::default())));
         cx.notify();
     }

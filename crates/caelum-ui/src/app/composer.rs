@@ -373,7 +373,7 @@ impl CaelumApp {
     }
 
     /// Puts `text` in place of what was typed at `range` in the composer.
-    fn replace_typed(
+    pub(super) fn replace_typed(
         &mut self,
         range: Range<usize>,
         text: String,
@@ -589,6 +589,9 @@ impl CaelumApp {
             self.render_input_row(palette, window, cx)
         };
         let handles = room_for_handles(&self.composer, keyboard, window, cx);
+        let over = self
+            .render_suggestions(palette, cx)
+            .or_else(|| self.render_format_bar(palette, window, cx));
         div()
             .flex()
             .flex_col()
@@ -599,6 +602,7 @@ impl CaelumApp {
             .pb(px(16. + handles + keyboard))
             .child(
                 div()
+                    .track_focus(&self.composing)
                     .relative()
                     .flex()
                     .flex_col()
@@ -607,7 +611,7 @@ impl CaelumApp {
                     // over what is inside, is behind them.
                     .border_1()
                     // Before the box, for its shadow to fall behind that.
-                    .children(self.render_suggestions(palette, cx))
+                    .children(over)
                     .child(
                         div()
                             .absolute()
@@ -724,7 +728,7 @@ impl CaelumApp {
                 Icon::FaceSlightlySmiling,
                 20.,
                 palette.muted_foreground,
-                t("write-emoji"),
+                t("emoji"),
                 palette,
                 cx.listener(|this, _, window, cx| {
                     this.toggle_emoji(emoji::EmojiTarget::Composer, window, cx)
@@ -764,7 +768,7 @@ impl CaelumApp {
                 Icon::SendHorizontal,
                 18.,
                 palette.primary_foreground,
-                t("write-send"),
+                t("send"),
                 palette,
                 cx.listener(|this, _, window, cx| {
                     this.send(window, cx);
@@ -858,7 +862,7 @@ impl CaelumApp {
                 let toned = self.in_chosen_tone(emoji, cx);
                 (
                     "emoji-suggestion",
-                    format!("Write {}", emoji.name()),
+                    tr!("write-write", name = emoji.name()),
                     // layout: the emoji is a picture
                     glyph().text_lg().child(toned).into_any_element(),
                     format!(":{name}:"),
@@ -870,7 +874,7 @@ impl CaelumApp {
                 let name = format!(":{}:", image.shortcode);
                 (
                     "emoji-suggestion",
-                    format!("Write {name}"),
+                    tr!("write-write", name = name.as_str()),
                     glyph()
                         .children(picture.map(|picture| picture.contain(22., 22.)))
                         .into_any_element(),
@@ -980,7 +984,7 @@ impl CaelumApp {
         let remove = with_tooltip(
             Button::new(("detach", ix))
                 .debug_selector(move || format!("detach-{ix}"))
-                .accessibility_label(format!("Remove {name}"))
+                .accessibility_label(tr!("write-remove", name = name.as_str()))
                 .flex()
                 .flex_none()
                 // layout: only the circle in its corner shows.

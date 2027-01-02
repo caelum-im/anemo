@@ -17,6 +17,7 @@ use super::CaelumApp;
 use super::past::day_picker;
 use super::setup::{new_field, on_enter};
 use crate::drafts::DraftKey;
+use crate::i18n::{t, tr};
 use crate::icons::Icon;
 use crate::ime::Field;
 use crate::theme::{Palette, Type as _};
@@ -94,17 +95,21 @@ fn offers(now: DateTime<Local>) -> Vec<(&'static str, String, DateTime<Local>)> 
     ));
     let mut offers = vec![(
         "schedule-hour",
-        "In an hour".to_owned(),
+        t("schedule-in-an-hour").to_owned(),
         now + TimeDelta::hours(1),
     )];
     if let Some(at_ms) = tomorrow.and_then(|day| on_day(day, morning)) {
-        offers.push(("schedule-tomorrow", format!("Tomorrow, {at}"), at_ms));
+        offers.push((
+            "schedule-tomorrow",
+            tr!("schedule-tomorrow", at = at.as_str()),
+            at_ms,
+        ));
     }
     // On a Sunday that is tomorrow.
     if today.weekday() != Weekday::Sun
         && let Some(at_ms) = monday.and_then(|day| on_day(day, morning))
     {
-        offers.push(("schedule-monday", format!("Monday, {at}"), at_ms));
+        offers.push(("schedule-monday", tr!("schedule-monday", at = at), at_ms));
     }
     offers
 }
@@ -113,11 +118,11 @@ impl CaelumApp {
     /// Chooses when to send what is in the composer.
     pub(super) fn start_schedule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let problem = if self.open.editing.is_some() {
-            Some("An edit can't wait: it is sent at once.")
+            Some(t("schedule-edit-cant-wait-sent"))
         } else if !self.writing.along.attached.is_empty() {
-            Some("Files can't be sent later, only text.")
+            Some(t("schedule-files-cant-sent-later"))
         } else if self.composer.read(cx).value().trim().is_empty() {
-            Some("Write the message first, then choose when to send it.")
+            Some(t("schedule-write-message-first-choose"))
         } else {
             None
         };
@@ -175,11 +180,11 @@ impl CaelumApp {
         match draft.at(cx) {
             Some(at) if at > Local::now() => self.schedule_for(at.timestamp_millis(), cx),
             Some(_) => {
-                draft.problem = Some("That time is past. Choose a later one.".into());
+                draft.problem = Some(t("schedule-time-past-choose-later").into());
                 cx.notify();
             }
             None => {
-                draft.problem = Some("Write a time such as 9:30 or 21:30.".into());
+                draft.problem = Some(t("schedule-write-time-such").into());
                 cx.notify();
             }
         }
@@ -232,7 +237,7 @@ impl CaelumApp {
                     draft.problem = Some(error.clone());
                 }
                 None => {
-                    let text = format!("Your message was not scheduled: {error}");
+                    let text = tr!("schedule-message-not-scheduled", error = error);
                     self.chat.update(cx, |chat, cx| chat.set_notice(text, cx));
                 }
             }
@@ -255,7 +260,7 @@ impl CaelumApp {
             if chat.draft(&key).is_some_and(|d| d.trim() == asked.body) {
                 chat.set_draft(key, "");
             }
-            let text = format!("Your message goes out {}.", format_at(asked.at_ms));
+            let text = tr!("schedule-done", time = format_at(asked.at_ms));
             chat.set_notice(text, cx);
         });
         cx.notify();
@@ -297,7 +302,7 @@ impl CaelumApp {
                 div()
                     .t_name()
                     .text_color(palette.foreground)
-                    .child("Send later"),
+                    .child(t("send-later")),
             )
             .child(
                 div()
@@ -314,7 +319,7 @@ impl CaelumApp {
             )))
             .child(text_field(
                 "schedule-time",
-                "Time",
+                t("schedule-time"),
                 &draft.time,
                 palette,
                 window,
@@ -334,7 +339,7 @@ impl CaelumApp {
                     .gap_2()
                     .child(button(
                         "schedule-cancel",
-                        "Cancel",
+                        t("cancel"),
                         ButtonKind::Secondary,
                         palette,
                         cx.listener(|this, _, _, cx| {
@@ -346,9 +351,9 @@ impl CaelumApp {
                         button(
                             "schedule-send",
                             match at {
-                                _ if draft.waiting => "Scheduling…".to_owned(),
-                                Some(at) => format!("Send {at}"),
-                                None => "Send later".to_owned(),
+                                _ if draft.waiting => t("schedule-scheduling").to_owned(),
+                                Some(at) => tr!("schedule-send", at = at),
+                                None => t("send-later").to_owned(),
                             },
                             ButtonKind::Primary,
                             palette,
@@ -373,7 +378,7 @@ impl CaelumApp {
             let shown = self.open.shows_scheduled;
             let toggle = button(
                 "scheduled-toggle",
-                if shown { "Hide" } else { "Show" },
+                if shown { t("hide") } else { t("show") },
                 ButtonKind::Outline,
                 palette,
                 cx.listener(|this, _, _, cx| {
@@ -381,10 +386,10 @@ impl CaelumApp {
                     cx.notify();
                 }),
             );
-            let text = format!(
-                "{} messages wait to be sent, the first {}.",
-                waiting.len(),
-                format_at(first.at_ms)
+            let text = tr!(
+                "schedule-waiting",
+                count = waiting.len(),
+                time = format_at(first.at_ms)
             );
             rows.push(
                 notice(
@@ -420,17 +425,17 @@ impl CaelumApp {
                 if short.len() < line.len() {
                     short.push('…');
                 }
-                format!("“{short}” goes out {at}.")
+                tr!("schedule-goes-out", short = short, at = at)
             }
             None => {
-                format!("An encrypted message, written on another device of yours, goes out {at}.")
+                tr!("schedule-encrypted-message-written-another", at = at)
             }
         };
         let (now, not) = (message.id.clone(), message.clone());
         let actions = vec![
             button(
                 gpui::ElementId::NamedInteger("scheduled-now".into(), ix as u64),
-                "Send now",
+                t("schedule-send-now"),
                 ButtonKind::Outline,
                 palette,
                 cx.listener(move |this, _, _, cx| {
@@ -441,7 +446,7 @@ impl CaelumApp {
             .into_any_element(),
             button(
                 gpui::ElementId::NamedInteger("scheduled-cancel".into(), ix as u64),
-                "Don’t send",
+                t("schedule-not"),
                 ButtonKind::Outline,
                 palette,
                 cx.listener(move |this, _, window, cx| this.unschedule(&not, window, cx)),

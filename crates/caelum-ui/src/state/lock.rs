@@ -11,6 +11,7 @@ use gpui::{Context, Task};
 use web_time::{Instant, SystemTime};
 
 use super::ChatState;
+use crate::i18n::tr;
 
 /// How long the window may be out of focus, or closed, without locking.
 pub(crate) const GRACE: Duration = Duration::from_secs(15);
@@ -138,9 +139,10 @@ impl ChatState {
     /// What to tell the user about a lock that cannot be read.
     pub(crate) fn lock_damage(&self) -> Option<String> {
         let (path, why) = self.lock.kept.damage()?;
-        Some(format!(
-            "The app lock cannot be read: {why}. Restore or remove {}, then try again.",
-            path.display()
+        Some(tr!(
+            "lock-app-lock-cannot-read",
+            error = why,
+            path = path.display().to_string()
         ))
     }
 

@@ -12,12 +12,12 @@ use gpui::{
 };
 
 use super::add::AddBox;
-use super::sidebar::{Activity, ROOM_ROW};
+use super::sidebar::{Activity, name_row};
 use super::{CaelumApp, MenuKind};
 use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::motion::HoverFadeExt as _;
-use crate::state::FolderId;
+use crate::state::{FolderId, JustClosed};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{Button, MenuItem, badge, checkbox_row, on_long_press};
 use crate::zoom::px;
@@ -133,7 +133,7 @@ impl CaelumApp {
             .items_center()
             .gap_2()
             .w_full()
-            .h(px(ROOM_ROW - 2.))
+            .h(px(name_row() - 2.))
             .px_2()
             .rounded(px(6.))
             .when(folds, |d| d.cursor_pointer())
@@ -175,7 +175,7 @@ impl CaelumApp {
             .flex()
             .items_center()
             .w_full()
-            .h(px(ROOM_ROW))
+            .h(px(name_row()))
             .px_2()
             .when_some(motion, |d, motion| {
                 d.top(motion.offset).opacity(motion.opacity)
@@ -189,8 +189,11 @@ impl CaelumApp {
                 }),
             )
             .child(on_long_press(move |at, _, cx| {
-                app.update(cx, |this, cx| this.open_folder_menu(id, at, cx))
-                    .ok();
+                app.update(cx, |this, cx| {
+                    this.open_folder_menu(id, at, cx);
+                    this.menus.held = true;
+                })
+                .ok();
             }));
         takes_chats(frame, None, Some(id), palette, cx).into_any_element()
     }
@@ -204,6 +207,7 @@ impl CaelumApp {
     ) {
         self.menus.folder = Some(id);
         self.menus.close_chats = false;
+        self.menus.held = false;
         self.open.menu = Some((MenuKind::Folder, Bounds::new(at, Default::default())));
         cx.notify();
     }
@@ -402,7 +406,12 @@ impl CaelumApp {
         cx: &mut Context<Self>,
     ) {
         let id = &conversation.id;
-        if self.chat.read(cx).active_conversation.as_ref() == Some(id) {
+        let chat = self.chat.read(cx);
+        let Some(account) = chat.active_account.clone() else {
+            return;
+        };
+        let open = chat.active_conversation.as_ref() == Some(id);
+        if open {
             self.close_open(window, cx);
         }
         let name = conversation.name.as_str();
@@ -413,8 +422,23 @@ impl CaelumApp {
         };
         self.chat.update(cx, |chat, cx| {
             chat.close_chats(std::slice::from_ref(id), cx);
-            chat.set_notice(told, cx);
+            let closed = JustClosed {
+                account,
+                chat: id.clone(),
+                open,
+            };
+            chat.offer_undo(told, closed, cx);
         });
+    }
+
+    /// Lists a conversation again that the user closed, and shows it if it
+    /// was open.
+    pub(super) fn undo_close(&mut self, closed: &JustClosed, cx: &mut Context<Self>) {
+        self.chat.update(cx, |chat, cx| chat.undo_close(closed, cx));
+        let here = self.chat.read(cx).active_account.as_ref() == Some(&closed.account);
+        if closed.open && here {
+            self.open_conversation(closed.chat.clone(), cx);
+        }
     }
 
     /// Makes or renames the folder that the dialog names.

@@ -158,6 +158,12 @@ pub struct Kept {
     pub pictures: Option<ShowPictures>,
 }
 
+/// The name of the group that a user's tag stands for. It may start as the
+/// tag does.
+fn group_name(tag: &str) -> &str {
+    tag.strip_prefix("u.").unwrap_or(tag)
+}
+
 pub async fn kept(room: &Room) -> Kept {
     let pictures = crate::strangers::room_previews(room).await;
     use matrix_sdk::ruma::events::tag::TagName;
@@ -166,7 +172,7 @@ pub async fn kept(room: &Room) -> Kept {
             let mut names: Vec<String> = tags
                 .keys()
                 .filter_map(|tag| match tag {
-                    TagName::User(name) => Some(name.as_ref().trim_start_matches("u.").to_owned()),
+                    TagName::User(name) => Some(group_name(name.as_ref()).to_owned()),
                     _ => None,
                 })
                 .filter(|name| !name.trim().is_empty())
@@ -1332,6 +1338,12 @@ mod tests {
     use matrix_sdk::ruma::events::room::message::{
         EmoteMessageEventContent, NoticeMessageEventContent, TextMessageEventContent,
     };
+
+    #[test]
+    fn a_group_may_be_called_as_its_tag_starts() {
+        assert_eq!(group_name("u.Work"), "Work");
+        assert_eq!(group_name("u.u.Work"), "u.Work");
+    }
 
     #[test]
     fn only_what_may_be_forged_is_doubted() {

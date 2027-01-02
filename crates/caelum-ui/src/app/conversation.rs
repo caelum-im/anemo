@@ -108,18 +108,22 @@ impl CaelumApp {
                     this.chat.update(cx, |chat, _| chat.refuse_invites(from));
                 })
             };
-            let (whose, everyone) = match &server {
+            let (question, everyone) = match &server {
                 Some(server) => (
-                    format!("{inviter}, or from everyone on {server}"),
+                    tr!(
+                        "invite-refuse-person-or-server",
+                        name = inviter.as_str(),
+                        server = server.as_str()
+                    ),
                     Some(button(
                         "invite-refuse-server",
-                        "The whole server",
+                        t("chat-whole-server"),
                         ButtonKind::Danger,
                         palette,
                         refuse(server.clone()),
                     )),
                 ),
-                None => (inviter.clone(), None),
+                None => (tr!("invite-refuse-person", name = inviter.as_str()), None),
             };
             let mut actions = vec![
                 button(
@@ -135,9 +139,9 @@ impl CaelumApp {
                 button(
                     "invite-refuse-person",
                     if server.is_some() {
-                        "Only this person"
+                        t("chat-only-this-person")
                     } else {
-                        "Block invitations"
+                        t("chat-block-invitations")
                     },
                     ButtonKind::Danger,
                     palette,
@@ -145,15 +149,7 @@ impl CaelumApp {
                 ),
             ];
             actions.extend(everyone);
-            (
-                Tone::Warning,
-                Icon::Ban,
-                format!(
-                    "Decline, and see no more invitations from {whose}? You can take them again \
-                     in the settings, under Privacy."
-                ),
-                actions,
-            )
+            (Tone::Warning, Icon::Ban, question, actions)
         } else if let Some(invite) = &conversation.invite {
             let answer = |accept: bool| {
                 cx.listener(move |this: &mut Self, _, _, cx| {
@@ -176,13 +172,15 @@ impl CaelumApp {
             // Strangers can write anything there, so the user asks for it.
             let shown = self.open.shows_reason;
             let text = match &invite.reason {
-                Some(reason) if shown => format!("{text} Their reason: {reason}"),
+                Some(reason) if shown => {
+                    tr!("invite-with-reason", text = text, reason = reason.as_str())
+                }
                 _ => text,
             };
             let reason = invite.reason.as_ref().filter(|_| !shown).map(|_| {
                 button(
                     "invite-show-reason",
-                    "Show reason",
+                    t("chat-show-reason"),
                     ButtonKind::Outline,
                     palette,
                     cx.listener(|this, _, _, cx| {
@@ -245,10 +243,9 @@ impl CaelumApp {
             (
                 Tone::Warning,
                 Icon::ShieldAlert,
-                format!(
-                    "{}'s identity changed since you verified them. Verify them again, or \
-                     withdraw the verification to keep chatting unverified.",
-                    conversation.name
+                tr!(
+                    "chat-identity-changed-since-verified",
+                    name = conversation.name.as_str()
                 ),
                 self.identity_actions(peer, &conversation.name, own_verified, palette, cx),
             )
@@ -273,7 +270,7 @@ impl CaelumApp {
         cx: &Context<Self>,
     ) -> AnyElement {
         let input = &self.rooms.leave_reason;
-        text_field("leave-reason", "Reason", input, palette, window, cx).into_any_element()
+        text_field("leave-reason", t("reason"), input, palette, window, cx).into_any_element()
     }
 
     /// Who sent the conversation's invitation, and their server if it is not
@@ -387,7 +384,14 @@ impl CaelumApp {
                 window,
                 cx,
             ),
-            SideTab::Members => self.panes.members(narrow, window),
+            SideTab::Members => {
+                let beside = (!narrow).then(|| self.side_width(window, cx));
+                self.panes.members(beside, window)
+            }
+            SideTab::Files => {
+                let beside = (!narrow).then(|| self.side_width(window, cx));
+                self.panes.files(beside, window)
+            }
         });
         if narrow {
             // On phones the conversation slides in over the list, and what is
@@ -476,6 +480,7 @@ impl CaelumApp {
         let room = details
             .and_then(|d| d.room.as_ref())
             .filter(|_| !in_thread && !pending);
+        let pins = !in_thread && !pending;
         let visit = conversation.visit;
         let drop_wash = palette.brand_wash;
         div()
@@ -504,6 +509,7 @@ impl CaelumApp {
             .children(self.render_live_share(palette, cx))
             .children(self.render_scheduled(palette, cx))
             .children(self.render_room_banners(room, palette, cx))
+            .children(pins.then(|| self.render_pinned_bar(palette, cx)).flatten())
             .children(self.render_panels(conversation, own_verified, palette, cx))
             .child(self.panes.timeline(window))
             .children(typing.map(|typing| self.render_typing(typing, palette, cx)))
@@ -532,7 +538,7 @@ impl CaelumApp {
         notice(
             Tone::Action,
             Icon::UserRound,
-            "Your server signed this device out.",
+            t("chat-server-signed-device-out"),
             vec![action.into_any_element()],
             palette,
         )
@@ -551,12 +557,12 @@ impl CaelumApp {
     ) -> AnyElement {
         let join = match visit.join_rule {
             Some(JoinRule::Invite) => None,
-            Some(JoinRule::Knock) => Some(t("visit-ask")),
+            Some(JoinRule::Knock) => Some(t("ask-to-join")),
             _ => Some(t("join")),
         };
         let text = match join {
             Some(_) => t("visit-reading"),
-            None => "You are reading this room without being in it. Only people invited can join.",
+            None => t("chat-reading-room-without-being"),
         };
         let asks = visit.join_rule == Some(JoinRule::Knock);
         let join = join.map(|label| {
@@ -653,7 +659,6 @@ impl CaelumApp {
         );
         let pending = conversation.pending();
         let timeline = self.chat.read(cx).active_timeline();
-        let loading = timeline.is_some_and(|t| t.loading_older);
         let at_start = timeline.is_some_and(|t| t.at_start);
         let empty = timeline.is_none_or(|t| t.is_empty());
         // Its own bar goes back to the newest.
@@ -666,7 +671,7 @@ impl CaelumApp {
                 div()
                     .id("messages")
                     .role(gpui::Role::List)
-                    .aria_label("Messages")
+                    .aria_label(t("part-messages"))
                     .size_full()
                     .child(
                         list(
@@ -681,13 +686,24 @@ impl CaelumApp {
                     ),
             )
             .child(self.look_around(cx))
-            .when(loading && !pending, |d| d.child(loading_history(palette)))
-            .when_some(
-                self.messages.unread_above().filter(|_| !loading),
-                |d, count| d.child(self.render_jump_to_unread(count, palette, cx)),
-            )
-            .when(empty && !loading && !pending, |d| {
-                d.child(self.render_nothing_yet(conversation, at_start, palette))
+            .when_some(self.messages.unread_above(), |d, count| {
+                d.child(self.render_jump_to_unread(count, palette, cx))
+            })
+            .when(empty && !pending, |d| {
+                let (gutter, _) = self.message_columns();
+                d.child(match at_start {
+                    true => render_nothing_yet(conversation, palette).into_any_element(),
+                    false => div()
+                        .absolute()
+                        .inset_0()
+                        .child(crate::skeleton::messages(
+                            t("messages-loading"),
+                            gutter,
+                            palette,
+                            cx,
+                        ))
+                        .into_any_element(),
+                })
             })
             .when(self.messages.away_from_end && !empty && !past, |d| {
                 d.child(self.render_jump_to_end(palette, cx))
@@ -713,23 +729,6 @@ impl CaelumApp {
                 )
                 .child(self.render_emoji_picker(palette, shown, window, cx))
             })
-    }
-
-    /// What stands in for messages when there are none to show.
-    fn render_nothing_yet(
-        &self,
-        conversation: &Conversation,
-        at_start: bool,
-        palette: &Palette,
-    ) -> gpui::Div {
-        let (glyph, title, text) = nothing_yet(conversation, at_start);
-        div()
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(empty_state(glyph, title, text, Vec::new(), palette))
     }
 
     /// Whether older messages are to load for the list to fill. Without
@@ -847,7 +846,7 @@ impl CaelumApp {
                             Icon::X,
                             14.,
                             palette.muted_foreground,
-                            "Hide",
+                            t("hide"),
                             palette,
                             cx.listener(|this, _, _, cx| {
                                 this.messages.forget_unread();
@@ -1083,7 +1082,7 @@ impl CaelumApp {
                     .overflow_y_scroll()
                     .children(entries)
                     .when(list.loading, |d| {
-                        d.child(div().p_4().t_small().child(t("threads-loading")))
+                        d.child(crate::skeleton::threads(t("threads-loading"), palette, cx))
                     })
                     .when(
                         list.entries.is_empty()
@@ -1219,36 +1218,6 @@ pub(super) fn typing_line(users: &[String]) -> Option<String> {
     })
 }
 
-/// Says that older messages are on their way, over the newer ones.
-fn loading_history(palette: &Palette) -> gpui::Div {
-    div()
-        .absolute()
-        .top_2()
-        .left_0()
-        .right_0()
-        .flex()
-        .justify_center()
-        .child(
-            // Floats over the messages, so it stands apart from
-            // them rather than mixing with their text.
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_3()
-                .py_1()
-                .rounded_full()
-                .bg(palette.elevated)
-                .border_1()
-                .border_color(palette.border)
-                .shadow(palette.popover_shadow())
-                .t_meta()
-                .text_color(palette.muted_foreground)
-                .child(icon(Icon::Loader, 12., palette.muted_foreground))
-                .child(t("history-loading")),
-        )
-}
-
 /// Under the header while the account is offline, as phones show the list
 /// and how the account is connected elsewhere.
 fn render_offline(account: &crate::state::Account, palette: &Palette) -> Option<gpui::Div> {
@@ -1263,26 +1232,34 @@ fn render_offline(account: &crate::state::Account, palette: &Palette) -> Option<
     )
 }
 
-/// The words, and their icon, for a conversation without messages.
-fn nothing_yet(conversation: &Conversation, at_start: bool) -> (Icon, String, String) {
-    let name = conversation.name.as_str();
-    if at_start {
-        (
+/// What stands in for messages in a conversation that has none.
+fn render_nothing_yet(conversation: &Conversation, palette: &Palette) -> gpui::Div {
+    let (title, text) = nothing_yet(conversation);
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(empty_state(
             Icon::MessageCircle,
-            tr!("messages-start", name = name),
-            if conversation.kind == ConversationKind::Group {
-                t("messages-start-room").to_owned()
-            } else {
-                tr!("messages-start-chat", name = name)
-            },
-        )
-    } else {
-        (
-            Icon::Loader,
-            t("messages-loading").to_owned(),
-            t("messages-loading-about").to_owned(),
-        )
-    }
+            title,
+            text,
+            Vec::new(),
+            palette,
+        ))
+}
+
+/// The words for a conversation without messages.
+fn nothing_yet(conversation: &Conversation) -> (String, String) {
+    let name = conversation.name.as_str();
+    (
+        tr!("messages-start", name = name),
+        match conversation.kind {
+            ConversationKind::Group => t("messages-start-room").to_owned(),
+            ConversationKind::Direct => tr!("messages-start-chat", name = name),
+        },
+    )
 }
 
 #[cfg(test)]
@@ -1292,7 +1269,8 @@ mod tests {
     #[test]
     fn an_empty_conversation_says_why() {
         let ana = Conversation::new("ana@example.org", "Ana", ConversationKind::Direct);
-        assert_eq!(nothing_yet(&ana, false).1, "Loading messages");
-        assert_eq!(nothing_yet(&ana, true).1, "This is the start of Ana");
+        let (title, text) = nothing_yet(&ana);
+        assert_eq!(title, "This is the start of Ana");
+        assert_eq!(text, "Messages you send to Ana show here.");
     }
 }

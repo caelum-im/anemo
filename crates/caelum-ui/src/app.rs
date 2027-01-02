@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use crate::layout::{Edge as _, reach};
 use crate::theme::space;
-use crate::times::{day_of as day, format_day, format_time, local};
+use crate::times::{day_of as day, format_day, format_time};
 use crate::widgets::Button;
 use crate::zoom::{self, px};
 use caelum_core::{AccountId, ConversationKind};
@@ -23,8 +23,10 @@ use gpui_base::input::TextareaState;
 
 use crate::PlatformHooks;
 use crate::about::AboutPanel;
+use crate::i18n::t;
 use crate::icons::{Icon, icon};
 use crate::login::LoginView;
+use crate::markup::Mark;
 use crate::motion::HoverFadeExt as _;
 use crate::security::SecurityPanel;
 use crate::settings::SettingsPanel;
@@ -46,6 +48,13 @@ gpui::actions!(
         Dismiss,
         /// Search the open conversation.
         SearchConversation,
+        /// Search every conversation.
+        SearchMessages,
+        /// Mark what is selected in the composer, or unmark it.
+        WriteBold,
+        WriteItalic,
+        WriteStrikethrough,
+        WriteCode,
         /// Show the keyboard shortcuts, or hide them.
         ShowShortcuts,
     ]
@@ -64,6 +73,16 @@ pub fn bind_keys(cx: &mut gpui::App) {
         KeyBinding::new("escape", Dismiss, context),
         KeyBinding::new("ctrl-f", SearchConversation, context),
         KeyBinding::new("cmd-f", SearchConversation, context),
+        KeyBinding::new("ctrl-shift-f", SearchMessages, context),
+        KeyBinding::new("cmd-shift-f", SearchMessages, context),
+        KeyBinding::new("ctrl-b", WriteBold, context),
+        KeyBinding::new("cmd-b", WriteBold, context),
+        KeyBinding::new("ctrl-i", WriteItalic, context),
+        KeyBinding::new("cmd-i", WriteItalic, context),
+        KeyBinding::new("ctrl-shift-x", WriteStrikethrough, context),
+        KeyBinding::new("cmd-shift-x", WriteStrikethrough, context),
+        KeyBinding::new("ctrl-e", WriteCode, context),
+        KeyBinding::new("cmd-e", WriteCode, context),
         KeyBinding::new("ctrl-/", ShowShortcuts, context),
         KeyBinding::new("cmd-/", ShowShortcuts, context),
         // The slash is not a key of its own on every keyboard.
@@ -137,9 +156,6 @@ fn account_avatar(
 /// Windows narrower than this use the stacked phone layout.
 pub(crate) const WIDE_LAYOUT: f32 = 720.;
 const RAIL_WIDTH: f32 = 72.;
-const SIDEBAR_WIDTH: f32 = 240.;
-/// How wide the panel beside a conversation is, whichever tab it shows.
-const SIDE_WIDTH: f32 = 300.;
 /// Windows narrower than this leave out the member list beside a room until
 /// it is asked for.
 const MEMBERS_LAYOUT: f32 = 1100.;
@@ -186,6 +202,7 @@ mod emoji;
 mod encryption;
 mod files;
 mod folders;
+mod format_bar;
 mod gifs;
 mod header;
 mod info;
@@ -206,9 +223,11 @@ mod packs;
 mod page;
 mod panes;
 mod past;
+mod pins;
 mod policy_rules;
 mod poll;
 mod preview;
+mod resize;
 mod revisions;
 mod room_form;
 mod room_settings;
@@ -216,6 +235,7 @@ mod rooms;
 mod row_menu;
 mod schedule;
 mod search;
+mod search_all;
 mod server_accounts;
 mod setup;
 mod share;
@@ -260,6 +280,8 @@ pub struct CaelumApp {
     /// The list of keyboard shortcuts is open.
     shortcuts: bool,
     menus: Menus,
+    /// The edge of a pane that is being dragged.
+    dragged: Option<resize::Dragged>,
     keeps: Keeps,
     /// The text in the composer, and what waits elsewhere.
     writing: open::Writing,
@@ -287,6 +309,11 @@ pub struct CaelumApp {
     search_debounce: Option<Task<()>>,
     /// Receives key bindings when nothing inside has focus.
     focus: FocusHandle,
+    /// The composer with the buttons around it, and the bar that marks text.
+    composing: FocusHandle,
+    /// The button of that bar that opens the colours, and the one that leaves
+    /// them: each takes the other's place, and the focus with it.
+    coloring: FocusHandle,
     /// Where focus was before a dialog or a menu opened, to go back to.
     beneath: navigation::Beneath,
     _subscriptions: Vec<Subscription>,
@@ -307,6 +334,8 @@ struct Menus {
     folder: Option<crate::state::FolderId>,
     /// Deleting that folder closes the conversations in it.
     close_chats: bool,
+    /// A finger opened it by holding what it is of.
+    held: bool,
     /// The menu last open, shown while it fades away.
     last: Option<(MenuKind, Bounds<Pixels>)>,
 }
@@ -368,9 +397,11 @@ impl CaelumApp {
             .active_timeline()
             .map(|t| t.messages().to_vec())
             .unwrap_or_default();
+        let older = chat.expects_older();
         let past = chat.shows_past();
         self.messages.set_past(past);
         self.messages.sync(messages, cx.background_executor().now());
+        self.messages.expect_older(older);
         if past {
             self.show_past_start();
         }
@@ -475,9 +506,9 @@ impl CaelumApp {
             .filter(|c| c.joined())?;
         let group = conversation.kind == ConversationKind::Group;
         if self.open.show_details {
-            return Some(match group {
-                true => self.open.tab,
-                false => SideTab::Info,
+            return Some(match self.open.tab {
+                SideTab::Members if !group => SideTab::Info,
+                tab => tab,
             });
         }
         let room = width >= MEMBERS_LAYOUT && self.show_members;
@@ -585,6 +616,7 @@ impl CaelumApp {
             (None, Some(notice)) => (notice.clone(), false),
             (None, None) => return None,
         };
+        let undo = chat.undo().filter(|_| !error).cloned();
         let (background, foreground) = if error {
             (palette.destructive, palette.destructive_foreground)
         } else {
@@ -617,6 +649,20 @@ impl CaelumApp {
                         .child(announced(
                             selectable("banner-text", text).flex_1().min_w_0(),
                         ))
+                        .children(undo.map(|closed| {
+                            Button::new("notice-undo")
+                                .accessibility_label(t("undo"))
+                                .px_2()
+                                .rounded(px(6.))
+                                .cursor_pointer()
+                                .hover_fade(foreground.opacity(0.14), foreground.opacity(0.24))
+                                .tap_height(26.)
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .on_click(
+                                    cx.listener(move |this, _, _, cx| this.undo_close(&closed, cx)),
+                                )
+                                .child(t("undo"))
+                        }))
                         .child(
                             div()
                                 .id("error-dismiss")
@@ -713,9 +759,9 @@ impl CaelumApp {
             } else {
                 width
                     - RAIL_WIDTH
-                    - SIDEBAR_WIDTH
+                    - self.list_width(window, cx)
                     - match self.side_shown(zoom::viewport_width(window), cx) {
-                        Some(_) => SIDE_WIDTH,
+                        Some(_) => self.side_width(window, cx),
                         None => 0.,
                     }
             };
@@ -769,7 +815,7 @@ impl CaelumApp {
                 let list = div()
                     .flex()
                     .size_full()
-                    .child(self.panes.side(true, window));
+                    .child(self.panes.narrow_side(window));
                 use gpui::AnimationExt as _;
                 div()
                     .relative()
@@ -787,11 +833,14 @@ impl CaelumApp {
                     .into_any_element()
             }
         } else {
+            let list = self.list_width(window, cx);
             div()
+                .relative()
                 .flex()
                 .size_full()
-                .child(self.panes.side(false, window))
+                .child(self.panes.wide_side(list, window))
                 .child(self.render_chat(&palette, false, window, cx))
+                .children(self.render_edges(&palette, window, cx))
                 .into_any_element()
         };
 
@@ -876,6 +925,21 @@ impl CaelumApp {
                     this.open_search(window, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &WriteBold, window, cx| {
+                this.mark_written(Mark::Bold, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &WriteItalic, window, cx| {
+                this.mark_written(Mark::Italic, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &WriteStrikethrough, window, cx| {
+                this.mark_written(Mark::Strike, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &WriteCode, window, cx| {
+                this.mark_written(Mark::Code, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SearchMessages, window, cx| {
+                this.open_search_all(None, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &ShowShortcuts, _, cx| {
                 if this.chat.read(cx).signed_in().next().is_some() {
                     this.show_shortcuts(!this.shortcuts, cx);
@@ -909,6 +973,7 @@ impl CaelumApp {
             .children(menu)
             .children(switcher)
             .children(shortcuts)
+            .children(self.render_dragging(cx))
             .children(self.render_camera(&palette, cx))
             .when(call == Some(call::Place::Full), |d| {
                 d.child(self.render_call_full())
