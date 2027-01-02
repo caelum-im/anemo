@@ -254,7 +254,7 @@ pub(super) struct OpenConversation {
     /// The reason that came with the invitation shows.
     pub shows_reason: bool,
     /// Which pinned message the bar over the timeline shows, counted from
-    /// the latest.
+    /// the one pinned last.
     pub pinned_at: usize,
     /// The pinned messages list in full.
     pub all_pinned: bool,

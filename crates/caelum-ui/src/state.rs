@@ -845,31 +845,43 @@ impl ChatState {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// The same, the one pinned last first. Until the order is known, the
+    /// latest message.
+    pub fn last_pinned_first(&self) -> Vec<&Message> {
+        let messages = self.open_pinned();
+        let room = self.open_details().and_then(|d| d.room.as_ref());
+        match room {
+            Some(room) => {
+                let message = |id| messages.iter().find(|m| m.event_id.as_ref() == Some(id));
+                room.pinned.iter().rev().filter_map(message).collect()
+            }
+            None => messages.iter().rev().collect(),
+        }
+    }
+
     /// Whether the user put away the bar with the open room's pinned
-    /// messages. It comes back with the next one pinned.
+    /// messages. It comes back once another one is pinned.
     pub fn hides_pinned(&self) -> bool {
-        let hidden = self.active_account.as_ref();
-        let hidden = hidden.and_then(|id| self.display.hidden_pins.get(id));
-        let latest = self.open_pinned().last().and_then(|m| m.event_id.as_ref());
-        hidden
-            .zip(latest)
-            .is_some_and(|(hidden, latest)| hidden.contains(latest))
+        let (account, room) = (&self.active_account, &self.active_conversation);
+        let rooms = account
+            .as_ref()
+            .and_then(|id| self.display.put_away_pins.get(id));
+        let away = rooms.zip(room.as_ref()).and_then(|(r, room)| r.get(room));
+        away.is_some_and(|away| {
+            let mut pinned = self.open_pinned().iter();
+            pinned.all(|m| m.event_id.as_ref().is_some_and(|id| away.contains(id)))
+        })
     }
 
     pub fn hide_pinned(&mut self, cx: &mut Context<Self>) {
-        // One for each room where the user did so.
-        const KEPT: usize = 200;
-        let Some(account) = self.active_account.clone() else {
+        let open = self.active_conversation.clone();
+        let Some((account, room)) = self.active_account.clone().zip(open) else {
             return;
         };
-        // All of them: when the latest is unpinned, the one before it is no
-        // news.
-        let pinned = self.open_pinned().iter().rev();
-        let pinned: Vec<String> = pinned.filter_map(|m| m.event_id.clone()).collect();
-        let hidden = self.display.hidden_pins.entry(account).or_default();
-        hidden.retain(|other| !pinned.contains(other));
-        hidden.splice(0..0, pinned);
-        hidden.truncate(KEPT);
+        let pinned = self.open_pinned().iter();
+        let pinned = pinned.filter_map(|m| m.event_id.clone()).collect();
+        let rooms = self.display.put_away_pins.entry(account).or_default();
+        rooms.insert(room, pinned);
         self.save_display();
         cx.notify();
     }

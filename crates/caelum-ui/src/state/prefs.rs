@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use caelum_core::{AccountCommand, AccountId, Storage, saved};
+use caelum_core::{AccountCommand, AccountId, ConversationId, Storage, saved};
 use gpui::{App, Context};
 
 use super::{ChatState, folders};
@@ -42,9 +42,8 @@ pub(super) struct DisplayPrefs {
     /// The notices of an account's server that the user hid, by event ID,
     /// the last hidden first.
     pub hidden_notices: HashMap<AccountId, Vec<String>>,
-    /// The pinned messages that the user put away, by event ID, the last
-    /// first.
-    pub hidden_pins: HashMap<AccountId, Vec<String>>,
+    /// The pinned messages of each room that the user put away, by event ID.
+    pub put_away_pins: HashMap<AccountId, HashMap<ConversationId, Vec<String>>>,
     /// Those on a list whom the user was told of, by address, and did not
     /// want to hear about in the conversation list any more.
     pub seen_listed: HashMap<AccountId, Vec<String>>,
@@ -83,7 +82,7 @@ impl Default for DisplayPrefs {
             compact: false,
             account_colors: HashMap::new(),
             hidden_notices: HashMap::new(),
-            hidden_pins: HashMap::new(),
+            put_away_pins: HashMap::new(),
             seen_listed: HashMap::new(),
             zoom: None,
             list_width: None,

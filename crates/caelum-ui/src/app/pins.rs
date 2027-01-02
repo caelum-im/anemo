@@ -23,21 +23,21 @@ use crate::zoom::px;
 const BAR: f32 = 36.;
 
 impl CaelumApp {
-    /// One pinned message, the latest first. A click goes to it, and the bar
-    /// then shows the one pinned before it.
+    /// One pinned message, the one pinned last first. A click goes to it, and
+    /// the bar then shows the one pinned before it.
     pub(super) fn render_pinned_bar(
         &self,
         palette: &Palette,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let chat = self.chat.read(cx);
-        let pinned = chat.open_pinned();
+        let pinned = chat.last_pinned_first();
         if pinned.is_empty() || chat.hides_pinned() {
             return None;
         }
         let total = pinned.len();
         let at = self.open.pinned_at % total;
-        let message: Message = pinned.iter().rev().nth(at)?.clone();
+        let message = Message::clone(pinned.get(at)?);
         let (name, said) = (message.sender_name.clone(), message.preview());
         let place = (total > 1).then(|| format!("{}/{total}", at + 1));
         let go = Button::new("pinned-bar-go")
@@ -106,6 +106,8 @@ impl CaelumApp {
                         t("pinned-hide"),
                         palette,
                         cx.listener(|this, _, _, cx| {
+                            // It comes back with the one pinned last.
+                            this.open.pinned_at = 0;
                             this.chat.update(cx, |chat, cx| chat.hide_pinned(cx))
                         }),
                     )

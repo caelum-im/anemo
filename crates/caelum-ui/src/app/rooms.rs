@@ -679,14 +679,7 @@ impl CaelumApp {
         if settings.pinned.is_empty() {
             return None;
         }
-        let pinned = self.chat.read(cx).open_pinned();
-        // In the order pinned, latest first.
-        let mut messages: Vec<&Message> = settings
-            .pinned
-            .iter()
-            .rev()
-            .filter_map(|id| pinned.iter().find(|m| m.event_id.as_deref() == Some(id)))
-            .collect();
+        let mut messages = self.chat.read(cx).last_pinned_first();
         let missing = settings.pinned.len() - messages.len();
         let total = messages.len();
         if !self.open.all_pinned {

@@ -9622,6 +9622,27 @@ fn a_bar_shows_what_is_pinned(cx: &mut TestAppContext) {
     assert!(shown(&mut cx, "pinned-bar").is_none());
     pin(said(3..6), &mut cx);
     assert!(shown(&mut cx, "pinned-bar").is_some());
+
+    // An older message that is pinned after the others is new too, and
+    // comes first.
+    press(&mut cx, "pinned-bar-hide");
+    assert!(shown(&mut cx, "pinned-bar").is_none());
+    let mut details = changeable_room();
+    let order = ["$m3", "$m5", "$m4", "$m1"].map(str::to_owned);
+    details.room.as_mut().unwrap().pinned = order.into();
+    let event = BackendEvent::Room(RoomEvent::Details(Box::new(details)));
+    chat.update(&mut cx, |chat, cx| {
+        chat.apply_test_event(id.clone(), event, cx)
+    });
+    draw(&mut cx);
+    assert!(shown(&mut cx, "pinned-bar").is_none());
+    let mut pinned = said(1..2);
+    pinned.extend(said(3..6));
+    pin(pinned, &mut cx);
+    for message in ["m1", "m4", "m5", "m3", "m1"] {
+        press(&mut cx, "pinned-bar-go");
+        assert_eq!(jumped(&cx).as_deref(), Some(message));
+    }
 }
 
 #[gpui::test]
