@@ -151,17 +151,37 @@ pub(crate) async fn search(
         return Ok(Vec::new());
     };
     let (cache, _tasks) = client_cache.room(room.room_id()).await.into_anyhow()?;
-    // The newest first.
     let query = every_word(&query);
-    let found = room.search(&query, LIMIT, None).await?.events;
-    let mut messages = Vec::with_capacity(found.len());
-    for (_, event_id) in found {
-        // Only what this device holds: the index has nothing else.
-        if let Some((message, _)) = describe(room, &cache, &event_id, own).await {
-            messages.push(message);
+    let mut messages = Vec::new();
+    let mut read = 0;
+    loop {
+        // The newest first, an edited message by its latest edit.
+        let page = room.search(&query, LIMIT, Some(read)).await?.events;
+        for (at, event_id) in &page {
+            let oldest = messages.last().filter(|_| messages.len() == LIMIT);
+            if oldest.is_some_and(|oldest| complete(oldest, at.0.into())) {
+                return Ok(messages);
+            }
+            // Only what this device holds: the index has nothing else.
+            if let Some((message, _)) = describe(room, &cache, event_id, own).await
+                // New messages move those already read to the next page.
+                && messages.iter().all(|m: &Message| m.id != message.id)
+            {
+                messages.push(message);
+                keep_newest(&mut messages, LIMIT);
+            }
         }
+        if page.len() < LIMIT {
+            return Ok(messages);
+        }
+        read += page.len();
     }
-    Ok(messages)
+}
+
+/// Leaves the newest `limit` messages, newest first.
+fn keep_newest(messages: &mut Vec<Message>, limit: usize) {
+    messages.sort_by_key(|message| std::cmp::Reverse(message.timestamp_ms));
+    messages.truncate(limit);
 }
 
 /// The same in the browser. What is found is told to `report` as the search
@@ -211,6 +231,7 @@ async fn newest_of(
     held.refresh().await?;
     let mut messages = Vec::new();
     let mut seen = HashSet::new();
+    let mut reading = Reading::default();
     let (mut told, mut last) = (0, web_time::Instant::now());
     let mut ix = 0;
     while ix < held.len() {
@@ -221,29 +242,63 @@ async fn newest_of(
             continue;
         };
         ix += 1;
-        for event_id in matching(texts, &query, &HashSet::new()) {
-            if !seen.insert(event_id.clone()) {
-                continue;
-            }
+        for text in texts {
             // An edit may have taken the words out again.
-            if let Some((message, text)) = describe(room, &cache, &event_id, own).await
-                && holds(&text, &query)
+            if holds(&text.text, &query)
+                && seen.insert(text.message.clone())
+                && let Some((message, now)) = describe(room, &cache, &text.message, own).await
+                && holds(&now, &query)
             {
                 let mut found = vec![message];
                 sift(&mut found);
-                messages.append(&mut found);
-                if messages.len() == limit {
-                    return Ok(messages);
+                if !found.is_empty() {
+                    reading.found(text.message.clone());
+                    messages.append(&mut found);
                 }
+            }
+            if reading.reaches(text, limit) {
+                keep_newest(&mut messages, limit);
+                return Ok(messages);
             }
         }
         if messages.len() > told && last.elapsed() > PAUSE {
             (told, last) = (messages.len(), web_time::Instant::now());
-            report(messages.clone());
+            let mut newest = messages.clone();
+            keep_newest(&mut newest, limit);
+            report(newest);
         }
     }
     log::debug!("searched {} chunks in {:?}", held.len(), began.elapsed());
+    keep_newest(&mut messages, limit);
     Ok(messages)
+}
+
+/// How far a search has read a room's texts, the newest first. An edit leads
+/// to its message long before that has its turn, when newer ones are still
+/// to come.
+#[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
+#[derive(Default)]
+struct Reading {
+    /// The messages found that have not had their turn.
+    ahead: HashSet<OwnedEventId>,
+    /// How many found ones had it.
+    passed: usize,
+}
+
+#[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
+impl Reading {
+    fn found(&mut self, message: OwnedEventId) {
+        self.ahead.insert(message);
+    }
+
+    /// Goes past `text`, and says whether the newest `limit` messages have
+    /// been found with it: all that come after are older.
+    fn reaches(&mut self, text: &Text, limit: usize) -> bool {
+        if !text.edit && self.ahead.remove(&text.message) {
+            self.passed += 1;
+        }
+        self.passed >= limit
+    }
 }
 
 /// What a search of all rooms found, newest first.
@@ -280,7 +335,8 @@ pub(crate) async fn everywhere(
     while !done && let Some(page) = pages.next().await {
         let mut news = false;
         for (id, at, event_id) in page? {
-            done = complete(&found, at.0.into());
+            let oldest = found.last().filter(|_| found.len() == LIMIT_EVERYWHERE);
+            done = oldest.is_some_and(|(_, oldest)| complete(oldest, at.0.into()));
             if done {
                 break;
             }
@@ -307,15 +363,12 @@ pub(crate) async fn everywhere(
     Ok(())
 }
 
-/// Whether nothing that is indexed at `at_ms` or before belongs in `found`,
-/// which has all it may and nothing older. A message is never indexed at a
-/// time before its own.
+/// Whether nothing that is indexed at `at_ms` or before belongs with what was
+/// found, which is as much as there may be, and none of it older than
+/// `oldest`. A message is never indexed at a time before its own.
 #[cfg_attr(target_family = "wasm", allow(dead_code))]
-fn complete(found: &Found, at_ms: i64) -> bool {
-    found.len() == LIMIT_EVERYWHERE
-        && found
-            .last()
-            .is_some_and(|(_, oldest)| oldest.timestamp_ms >= at_ms)
+fn complete(oldest: &Message, at_ms: i64) -> bool {
+    oldest.timestamp_ms >= at_ms
 }
 
 /// The same in the browser, one room after the other, the ones active last
@@ -742,12 +795,44 @@ mod tests {
         assert_eq!(found.len(), LIMIT_EVERYWHERE);
         assert_eq!(found.last().unwrap().1.id, "$a5");
         // Old messages that were edited lately are found before newer ones.
-        assert!(!complete(&found, 6));
+        assert!(!complete(&found.last().unwrap().1, 6));
         add(&mut found, [said("d", 6)]);
         assert_eq!(found.last().unwrap().1.id, "$d6");
-        assert!(complete(&found, 6));
-        found.pop();
-        assert!(!complete(&found, 0));
+        assert!(complete(&found.last().unwrap().1, 6));
+    }
+
+    #[test]
+    fn a_search_reads_on_past_edits_of_older_messages() {
+        let text = |id: &str, edit| Text {
+            message: EventId::parse(id).unwrap(),
+            edit,
+            text: "soup".into(),
+        };
+        let mut reading = Reading::default();
+        let mut reads = |id: &str, edit, found| {
+            if found {
+                reading.found(EventId::parse(id).unwrap());
+            }
+            reading.reaches(&text(id, edit), 2)
+        };
+        assert!(!reads("$old", true, true));
+        assert!(!reads("$older", true, true));
+        // Two are found, and two newer ones come.
+        assert!(!reads("$new", false, true));
+        assert!(!reads("$salad", false, false));
+        // An edit that comes after another does not count, nor twice.
+        assert!(!reads("$old", true, false));
+        assert!(!reads("$new", false, false));
+        assert!(reads("$newer", false, true));
+    }
+
+    #[test]
+    fn the_newest_messages_are_kept() {
+        let said = |at| Message::text(format!("${at}"), "@ann:example.org", "soup", at);
+        let mut messages = vec![said(1), said(3), said(2)];
+        keep_newest(&mut messages, 2);
+        let times = messages.iter().map(|m| m.timestamp_ms);
+        assert_eq!(times.collect::<Vec<_>>(), [3, 2]);
     }
 
     #[test]

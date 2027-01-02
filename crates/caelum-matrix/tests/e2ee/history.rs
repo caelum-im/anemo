@@ -952,14 +952,17 @@ async fn all_rooms_are_searched_at_once() {
         let content = RoomMessageEventContent::text_plain(body);
         room.send(content).await.unwrap().response.event_id
     };
-    say(&kitchen, "Tomato soup").await;
+    let tomato = say(&kitchen, "Tomato soup").await;
     say(&garden, "No tomatoes yet").await;
     let edited = say(&kitchen, "Bread").await;
     say(&garden, "Soup from the garden").await;
-    let edit = RoomMessageEventContent::text_plain("Bread and soup").make_replacement(
-        matrix_sdk::ruma::events::room::message::ReplacementMetadata::new(edited, None),
-    );
-    kitchen.send(edit).await.unwrap();
+    let edit = async |event_id, body: &str| {
+        use matrix_sdk::ruma::events::room::message::ReplacementMetadata;
+        let content = RoomMessageEventContent::text_plain(body);
+        let edit = content.make_replacement(ReplacementMetadata::new(event_id, None));
+        kitchen.send(edit).await.unwrap();
+    };
+    edit(edited, "Bread and soup").await;
 
     let expected = [
         (id(&garden), "Soup from the garden".to_owned()),
@@ -1005,6 +1008,33 @@ async fn all_rooms_are_searched_at_once() {
     }
     assert_eq!(search("SOUP garden").await, expected[..1]);
     assert!(search("salad").await.is_empty());
+
+    // In one room, they go by when they were sent too, not by their edits.
+    edit(tomato, "Hot tomato soup").await;
+    let in_order = ["Bread and soup", "Hot tomato soup"];
+    let mut found = Vec::new();
+    let all = tokio::time::timeout(STEP, async {
+        while found != in_order {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            anemo.handle.send(ConversationCommand::Search {
+                conversation: id(&kitchen),
+                query: "soup".into(),
+            });
+            found = anemo
+                .expect("what was found in the kitchen", |e| match e {
+                    BackendEvent::Timeline(TimelineEvent::SearchResults {
+                        messages,
+                        done: true,
+                        ..
+                    }) => Some(messages.iter().map(|m| m.body.clone()).collect()),
+                    _ => None,
+                })
+                .await;
+        }
+    });
+    if all.await.is_err() {
+        panic!("found {found:?}");
+    }
     anemo.stop().await;
 }
 

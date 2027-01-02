@@ -2828,8 +2828,15 @@ fn a_backup_brings_an_account_back_as_another_device(cx: &mut TestAppContext) {
     chat.update(cx, |chat, cx| {
         assert!(chat.restore_backup(&file, "wrong horse", cx).is_err());
         assert!(chat.accounts.is_empty());
+        // What another account searched for is not the restored one's.
+        let user = "@other:example.org";
+        let (other, _commands) = chat.add_offline_account(Protocol::Matrix, user, vec![], cx);
+        chat.active_account = Some(other.clone());
+        chat.search_everywhere("soup".into(), cx);
         let said = chat.restore_backup(&file, "correct horse", cx).unwrap();
         assert_eq!(said, "Restored @me:example.org.");
+        assert!(!chat.page_open());
+        chat.remove_account(&other, cx);
         let restored = chat.accounts[0].id.clone();
         assert_ne!(restored, id);
         assert_eq!(chat.active_account.as_ref(), Some(&restored));

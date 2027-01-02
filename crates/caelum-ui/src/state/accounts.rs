@@ -144,8 +144,7 @@ impl ChatState {
             );
         }
         if let Some(id) = opened {
-            self.close_conversation(cx);
-            self.active_account = Some(id.clone());
+            self.show_account(id.clone(), cx);
             cx.emit(ChatEvent::LoginSucceeded(id));
         }
         cx.notify();
