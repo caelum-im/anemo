@@ -204,7 +204,7 @@ const SHOTS: &[Shot] = &[
         security: Security::MessageMenu,
     },
     Shot {
-        name: "touch-message-menu",
+        name: "phone-message-menu",
         width: 390.,
         height: 800.,
         dark: true,

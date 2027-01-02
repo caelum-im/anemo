@@ -161,8 +161,8 @@ impl CaelumApp {
                         this.chat.update(cx, |chat, cx| {
                             chat.set_pane_width(dragged.pane, Some(width), cx)
                         });
-                        // What the pane got, so that the edge moves as soon as
-                        // the pointer turns.
+                        // Only as wide as the pane can be is kept. Past that, the
+                        // edge waits for the pointer to come back to it.
                         let got = match dragged.pane {
                             PaneWidth::List => this.list_width(window, cx),
                             PaneWidth::Side => this.side_width(window, cx),
