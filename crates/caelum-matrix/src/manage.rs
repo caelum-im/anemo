@@ -637,10 +637,10 @@ impl Server {
         moved
     }
 
-    /// Puts a room in the user's group called `name`, or takes it out.
+    /// Puts a room in the user's group called `name`, or takes it out. Other
+    /// apps may have put spaces at the ends of the name, which belong to it.
     async fn set_group(&self, conversation: &ConversationId, name: &str, on: bool) -> Result<()> {
-        let name = name.trim();
-        if name.is_empty() {
+        if name.trim().is_empty() {
             bail!("give the folder a name");
         }
         let tag: UserTagName = format!("u.{name}")

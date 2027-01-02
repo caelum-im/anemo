@@ -1525,16 +1525,17 @@ async fn rooms_are_filed_marked_unread_and_pinned() {
             _ => None,
         })
         .await;
-    file(&[], Some("Home"));
+    // Another app may have named one with a space.
+    file(&[], Some(" Home"));
     expect_listed(
         &anemo,
         "still in Work",
         &room,
-        Some(&|c| c.tags == ["Home", "Work"]),
+        Some(&|c| c.tags == [" Home", "Work"]),
     )
     .await;
     // Out of both, and of one that the server does not know.
-    file(&["Nowhere", "Home", "Work"], None);
+    file(&["Nowhere", " Home", "Work"], None);
     // Low priority and favourite exclude each other. One update may tell of
     // all of this.
     anemo.handle.send(tag(ConversationTag::LowPriority, true));
