@@ -6669,6 +6669,19 @@ fn a_word_finds_settings_on_any_page(cx: &mut TestAppContext) {
             draw(&mut cx);
         }
         assert!(shown(&mut cx, "settings-page-Appearance").is_some());
+        // What there is to choose from is found too.
+        for (choice, place) in [
+            ("twemoji", "Appearance · Emojis"),
+            ("blue", "Appearance · Accent color"),
+        ] {
+            look_for(&mut cx, choice);
+            assert!(shown(&mut cx, "settings-found-0").is_some(), "{choice}");
+            let nodes = heard(&mut cx);
+            assert!(
+                nodes.iter().any(|(_, said, _)| said.contains(place)),
+                "{nodes:?}"
+            );
+        }
         look_for(&mut cx, "no such setting");
         assert!(shown(&mut cx, "settings-found-0").is_none());
         for _ in 0..2 {

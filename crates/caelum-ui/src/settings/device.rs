@@ -20,7 +20,7 @@ use crate::zoom::px;
 
 /// The colors to tell accounts apart by, but for the first, which shows the
 /// account's picture.
-fn account_colors() -> [(&'static str, Option<u32>); 6] {
+pub(super) fn account_colors() -> [(&'static str, Option<u32>); 6] {
     [
         (t("avatar-picture"), None),
         (t("color-teal"), Some(0x117480)),
@@ -29,6 +29,22 @@ fn account_colors() -> [(&'static str, Option<u32>); 6] {
         (t("color-rose"), Some(0xb33b66)),
         (t("color-orange"), Some(0xac501a)),
     ]
+}
+
+fn accent_name(accent: Accent) -> &'static str {
+    match accent {
+        Accent::App => t("color-teal"),
+        Accent::Blue => t("color-blue"),
+        Accent::Violet => t("color-violet"),
+        Accent::Rose => t("color-rose"),
+        Accent::Orange => t("color-orange"),
+        Accent::Green => t("color-green"),
+    }
+}
+
+/// What the accents to choose from are called.
+pub(super) fn accent_names() -> Vec<&'static str> {
+    Accent::ALL.map(accent_name).to_vec()
 }
 
 /// How large one of those is to see.
@@ -330,14 +346,7 @@ impl SettingsPanel {
     pub(super) fn render_accent(&self, cx: &Context<Self>) -> gpui::Div {
         let chosen = self.chat.read(cx).look().accent;
         swatches().children(Accent::ALL.map(|accent| {
-            let name = match accent {
-                Accent::App => t("color-teal"),
-                Accent::Blue => t("color-blue"),
-                Accent::Violet => t("color-violet"),
-                Accent::Rose => t("color-rose"),
-                Accent::Orange => t("color-orange"),
-                Accent::Green => t("color-green"),
-            };
+            let name = accent_name(accent);
             let id = format!("accent-{accent:?}");
             let swatch = swatch(id, name, accent.shown(cx), None, accent == chosen).on_click(
                 cx.listener(move |this, _, _, cx| {

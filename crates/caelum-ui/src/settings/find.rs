@@ -10,7 +10,7 @@ use caelum_core::matches_query;
 use gpui::prelude::*;
 use gpui::{Context, SharedString, Window};
 
-use super::{Page, SettingsPanel};
+use super::{Page, SettingsPanel, device};
 use crate::i18n::t;
 use crate::pages::{Find, Found};
 use crate::state::{Account, ChatState};
@@ -131,6 +131,7 @@ fn names(account: &Account) -> Vec<(Page, &'static str, Vec<&'static str>)> {
                 t("theme-contrast"),
             ],
         ),
+        (Page::Appearance, t("part-accent"), device::accent_names()),
         (
             Page::Appearance,
             t("part-size"),
@@ -150,6 +151,16 @@ fn names(account: &Account) -> Vec<(Page, &'static str, Vec<&'static str>)> {
             Page::Appearance,
             t("part-clock"),
             vec![t("clock-24"), t("clock-12")],
+        ),
+        (
+            Page::Appearance,
+            t("part-emojis"),
+            vec![t("emojis-twemoji"), t("emojis-system")],
+        ),
+        (
+            Page::Appearance,
+            t("part-avatar"),
+            device::account_colors().map(|(name, _)| name).to_vec(),
         ),
         (
             Page::Data,
